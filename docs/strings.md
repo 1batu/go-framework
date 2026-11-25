@@ -1,21 +1,22 @@
 # Strings and numbers
 
 - [Introduction](#introduction)
-- [Strings](#strings)
+- [Available functions](#available-functions)
     - [Case](#case)
     - [Plurals](#plurals)
-    - [Finding and replacing](#finding-and-replacing)
-    - [Shortening and cleaning](#shortening-and-cleaning)
-    - [Padding and masking](#padding-and-masking)
-    - [Random strings and IDs](#random-strings-and-ids)
+    - [Substrings](#substrings)
+    - [Replacing](#replacing)
+    - [Shortening and wrapping](#shortening-and-wrapping)
+    - [Padding, masking, and cleaning](#padding-masking-and-cleaning)
+    - [Matching](#matching)
+- [Random strings and identifiers](#random-strings-and-identifiers)
 - [Numbers](#numbers)
     - [Money](#money)
-- [In views](#in-views)
 
 <a name="introduction"></a>
 ## Introduction
 
-While building your application, you'll often reshape a value before you store or show it. A post's title becomes the slug in its URL, a column's name becomes a heading, a long post becomes a one-line preview, and an order's total in cents becomes `$1,999.50`. The `str` and `number` packages hold functions for this work, and you may call them anywhere, such as in handlers, views, mail, and commands. For example, given a `models.Post` loaded from your database:
+Laravel includes a variety of string helpers in the `str` package for common tasks like generating URL slugs, formatting field labels, and truncating previews. Its companion, the `number` package, formats counts, file sizes, and amounts of money for people to read. They're plain functions, so you may call them anywhere in your application, such as in handlers, mail, and commands:
 
 ```go
 import (
@@ -23,66 +24,71 @@ import (
 	"github.com/laravel/go-framework/str"
 )
 
-slug := str.Slug(post.Title)           // my-first-post
-preview := str.Limit(post.Body, 80)    // the first 80 characters, then ...
-views := number.Abbreviate(post.Views) // 1.3M
+slug := str.Slug("My First Post")                                      // my-first-post
+label := str.Headline("first_name")                                    // First Name
+table := str.Plural(str.Snake("BlogPost"))                             // blog_posts
+preview := str.Limit("Thanks for the detailed write-up on queues", 20) // Thanks for the detai...
+views := number.Abbreviate(1_250_000)                                  // 1.3M
 ```
 
-For upper and lower case, use the standard library's `strings.ToUpper` and `strings.ToLower`, and to remove a prefix or a suffix once, `strings.TrimPrefix` and `strings.TrimSuffix`. To format a date or describe it relative to now, such as "3 minutes ago", check out the [dates and time guide](time.md).
+All lengths, positions, and widths count Unicode characters rather than bytes, so `str.Take("这是一段中文", 2)` returns `"这是"`.
 
-<a name="strings"></a>
-## Strings
+Every view can already call a few formatting functions, such as `title` and `round`. To use another function from this page in your views, such as `str.Limit` or `number.Cents`, check out the templates guide's section on [more formatting functions](templates.md#more-formatting-functions).
 
-Lengths, positions, and widths count characters, not bytes, so `str.Limit("这是一段中文", 2)` is `这是...`.
+<a name="available-functions"></a>
+## Available functions
+
+The tables below list the functions in the `str` package, grouped by category.
 
 <a name="case"></a>
 ### Case
 
-Case functions move a name from one convention to another, such as a type's name to a table's name, or a field to a heading:
+Use these functions to convert identifiers and titles between naming conventions:
 
 | Function | Result |
 | --- | --- |
-| `str.Title("a nice title")` | `A Nice Title` |
-| `str.UpperFirst("taylor otwell")` | `Taylor otwell` |
-| `str.Headline("EmailNotificationSent")` | `Email Notification Sent` |
-| `str.Headline("first_name")` | `First Name` |
 | `str.Snake("BlogPost")` | `blog_post` |
+| `str.Snake("UserID")` | `user_id` |
 | `str.Kebab("BlogPost")` | `blog-post` |
 | `str.Studly("blog_post")` | `BlogPost` |
 | `str.Camel("blog_post")` | `blogPost` |
+| `str.Title("a nice title uses the correct case")` | `A Nice Title Uses The Correct Case` |
+| `str.Headline("EmailNotificationSent")` | `Email Notification Sent` |
+| `str.UpperFirst("taylor otwell")` | `Taylor otwell` |
 | `str.LowerFirst("Taylor")` | `taylor` |
 | `str.SplitUpper("laravelFramework")` | `["laravel" "Framework"]` |
 | `str.Slug("Hello World!")` | `hello-world` |
 | `str.SlugWith("Hello World!", "_")` | `hello_world` |
-| `str.ASCII("Ünïcödé Straße")` | `Unicode Strasse` |
+| `str.ASCII("Ünïcödé")` | `Unicode` |
 
-Capitals in a row stay together, so `str.Snake("UserID")` is `user_id`. A slug keeps accented letters, so `str.Slug("Café")` is `café`. For a slug of ASCII letters only, such as a file name that another system reads, transliterate first: `str.Slug(str.ASCII("Café"))` is `cafe`. `str.ASCII` transliterates the Latin, Greek, and Cyrillic alphabets, and drops the characters of other scripts, such as Chinese.
+Capitals in a row stay together as one word, so a Go field such as `UserID` becomes `user_id`. A slug keeps accented letters, so `str.Slug("Café")` is `café`. To drop the accents too, call `str.ASCII` first, as in `str.Slug(str.ASCII("Café"))`.
+
+For upper and lower case, use the standard library's `strings.ToUpper` and `strings.ToLower`.
 
 <a name="plurals"></a>
 ### Plurals
 
-`str.Plural` and `str.Singular` follow English rules, and change only the last word of a name, keeping its case:
-
 | Function | Result |
 | --- | --- |
+| `str.Plural("photo")` | `photos` |
 | `str.Plural("category")` | `categories` |
 | `str.Plural("child")` | `children` |
 | `str.Plural("BlogPost")` | `BlogPosts` |
-| `str.Singular("people")` | `person` |
 | `str.Singular("blog_posts")` | `blog_post` |
+| `str.Singular("people")` | `person` |
 
-Give `str.Plural` a count, and it returns the word the count needs. A page that shows how many comments a post has needs no `if` for the singular:
+`str.Plural` and `str.Singular` use English rules. In a name such as `BlogPost`, they change the last word and keep its case.
 
-```html
-<p>{{len .Comments}} {{plural "comment" (len .Comments)}}</p>
+When you show how many of something there are, such as a post's comments, you may pass the count to `str.Plural`. It returns the word unchanged for a count of one and the plural for any other count, so you don't need an `if` for the singular:
+
+```go
+summary := fmt.Sprintf("%d %s", len(comments), str.Plural("comment", len(comments))) // 1 comment, or 3 comments
 ```
 
-Laravel names your [models' tables](models.md#table-and-column-names) and your [resource routes' parameters](routing.md#resource-routes) with the same rules.
+<a name="substrings"></a>
+### Substrings
 
-<a name="finding-and-replacing"></a>
-### Finding and replacing
-
-Paths, URLs, and keys often hold the part you need between separators. These functions return the text around a search, or all of the text when it doesn't contain the search:
+These functions cut a string at a search string or a number of characters:
 
 | Function | Result |
 | --- | --- |
@@ -94,61 +100,42 @@ Paths, URLs, and keys often hold the part you need between separators. These fun
 | `str.BetweenFirst("[a] and [b]", "[", "]")` | `a` |
 | `str.Take("Build something amazing!", 5)` | `Build` |
 
-`str.Between` and `str.BetweenFirst` skip a separator the text doesn't contain, so `str.BetweenFirst("ACH [INV-0042 ref 9921", "[", "]")` is `INV-0042 ref 9921`, and `str.BetweenFirst("ACH ref 9921", "[", "]")` is the whole memo. When your code depends on whether the separators are there, such as when it reads an invoice number from a payment memo, use `strings.Cut`, which reports what it found:
+When the string doesn't contain the search, these functions return the whole string. If your code needs to know whether the search was there, such as when it reads an invoice number from a payment memo, use the standard library's `strings.Cut`, which also reports whether it found the search.
 
-```go
-_, rest, opened := strings.Cut(memo, "[")
-number, _, closed := strings.Cut(rest, "]")
-if !opened || !closed {
-	return web.Invalid("memo", "Name the invoice in brackets, as in [INV-0042].")
-}
-if number != invoice.Number {
-	return web.Invalid("memo", "The memo names "+number+", not "+invoice.Number+".")
-}
-```
+To remove a prefix or a suffix once, such as the `https://` of a URL, use `strings.TrimPrefix` and `strings.TrimSuffix`.
 
-`str.Start` and `str.Finish` make sure text starts or ends with exactly one copy of a prefix or a suffix, such as the slash of a path. `str.ReplaceLast` replaces the last match of a search, and `str.ReplaceStart` and `str.ReplaceEnd` replace a match only at the start or the end of the text:
+<a name="replacing"></a>
+### Replacing
 
 | Function | Result |
 | --- | --- |
 | `str.Start("this/string", "/")` | `/this/string` |
-| `str.Start("//this/string", "/")` | `/this/string` |
-| `str.Finish("this/string//", "/")` | `this/string/` |
+| `str.Finish("this/string", "/")` | `this/string/` |
 | `str.ReplaceLast("the fox the dog", "the", "a")` | `the fox a dog` |
 | `str.ReplaceStart("Hello World", "Hello", "Laravel")` | `Laravel World` |
 | `str.ReplaceEnd("Hello World", "World", "Laravel")` | `Hello Laravel` |
+| `str.Swap("Tacos are great!", map[string]string{"Tacos": "Burritos", "great": "fantastic"})` | `Burritos are fantastic!` |
 
-To replace several words at once, give `str.Swap` a map. It replaces each word in one pass, so a replacement is never replaced again:
+`str.Start` and `str.Finish` make sure the string starts or ends with exactly one copy of the prefix or suffix, so `str.Start("//this/string", "/")` is also `/this/string`. `str.ReplaceStart` and `str.ReplaceEnd` change the text only when the string starts or ends with the search. `str.Swap` replaces every key of the map in one pass, so a replacement is never replaced again.
 
-```go
-str.Swap("Tacos are great!", map[string]string{
-	"Tacos": "Burritos",
-	"great": "fantastic",
-}) // Burritos are fantastic!
-```
+To replace every match, use the standard library's `strings.ReplaceAll`. To replace only the first, use `strings.Replace(s, search, replace, 1)`.
 
-To check text against a pattern, such as the paths where your application shows a banner, use `str.Resembles`. In the pattern, `*` stands for any characters, so `str.Resembles("posts/1/edit", "posts/*")` is `true`. The match is case-sensitive.
+<a name="shortening-and-wrapping"></a>
+### Shortening and wrapping
 
-<a name="shortening-and-cleaning"></a>
-### Shortening and cleaning
-
-When you show a long post or comment in a list, you'll want a preview that fits. `str.Limit` cuts text to a number of characters, and `str.Words` cuts it to a number of words. The other functions tidy text before you show or store it, such as a phone number that you keep as digits only:
+When you show a long post or comment in a list, you'll want a preview that fits. `str.Limit` cuts to a number of characters and `str.Words` cuts to a number of words:
 
 | Function | Result |
 | --- | --- |
 | `str.Limit("The quick brown fox", 9)` | `The quick...` |
 | `str.LimitWith("The quick brown fox", 9, " →")` | `The quick →` |
 | `str.Words("Perfectly balanced, as all things should be.", 3)` | `Perfectly balanced, as...` |
-| `str.WordsWith("Perfectly balanced, as all things should be.", 3, " (more)")` | `Perfectly balanced, as (more)` |
-| `str.WordCount("Perfectly balanced, as all things should be.")` | `7` |
-| `str.WordWrap("The quick brown fox", 10)` | `The quick` and `brown fox`, on two lines |
-| `str.Squish("  laravel    framework  ")` | `laravel framework` |
-| `str.Deduplicate("/some//odd//path/", '/')` | `/some/odd/path/` |
-| `str.Digits("(555) 123-4567")` | `5551234567` |
+| `str.WordsWith("Perfectly balanced, as all things should be.", 3, " >>>")` | `Perfectly balanced, as >>>` |
+| `str.Excerpt("This is my name", "my", 3)` | `"...is my na..."`, `true` |
+| `str.WordWrap("The quick brown fox", 10)` | `The quick\nbrown fox` |
+| `str.WordCount("Hello   world")` | `2` |
 
-`str.Limit` and `str.Words` leave text that's already short enough as it is, so a short comment shows without the `...`.
-
-A search results page reads best when each result shows the words around the match. `str.Excerpt` returns the text around the first match of a phrase, ignoring case, with up to a number of characters on each side. It reports `false` when the text doesn't contain the phrase:
+`str.Limit` and `str.Words` add the ending only when they cut the string, and the ending doesn't count toward the limit. `str.Excerpt` returns the first match of the phrase, ignoring case, with up to that many characters on each side. It reports `false` when the phrase isn't there, so a search results page may fall back to a preview:
 
 ```go
 excerpt, ok := str.Excerpt(post.Body, query, 40)
@@ -157,54 +144,63 @@ if !ok {
 }
 ```
 
-Given `This is my name`, the phrase `my`, and 3 characters, the excerpt is `...is my na...`.
-
-<a name="padding-and-masking"></a>
-### Padding and masking
-
-Padding fills text to a width with a character, such as zeros before an invoice number:
+<a name="padding-masking-and-cleaning"></a>
+### Padding, masking, and cleaning
 
 | Function | Result |
 | --- | --- |
 | `str.PadStart("42", 5, '0')` | `00042` |
-| `str.PadEnd("Alien", 8, '-')` | `Alien---` |
+| `str.PadEnd("James", 10, '-')` | `James-----` |
 | `str.PadBoth("James", 10, '_')` | `__James___` |
+| `str.Mask("taylor@example.com", '*', 3)` | `tay***************` |
+| `str.Mask("4242424242424242", '*', 0, -4)` | `************4242` |
+| `str.Squish("  laravel    framework  ")` | `laravel framework` |
+| `str.Deduplicate("/docs//strings///methods", '/')` | `/docs/strings/methods` |
+| `str.Digits("(555) 123-4567")` | `5551234567` |
 
-To show part of a secret, such as the end of a card number on a receipt, mask the rest with `str.Mask`. It masks from an index to the end, or for a length when you give one. A negative index counts back from the end, and a negative length leaves that many characters at the end:
+`str.Mask` masks from a character position to the end of the string. You may also pass a length, and a negative length leaves that many characters unmasked at the end, so to show only the last four digits of a card number, mask from `0` with a length of `-4`. A negative position counts back from the end. When the string is already as wide as the width you pass, the padding functions return it unchanged.
+
+<a name="matching"></a>
+### Matching
+
+`str.Resembles` checks a string against a pattern in which `*` matches any characters, including none. The match is case-sensitive and must cover the whole string, which makes it useful for checking a path against a list of patterns:
 
 ```go
-str.Mask("taylor@example.com", '*', 3)      // tay***************
-str.Mask("taylor@example.com", '*', -11, 3) // taylor@***mple.com
-str.Mask("4242424242424242", '*', 0, -4)    // ************4242
+str.Resembles("posts/1/edit", "posts/*") // true
+str.Resembles("posts/1/edit", "*/edit")  // true
+str.Resembles("posts", "posts/*")        // false
 ```
 
-<a name="random-strings-and-ids"></a>
-### Random strings and IDs
+For a plain substring, prefix, or suffix, use the standard library's `strings.Contains`, `strings.HasPrefix`, and `strings.HasSuffix`. For more complex patterns, use the standard library's [`regexp`](https://pkg.go.dev/regexp) package.
 
-`str.Random` returns a string of random letters and digits, such as a token for an invitation link. It reads `crypto/rand`, so the string is safe to use as a secret:
+<a name="random-strings-and-identifiers"></a>
+## Random strings and identifiers
+
+When generating invitation links, API tokens, or unique identifiers, use the functions in the `str` package, which draw from `crypto/rand`, the operating system's cryptographically secure random number generator:
 
 ```go
-invitation.Token = str.Random(40)
+token := str.Random(40)      // 40 letters and digits
+password := str.Password(16) // letters, digits, and symbols
+id := str.UUID()             // a version 4 UUID
+ordered := str.UUID7()       // a version 7 UUID, which sorts by time
+ulid := str.ULID()           // a ULID, such as 01ARZ3NDEKTSV4RRFFQ69G5FAV
 ```
 
-`str.Password` returns a password of the length you give, with letters, digits, and symbols, and at least one of each:
+Because `str.UUID7` and `str.ULID` embed a creation timestamp at the start, they sort chronologically and append cleanly to database indexes, making them a better choice for primary keys than random `str.UUID` values. Choose `str.UUID7` for a `uuid` column, and `str.ULID` for a shorter key of 26 characters.
+
+Each of these functions returns a `string`. A model with a string [primary key](models.md#primary-keys) doesn't generate its ID, so set the ID before you create the model:
 
 ```go
-password := str.Password(16) // such as Rz8!q~Wd0#mPx.4L
-```
-
-For a model's key, use an ID that no two rows share. `str.UUID` returns a random version 4 UUID. `str.UUID7` and `str.ULID` start with the time they were made, so new rows sort after old ones and an index on the key stays compact. Pick `str.UUID7` for a `uuid` column, and `str.ULID` for a shorter key of 26 characters:
-
-```go
-str.UUID()  // 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
-str.UUID7() // 019a3b4c-5d6e-7f80-9a1b-2c3d4e5f6071
-str.ULID()  // 01ARZ3NDEKTSV4RRFFQ69G5FAV
+post := models.Post{ID: str.UUID7(), Title: "My first post"}
+if err := model.Create(r, &post); err != nil {
+	return web.Fail(err)
+}
 ```
 
 <a name="numbers"></a>
 ## Numbers
 
-The `number` package formats numbers for people to read. Each function takes any integer or floating-point type, so you may pass a model's `int64` count or a `float64` average without converting it:
+When you show a count, a file's size, or a rank, you'll want it formatted the way people read it, such as `1,234,567` rather than `1234567`. The `number` package handles this, and each of its functions takes any integer or floating-point type, so you may pass a model's `int64` count or a `float64` average without converting it:
 
 | Function | Result |
 | --- | --- |
@@ -215,12 +211,12 @@ The `number` package formats numbers for people to read. Each function takes any
 | `number.Percentage(87.25, 1)` | `87.3%` |
 | `number.Ordinal(22)` | `22nd` |
 
-A half rounds away from zero, so `number.Format(1234.5)` is `1,235`. Every function formats numbers in English, which puts a comma between thousands.
+A half rounds away from zero, so `number.Format(1234.5)` is `1,235`. Every function uses English formats, which put a comma between thousands and a period before decimals.
 
 <a name="money"></a>
 ### Money
 
-Money needs exact amounts, so a total never picks up a floating-point error. Applications store it as a whole number of cents, or as a [`numeric.Decimal`](database.md#dates-times-and-decimals) in a `decimal` column. `number.Cents` shows an amount in cents, and `number.Currency` shows one in whole units:
+Money needs exact amounts, so a total never picks up a floating-point error. Applications store it as a whole number of cents, or as a [`numeric.Decimal`](database.md#dates-times-and-decimals) in a `decimal` column. `number.Cents` shows an amount stored in cents, and `number.Currency` shows one in whole units:
 
 ```go
 number.Cents(199950, "USD")    // $1,999.50
@@ -228,43 +224,18 @@ number.Currency(19.5, "EUR")   // €19.50
 number.Currency(1999.5, "CHF") // 1,999.50 CHF
 ```
 
-`USD`, `EUR`, `GBP`, `JPY`, `CAD`, and `AUD` show their sign before the amount. Other currencies show their code after it.
-
-Currencies without a minor unit, such as the yen and the won, show no decimals. Their amounts are stored in whole units, so `number.Cents` doesn't divide them:
+`USD`, `EUR`, `GBP`, `JPY`, `CAD`, and `AUD` show their sign before the amount. Other currencies show their code after it. Currencies without a minor unit, such as the yen and the won, show no decimals, and because their amounts are stored in whole units, `number.Cents` doesn't divide them:
 
 ```go
 number.Currency(1999, "JPY") // ¥1,999
 number.Cents(1999, "JPY")    // ¥1,999
 ```
 
-To show a `numeric.Decimal`, round it to the currency's decimals first, which is exact, then pass it as a float. A float can't hold every half cent, so `1.005` passed as it is shows as `$1.00`:
+To show a `numeric.Decimal`, round it to the currency's decimals first, which is exact, then pass it as a `float64`:
 
 ```go
 number.Currency(invoice.Total.Round(2).Float64(), "USD") // $1,883.55
 ```
 
-<a name="in-views"></a>
-## In views
-
-Every view can call `upper`, `lower`, `title`, `date`, `forHumans`, `now`, `default`, and `round`, along with list functions such as `join` and `sum`. To learn what each of them does, check out the templates guide's section on [formatting values](templates.md#formatting-values). To call another function from this page in your views, add the function to `ViewFuncs` in `bootstrap/app.go`, under the name your views call. A generic function, such as `number.Abbreviate`, needs its type in brackets:
-
-```go
-ViewFuncs: func(ctx context.Context) template.FuncMap {
-	return template.FuncMap{
-		"slug":       str.Slug,
-		"limit":      str.Limit,
-		"plural":     str.Plural,
-		"abbreviate": number.Abbreviate[int64],
-	}
-},
-```
-
-```html
-<!-- resources/views/posts/card.html -->
-
-<article>
-    <h2><a href="/posts/{{slug .Title}}">{{title .Title}}</a></h2>
-    <p>{{limit .Body 120}}</p>
-    <p>{{abbreviate .Views}} views · {{forHumans .CreatedAt}}</p>
-</article>
-```
+> [!WARNING]
+> Round a `numeric.Decimal` before you convert it. A `float64` can't hold every half cent exactly, so an unrounded `1.005` shows as `$1.00` rather than `$1.01`.
