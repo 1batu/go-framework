@@ -52,7 +52,7 @@ func TestHandlersEncryptColumnsWithTheApplicationsKey(t *testing.T) {
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
 		Migrations: []db.Migration{{Name: "2026_11_13_000000_create_vaults_table", Run: func(ctx context.Context) error {
-			return db.Schema(ctx).Create(ctx, "vaults", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "vaults", func(table *db.Blueprint) {
 				table.ID()
 				table.Text("token")
 			})

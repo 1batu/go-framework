@@ -20,7 +20,7 @@ import (
 //	}
 //
 //	func createPostsTable(ctx context.Context) error {
-//		return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+//		return schema.Create(ctx, "posts", func(table *schema.Blueprint) {
 //			table.ID()
 //			table.String("title")
 //			table.Timestamps()

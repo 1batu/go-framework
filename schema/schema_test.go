@@ -13,7 +13,7 @@ import (
 )
 
 // TestEveryBuilderMethodHasAFunction keeps a migration from needing
-// db.Schema(ctx).Method(ctx, ...): each of the builder's methods that takes
+// db.From(ctx).Schema().Method(ctx, ...): each of the builder's methods that takes
 // a context has a function here.
 func TestEveryBuilderMethodHasAFunction(t *testing.T) {
 	functions := map[string]any{

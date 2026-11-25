@@ -70,7 +70,7 @@ func TestARowThatIsntFoundIsAPlain404OutsideDebugMode(t *testing.T) {
 				Drivers: []db.Driver{sqlite.Driver},
 				Config:  laraveltest.Config(),
 				Migrations: []db.Migration{{Name: "2026_11_10_000000_create_posts_table", Run: func(ctx context.Context) error {
-					return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) { table.ID() })
+					return db.From(ctx).Schema().Create(ctx, "posts", func(table *db.Blueprint) { table.ID() })
 				}}},
 			}
 			options.Config.App.Debug = debug
@@ -111,7 +111,7 @@ func TestAModelIsFoundFromItsRouteParameter(t *testing.T) {
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
 		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_posts_table", Run: func(ctx context.Context) error {
-			return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 				table.ID()
 				table.String("title")
 			})
@@ -149,7 +149,7 @@ func TestAModelIsFoundByItsRouteParameterField(t *testing.T) {
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
 		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_posts_table", Run: func(ctx context.Context) error {
-			return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 				table.ID()
 				table.String("slug")
 				table.String("title")
@@ -438,11 +438,11 @@ func TestHandlersLoadTheModelsThatMorphsLists(t *testing.T) {
 		Config:  laraveltest.Config(),
 		Morphs:  []any{Photo{}},
 		Migrations: []db.Migration{{Name: "2026_11_13_000000_create_likes_table", Run: func(ctx context.Context) error {
-			if err := db.Schema(ctx).Create(ctx, "photos", func(table *db.Blueprint) { table.ID(); table.String("caption") }); err != nil {
+			if err := db.From(ctx).Schema().Create(ctx, "photos", func(table *db.Blueprint) { table.ID(); table.String("caption") }); err != nil {
 				return err
 			}
 
-			return db.Schema(ctx).Create(ctx, "likes", func(table *db.Blueprint) { table.ID(); table.Morphs("likeable") })
+			return db.From(ctx).Schema().Create(ctx, "likes", func(table *db.Blueprint) { table.ID(); table.Morphs("likeable") })
 		}}},
 	}
 	options.Config.Database.URL = "sqlite::memory:"

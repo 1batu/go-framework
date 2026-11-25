@@ -26,7 +26,7 @@ import (
 
 func createTable(name string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		return db.Schema(ctx).Create(ctx, name, func(table *db.Blueprint) { table.ID() })
+		return db.From(ctx).Schema().Create(ctx, name, func(table *db.Blueprint) { table.ID() })
 	}
 }
 

@@ -76,7 +76,7 @@ func ViewPost(post *Post) auth.GuestAbility[User] {
 }
 
 func createUsers(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
+	return db.From(ctx).Schema().Create(ctx, "users", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name")
 		table.String("email").Unique()
@@ -755,7 +755,7 @@ func itoa(id int64) string {
 }
 
 func createSessions(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "sessions", func(table *db.Blueprint) {
+	return db.From(ctx).Schema().Create(ctx, "sessions", func(table *db.Blueprint) {
 		table.String("id").Primary()
 		table.BigInteger("user_id").Nullable().Index()
 		table.String("ip_address").Length(45).Nullable()

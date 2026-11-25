@@ -1342,10 +1342,10 @@ func TestDecimalsKeepEveryDigitInColumnsAndSums(t *testing.T) {
 func TestTypesWithTextMethodsBindAndScanAsText(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
-		if err := db.Schema(ctx).DropIfExists(ctx, "dbtest_logins"); err != nil {
+		if err := db.From(ctx).Schema().DropIfExists(ctx, "dbtest_logins"); err != nil {
 			t.Fatal(err)
 		}
-		err := db.Schema(ctx).Create(ctx, "dbtest_logins", func(table *db.Blueprint) {
+		err := db.From(ctx).Schema().Create(ctx, "dbtest_logins", func(table *db.Blueprint) {
 			table.UUID("id")
 			table.IPAddress("ip_address")
 			table.IPAddress("forwarded_for").Nullable()
