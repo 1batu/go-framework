@@ -3,6 +3,8 @@
 - [Introduction](#introduction)
 - [Setting up a Slack app](#setting-up-a-slack-app)
 - [Routing notifications](#routing-notifications)
+    - [Posting to your own workspace](#posting-to-your-own-workspace)
+    - [Posting to your users' workspaces](#posting-to-your-users-workspaces)
 - [Writing messages](#writing-messages)
     - [Text and escaping](#text-and-escaping)
     - [Blocks](#blocks)
@@ -13,18 +15,14 @@
     - [Writing actions](#writing-actions)
     - [Menus](#menus)
     - [Replying to the user](#replying-to-the-user)
-- [Posting to your users' workspaces](#posting-to-your-users-workspaces)
-    - [Distributing your app](#distributing-your-app)
-    - [Adding the app to a workspace](#adding-the-app-to-a-workspace)
-    - [Routing to an installation](#routing-to-an-installation)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Many teams already watch Slack for deploys, payments, and alerts, so it's often the best place to tell them something happened. Laravel sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages, with sections, fields, images, and buttons. A button may also run your code when someone clicks it, such as to refund an invoice from the message that reports the payment.
+Many teams already watch Slack for deploys, payments, and operational alerts, which makes it a natural place to deliver notifications. Laravel can send [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages with sections, fields, images, and interactive buttons that run your application's code when someone clicks them, such as refunding an invoice from a payment alert.
 
-For example, suppose your application has a `Team` model. This notification tells a team that their site was deployed:
+For example, suppose your application has a `Team` model. This notification alerts a team when their site is deployed:
 
 ```go
 // notifications/deployed.go
@@ -59,7 +57,7 @@ func (n Deployed) Messages(team *models.Team) (notification.Messages, error) {
 }
 ```
 
-You send the notification as you send any other notification, as in `notification.Send(r, deployed, &team)`. First, [set up a Slack app](#setting-up-a-slack-app) and give the team a [Slack route](#routing-notifications).
+Send it with `notification.Send(r, deployed, team)` once you've [set up a Slack app](#setting-up-a-slack-app) and given the team a [Slack route](#routing-notifications).
 
 <a name="setting-up-a-slack-app"></a>
 ## Setting up a Slack app
@@ -74,12 +72,17 @@ Before you send Slack messages, create a Slack app. The app is the bot that post
 
 To post to any public channel without an invitation, add the `chat:write.public` scope too. Private channels always need the invitation.
 
-Laravel reads the token into `cfg.Slack.BotToken`. When your messages have buttons or menus, you'll also set `SLACK_SIGNING_SECRET`, as [Receiving interactions](#receiving-interactions) describes. To let other workspaces add your app, you'll set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` as well, as [Distributing your app](#distributing-your-app) describes.
+When your messages include buttons or menus, also set `SLACK_SIGNING_SECRET` for [receiving interactions](#receiving-interactions). Applications that post only to their customers' workspaces store a token for each workspace and leave `SLACK_BOT_TOKEN` unset, as [posting to your users' workspaces](#posting-to-your-users-workspaces) describes.
 
 <a name="routing-notifications"></a>
 ## Routing notifications
 
-A notifiable has a `SlackRoute` method that says where its Slack messages go. For example, suppose your teams table has a `slack_channel_id` column, which is empty for a team that hasn't picked a channel:
+A notifiable has a `SlackRoute` method that returns a `slack.Route`, which says where its Slack messages are delivered.
+
+<a name="posting-to-your-own-workspace"></a>
+### Posting to your own workspace
+
+Suppose your teams table has a `slack_channel_id` column, which is empty for a team that hasn't picked a channel:
 
 ```go
 // models/team.go
@@ -88,285 +91,42 @@ func (t Team) SlackRoute() slack.Route {
 }
 ```
 
-When `SlackRoute` returns a route without a channel or a webhook, as it does here for a team without a channel, the notifiable doesn't receive Slack messages.
+When `SlackRoute` returns a route without a channel or a webhook, as it does here for a team that hasn't picked a channel, the notifiable doesn't receive Slack messages.
 
-`Channel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they still work after someone renames the channel. You'll find a channel's ID at the bottom of its details in Slack. A user ID, such as `U0123ABCDEF`, posts to the user's direct messages with your app, once you turn on the **Messages Tab** under **App Home**.
+A route's `Channel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they still work after someone renames the channel. You'll find a channel's ID at the bottom of its details in Slack. A user ID, such as `U0123ABCDEF`, posts to that user's direct messages with your app once you turn on the **Messages Tab** under **App Home** in your Slack app's settings.
 
-A route with a `Webhook` posts to an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead, which needs no token, as in `slack.Route{Webhook: t.SlackWebhookURL}`. Each webhook posts to the one channel you chose when you created the webhook.
-
-<a name="writing-messages"></a>
-## Writing messages
-
-A notification posts to Slack by adding a `slack.Message` to its `Channels`. A message starts with its text. Slack shows the text in desktop and mobile notifications, and screen readers read it in place of the blocks, so make the text say what the blocks say:
+If you don't need to pick channels as your application runs or manage a bot token, you may route notifications to a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead by setting the route's `Webhook`. This is useful for letting customers paste a webhook URL into their notification settings, or for posting internal alerts without setting `SLACK_BOT_TOKEN`:
 
 ```go
-message := slack.Message{Text: "Invoice #42 was paid by Taylor"}
-```
-
-<a name="text-and-escaping"></a>
-### Text and escaping
-
-Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. A message's text, a section's text, and a section's fields are `slack.Markdown`, which Laravel sends as it is, so text you write may use Slack's formatting, such as `*bold*`, `_italic_`, and `` `code` ``.
-
-Text from anywhere else, such as a customer's name, must be escaped, so a customer who names themselves `<!channel>` can't notify your whole channel. Go won't put a `string` variable in a `Markdown` field, so build markdown with these functions:
-
-| Function | Returns |
-| --- | --- |
-| `slack.Escape(text)` | The text with `&`, `<`, and `>` escaped |
-| `slack.Markdownf("*%s* paid", name)` | Markdown formatted like `fmt.Sprintf`, which escapes each argument unless it's `slack.Markdown` |
-| `slack.Mention(userID)` | A mention that notifies the user, as in `<@U0123ABCDEF>` |
-| `slack.Link(url, label)` | A link with an escaped label |
-| `slack.Date(t)` | A date and time that each reader sees in their own time zone |
-
-For example, this text mentions a user, links to a site, and shows when the deploy happened. `Markdownf` combines the three without escaping them, because each one is already `slack.Markdown`:
-
-```go
-text := slack.Markdownf(
-	"%s deployed %s at %s",
-	slack.Mention("U0123ABCDEF"),
-	slack.Link("https://forge.test", "forge.test"),
-	slack.Date(date.Now(ctx)),
-)
-```
-
-To send markup of your own, such as `<!here>`, convert a constant, as in `slack.Markdown("<!here> The deploy failed.")`. Never convert text that users wrote.
-
-<a name="blocks"></a>
-### Blocks
-
-Blocks lay out a message's content, such as a header, a section with fields, and a row of buttons. List them in the message's `Blocks`, from top to bottom. For example, this message reports a paid invoice with the amount, a chart, and links to the invoice and to billing:
-
-```go
-message := slack.Message{
-	Text: "Invoice #42 was paid",
-	Blocks: []slack.Block{
-		slack.Header{Text: "Invoice paid"},
-		slack.Section{
-			Text:      "Taylor paid invoice *#42*.",
-			Fields:    []slack.Field{{Label: "Amount", Value: "$1,200"}, {Label: "Plan", Value: "Pro"}},
-			Accessory: slack.Image{URL: "https://example.com/avatars/taylor.png", AltText: "Taylor"},
-		},
-		slack.Divider{},
-		slack.Image{URL: "https://example.com/charts/revenue.png", AltText: "Revenue this month"},
-		slack.Actions{Elements: []slack.Element{
-			slack.Button{Label: "View invoice", URL: "https://example.com/invoices/42", Style: slack.Primary},
-			slack.Button{Label: "Billing", URL: "https://example.com/billing"},
-		}},
-		slack.Context{Elements: []slack.ContextElement{slack.Markdown("Sent by Example")}},
-	},
+// models/team.go
+func (t Team) SlackRoute() slack.Route {
+	return slack.Route{Webhook: t.SlackWebhookURL}
 }
 ```
 
-The `slack` package has a type for each block:
-
-| Block | Shows |
-| --- | --- |
-| `slack.Header` | Large, bold, plain text |
-| `slack.Section` | Markdown text, up to ten fields in two columns, and an accessory beside them, which is a button, a menu, or an image |
-| `slack.Divider` | A line between blocks |
-| `slack.Image` | An image, with a `Title` above it when you set one |
-| `slack.Actions` | Buttons and menus side by side |
-| `slack.Context` | Small text and images, such as `slack.Image{...}` next to `slack.Markdown("Deployed by Taylor")` |
-| `slack.JSONBlock` | Any block, written as Slack's JSON, for blocks without a type here, such as `rich_text` |
-
-A `slack.Button` with a `URL` opens the URL, and one with an `Action` runs [your code](#writing-actions). `Style: slack.Primary` shows a button in green, and `slack.Danger` shows one in red. `Confirm: &slack.Confirm{Text: "Refund $1,200?"}` asks the user to confirm before the click counts.
-
-To preview a message while you design it, print the link that `message.BuilderURL()` returns. The link opens Slack's Block Kit Builder with the message's blocks.
-
-<a name="message-options"></a>
-### Message options
-
-A message has a few fields besides its blocks. `Thread` replies in the thread of the message with that timestamp, and `ReplyBroadcast` shows the reply in the channel too. `HideLinkPreviews` and `HideMediaPreviews` turn off Slack's previews of links and media.
-
-To post under another name or icon, such as a "Deploy bot" with a rocket, set `Username`, and `IconEmoji` or `IconURL`. These fields need the `chat:write.customize` scope, and webhooks ignore them. For example, this message replies in a deploy's thread as the deploy bot, without a link preview:
-
-```go
-message := slack.Message{
-	Text:             "Deploy finished.",
-	Thread:           "1700000000.000100",
-	HideLinkPreviews: true,
-	Username:         "Deploy bot",
-	IconEmoji:        ":rocket:",
-}
-```
-
-<a name="slacks-limits"></a>
-### Slack's limits
-
-Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel checks each message against these limits as the notification builds it, before it sends anything, so a message over a limit fails in your tests rather than only in production. The error names the block:
-
-```text
-slack: the message can't be sent: block 3 (section): text has 3,214 characters; Slack allows 3,000
-```
-
-When Slack refuses a message for another reason, the send fails with Slack's error, such as `channel_not_found` or `not_in_channel`. A [queued notification](notifications.md#queueing-notifications) retries a rate limit or an outage at Slack, and fails without another try for an error that won't go away.
-
-<a name="buttons-and-menus"></a>
-## Buttons and menus
-
-Some messages ask for a response, such as a payment alert with a **Refund** button or an incident with a menu to set its priority. When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel checks that Slack signed the request, then runs the button's action, which may update the message or reply to the person who clicked.
-
-<a name="receiving-interactions"></a>
-### Receiving interactions
-
-1. Mount `slack.Interactions` in your API routes, in `routes/api.go`, whose routes skip CSRF protection:
-
-    ```go
-    route.Handle("POST /slack/interactions", slack.Interactions{})
-    ```
-
-2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack.Interactions` receives requests over HTTP.
-3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
-
-`slack.Interactions` answers a request that Slack didn't sign with a `401`, so nobody else can run your actions.
-
-Slack waits only three seconds for an answer, so `slack.Interactions` queues each action and answers right away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
-
-<a name="writing-actions"></a>
-### Writing actions
-
-An action is a type whose fields are its data. Its `Handle` method receives the `ctx` and a `*slack.Interaction`. For example, suppose your users table has a `slack_id` column and an `is_admin` column, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
-
-```go
-// actions/refund.go
-package actions
-
-import (
-	"context"
-	"database/sql"
-	"errors"
-
-	"github.com/laravel/go-framework/date"
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/slack"
-
-	"app/models"
-)
-
-type Refund struct {
-	InvoiceID int64 `json:"invoice_id"`
-}
-
-func (a Refund) Handle(ctx context.Context, interaction *slack.Interaction) error {
-	user, err := model.Query[models.User]().Where("slack_id", "=", interaction.UserID).First(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return interaction.Reply(ctx, slack.Message{Text: "Connect your Slack account to refund invoices."})
-	}
-	if err != nil {
-		return err
-	}
-	if !user.IsAdmin {
-		return interaction.Reply(ctx, slack.Message{Text: "Only admins can refund invoices."})
-	}
-
-	_, err = db.Table("invoices").
-		Where("id", "=", a.InvoiceID).
-		Update(ctx, db.Values{"refunded_at": date.Now(ctx)})
-	if err != nil {
-		return err
-	}
-
-	return interaction.Update(ctx, slack.Message{
-		Text: slack.Markdownf("Invoice #%d refunded by %s", a.InvoiceID, slack.Mention(interaction.UserID)),
-	})
-}
-```
-
-List a value of each action type in your application's options, in `bootstrap/app.go`, so the worker can find an action by its name:
-
-```go
-SlackActions: []slack.Action{actions.Refund{}},
-```
-
-A [package](packages.md) adds its actions with `app.SlackActions` in its `Register` method.
-
-Put the action in a button, and Slack sends the action back with each click:
-
-```go
-slack.Button{
-	Label:   "Refund",
-	Action:  actions.Refund{InvoiceID: 42},
-	Style:   slack.Danger,
-	Confirm: &slack.Confirm{Text: "Refund $1,200?"},
-}
-```
-
-The message stores the action's fields as JSON, and Slack limits how much data a button or menu option holds, so keep the fields to IDs and load the rest in `Handle`. Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `Handle` that the person who clicked may do what the action does, as `Refund` does above.
-
-The action runs in a queued job, so an error that `Handle` returns fails the job as other jobs fail. If a click names an action type that your options don't list, Laravel logs a warning and the click does nothing.
-
-An action may give its job the same [options](queues.md#retries-and-timeouts) as other jobs with a `JobOptions` method, such as its own queue and a few tries for a call that may fail:
-
-```go
-func (Refund) JobOptions() queue.Options {
-	return queue.Options{Queue: "slack", Tries: 3, Backoff: []time.Duration{10 * time.Second}}
-}
-```
-
-Slack sends the action's name back with each click. By default, the name is the type's package path and name, such as `app/actions.Refund`. Before you move or rename an action, give it an `ActionName` method that returns its old name. Otherwise the buttons in messages you've already sent stop working. For example, if you rename `Refund` to `IssueRefund`, keep the name that Slack already holds:
-
-```go
-func (IssueRefund) ActionName() string { return "app/actions.Refund" }
-```
-
-<a name="menus"></a>
-### Menus
-
-A `slack.Select` lists options, each with an action of the same type, and picking an option runs its action. For example, suppose your application has a `SetPriority` action, written like `Refund`, whose fields are an `IncidentID` and a `Level`:
-
-```go
-priority := slack.Select{Placeholder: "Set priority", Options: []slack.Option{
-	{Label: "Low", Action: actions.SetPriority{IncidentID: 7, Level: "low"}},
-	{Label: "High", Action: actions.SetPriority{IncidentID: 7, Level: "high"}},
-}}
-```
-
-Slack has four kinds of menus. Two of them list options that you write, and the other two list the workspace's users or conversations:
-
-| Element | Shows | The action reads |
-| --- | --- | --- |
-| `slack.Select` | A menu of your options, up to 100 | The picked option's action |
-| `slack.Overflow` | A "⋯" button that opens up to five options | The picked option's action |
-| `slack.UsersSelect` | A menu of the workspace's users | `interaction.SelectedUser` |
-| `slack.ConversationsSelect` | A menu of channels and conversations | `interaction.SelectedConversation` |
-
-Put menus in an `Actions` block, or beside a section's text as the section's `Accessory`.
-
-<a name="replying-to-the-user"></a>
-### Replying to the user
-
-The `*slack.Interaction` replies through a URL that Slack sends with each click, so it needs no token. It also holds who clicked, as `UserID` and `TeamID`, and where, as `ChannelID` and `MessageTS`. Its methods answer the click:
-
-| Method | Does |
-| --- | --- |
-| `Reply(ctx, message)` | Posts a message that only the person who clicked can see |
-| `Update(ctx, message)` | Replaces the message that holds the button or menu |
-| `Delete(ctx)` | Deletes the message that holds the button or menu |
-
-Slack accepts up to five replies to a click, within 30 minutes of the click. To post after that, send a notification.
+Each incoming webhook is tied to the channel chosen when it was created in Slack, so Laravel posts every message to that channel. Unlike a bot token, an incoming webhook can't post to other channels or change the sender's name and icon.
 
 <a name="posting-to-your-users-workspaces"></a>
-## Posting to your users' workspaces
+### Posting to your users' workspaces
 
 A platform that notifies its customers, such as with deployment messages in each team's channel, needs its app in each customer's workspace. Each customer adds your app through Slack's OAuth flow, which gives your application a bot token for their workspace.
 
 <a name="distributing-your-app"></a>
-### Distributing your app
+#### Distributing your app
 
 1. In your app's settings, open **OAuth & Permissions**. Under **Redirect URLs**, add your callback URL, such as `https://example.com/slack/callback`. It must use HTTPS.
 2. Add the bot token scopes your app needs, such as `chat:write` and `incoming-webhook`. With `incoming-webhook`, the person who adds the app picks a channel on Slack's consent screen.
 3. Open **Manage Distribution** and activate public distribution. Other workspaces can then add your app without a listing in the Slack Marketplace.
 4. Copy the **Client ID** and **Client Secret** from **Basic Information** into `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`.
 
-Laravel reads them into `cfg.Slack.ClientID` and `cfg.Slack.ClientSecret`.
+Laravel reads both values for you, and the `slack` functions in the next section use them, so your application doesn't pass them around itself.
 
 <a name="adding-the-app-to-a-workspace"></a>
-### Adding the app to a workspace
+#### Adding the app to a workspace
 
-Two handlers add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first handler stores a random `state` in the [session](session.md), and the second checks it, so another site can't connect its own workspace to your customer's team.
+Two handlers add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first stores a random `state` in the [session](session.md), and the second checks it, so another site can't connect its own workspace to your customer's team.
 
-For example, suppose each user is on a team through a `TeamID` field, and your teams table has a `slack_channel_id` column and a nullable `text` column named `slack_bot_token`. Anyone who holds the bot token can post as your app in the customer's workspace, so [encrypt the column](encryption.md#encrypting-model-columns):
+Suppose each user has a `team_id` column, and your teams table has a `slack_channel_id` column and a nullable `text` column named `slack_bot_token`. Anyone who holds the bot token can post as your app in the customer's workspace, so [encrypt the column](encryption.md#encrypting-model-columns):
 
 ```go
 // models/team.go
@@ -439,9 +199,9 @@ func Callback(r *web.Request) *web.Response {
 }
 ```
 
-When the customer cancels, Slack sends them back with an `error` query parameter instead of a `code`, so the callback responds with a `400`. The `Installation` also holds the workspace's `TeamID` and `TeamName`, which you may store to show the customer which workspace they connected.
+When the customer cancels, Slack sends them back with an `error` query parameter instead of a `code`, so the callback responds with a `400`.
 
-Register both handlers in your `web` routes, which provide the session, for signed-in users:
+Register both handlers in `routes/web.go` for authenticated users, so the session middleware is active:
 
 ```go
 // routes/web.go
@@ -458,9 +218,9 @@ Then link to the first route with an **Add to Slack** button on your team's sett
 ```
 
 <a name="routing-to-an-installation"></a>
-### Routing to an installation
+#### Routing to an installation
 
-Once a team has added your app, route the team's notifications with the team's own token. A route's `Token` replaces `SLACK_BOT_TOKEN` for that route:
+Once a team has connected their workspace, update the team's `SlackRoute` method to post each notification with that team's own bot token rather than `SLACK_BOT_TOKEN`. Because `SlackBotToken` is a `crypt.Encrypted[string]`, Laravel decrypts it when the model loads, so you may pass its `Value` as the route's `Token`:
 
 ```go
 // models/team.go
@@ -473,45 +233,359 @@ func (t Team) SlackRoute() slack.Route {
 }
 ```
 
-A team that hasn't added the app gets an empty route, so the team doesn't receive Slack messages.
+A team that hasn't added your app gets an empty route, so the team doesn't receive Slack messages.
 
 Teams often want their messages in another channel later, such as one they pick on your settings page. Store that channel's ID in `slack_channel_id` instead, and ask the team to invite your app to the channel with `/invite @YourApp`. A public channel needs no invitation when the app has the `chat:write.public` scope.
+
+<a name="writing-messages"></a>
+## Writing messages
+
+A notification posts to Slack by adding a `slack.Message` to its `Channels`. A message starts with its fallback text. Slack displays this text in desktop and mobile notifications and gives it to screen readers in place of the blocks, so keep it in step with your blocks:
+
+```go
+message := slack.Message{Text: "Invoice #42 was paid by Taylor"}
+```
+
+<a name="text-and-escaping"></a>
+### Text and escaping
+
+Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. A message's text, a section's text, and a section's fields are `slack.Markdown`, which Laravel sends as it is, so text you write in your code may use Slack's formatting, such as `*bold*`, `_italic_`, and `` `code` ``.
+
+Text from anywhere else, such as a customer's name, must be escaped, so a customer who names themselves `<!channel>` can't notify your whole channel. Go won't put a `string` variable in a `slack.Markdown` field, so build the markdown with these functions:
+
+| Function | Returns |
+| --- | --- |
+| `slack.Markdownf("*%s* paid", name)` | Markdown formatted like `fmt.Sprintf`, which escapes each argument unless it's `slack.Markdown` |
+| `slack.Escape(text)` | The text with `&`, `<`, and `>` escaped |
+| `slack.Mention(userID)` | A mention that notifies the user, as in `<@U0123ABCDEF>` |
+| `slack.Link(url, label)` | A link with an escaped label |
+| `slack.Date(t)` | A date and time that each reader sees in their own time zone |
+
+Combine them with `Markdownf`, which leaves each one as it is because it's already `slack.Markdown`:
+
+```go
+text := slack.Markdownf(
+	"%s deployed %s at %s",
+	slack.Mention("U0123ABCDEF"),
+	slack.Link("https://forge.test", "forge.test"),
+	slack.Date(date.Now(ctx)),
+)
+```
+
+To send markup of your own, such as `<!here>`, convert a constant, as in `slack.Markdown("<!here> The deploy failed.")`. Never convert text that users wrote.
+
+<a name="blocks"></a>
+### Blocks
+
+![An invoice-paid Slack message with amount and plan fields, plus buttons to view the invoice and open billing](images/slack-invoice-paid.webp)
+
+List [Block Kit elements](https://docs.slack.dev/reference/block-kit/block-elements) in the message's `Blocks`, in order from top to bottom:
+
+```go
+message := slack.Message{
+	Text: "Invoice #42 was paid",
+	Blocks: []slack.Block{
+		slack.Header{Text: "Invoice paid"},
+		slack.Section{
+			Text: "Taylor paid invoice *#42*.",
+			Fields: []slack.Field{
+				{Label: "Amount", Value: "$1,200"},
+				{Label: "Plan", Value: "Pro"},
+			},
+			Accessory: slack.Image{URL: "https://example.com/avatars/taylor.png", AltText: "Taylor"},
+		},
+		slack.Divider{},
+		slack.Image{URL: "https://example.com/charts/revenue.png", AltText: "Revenue this month"},
+		slack.Actions{Elements: []slack.Element{
+			slack.Button{Label: "View invoice", URL: "https://example.com/invoices/42", Style: slack.Primary},
+			slack.Button{Label: "Billing", URL: "https://example.com/billing"},
+		}},
+		slack.Context{Elements: []slack.ContextElement{slack.Markdown("Sent by Example")}},
+	},
+}
+```
+
+| Block | Adds |
+| --- | --- |
+| `slack.Header` | Large, bold, plain text |
+| `slack.Section` | Markdown text, up to ten two-column fields, and a single accessory (a button, menu, or image) |
+| `slack.Divider` | A line between blocks |
+| `slack.Image` | An image |
+| `slack.Actions` | Buttons and menus side by side |
+| `slack.Context` | Small text and images, such as a `slack.Image` beside `slack.Markdown("Deployed by Taylor")` |
+| `slack.JSONBlock` | Any block, written as Slack's JSON, for blocks without a type here, such as `rich_text` |
+
+A `slack.Button` with a `URL` opens the URL, and one with an `Action` runs an [interactive action](#writing-actions). Set `Style: slack.Primary` for a green button or `slack.Danger` for a red button, and `Confirm: &slack.Confirm{Text: "Refund $1,200?"}` to require confirmation before the action runs.
+
+> [!NOTE]
+> To inspect a message's layout while designing it, print the link that `message.BuilderURL()` returns, which opens Slack's Block Kit Builder preloaded with your blocks.
+
+<a name="message-options"></a>
+### Message options
+
+Beyond blocks, a message has fields for threading and link previews: set `Thread` to a message's timestamp to reply inside its thread, `ReplyBroadcast` to also show the reply in the channel, and `HideLinkPreviews` or `HideMediaPreviews` to turn off Slack's automatic previews.
+
+To post under another name or icon, such as a "Deploy bot" with a rocket, set `Username`, and `IconEmoji` or `IconURL`. These fields need the `chat:write.customize` scope, and webhooks ignore them:
+
+```go
+message := slack.Message{
+	Text:             "Deploy finished.",
+	Thread:           "1700000000.000100",
+	HideLinkPreviews: true,
+	Username:         "Deploy bot",
+	IconEmoji:        ":rocket:",
+}
+```
+
+<a name="slacks-limits"></a>
+### Slack's limits
+
+Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel checks each message against these limits as the notification builds it, before it sends anything, so a message over a limit fails in your tests rather than only in production.
+
+When Slack refuses a message for another reason, the send fails with Slack's error, such as `channel_not_found` or `not_in_channel`.
+
+<a name="buttons-and-menus"></a>
+## Buttons and menus
+
+Some messages ask for a response, such as a payment alert with a **Refund** button or an incident with a menu to set its priority. When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel checks that Slack signed the request, then runs the button's action, which may update the message or reply to the person who clicked.
+
+<a name="receiving-interactions"></a>
+### Receiving interactions
+
+You only need an interaction endpoint if your messages include buttons with an `Action` or menus. If you only send one-way notifications or buttons with a `URL`, you may skip this setup.
+
+1. Mount `slack.Interactions` in `routes/api.go`, whose routes skip CSRF protection:
+
+    ```go
+    // routes/api.go
+    route.Handle("POST /slack/interactions", slack.Interactions{})
+    ```
+
+2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack.Interactions` receives requests over HTTP.
+3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
+
+Slack expects a response within three seconds, so `slack.Interactions` queues each action and responds immediately. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development to run actions during the request.
+
+<a name="writing-actions"></a>
+### Writing actions
+
+An action is a type whose fields are its data. Its `Handle` method receives the `ctx` and a `*slack.Interaction`. You may define an action beside the notification that renders its button, or group your actions in an `actions` package as your application grows.
+
+For example, suppose your users table has `slack_id` and `is_admin` columns, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
+
+```go
+// actions/refund.go
+package actions
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/slack"
+
+	"app/models"
+)
+
+type Refund struct {
+	InvoiceID int64 `json:"invoice_id"`
+}
+
+func (a Refund) Handle(ctx context.Context, interaction *slack.Interaction) error {
+	user, err := model.Query[models.User]().Where("slack_id", "=", interaction.UserID).First(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return interaction.Reply(ctx, slack.Message{Text: "Connect your Slack account to refund invoices."})
+	}
+	if err != nil {
+		return err
+	}
+
+	if !user.IsAdmin {
+		return interaction.Reply(ctx, slack.Message{Text: "Only admins can refund invoices."})
+	}
+
+	_, err = db.Table("invoices").
+		Where("id", "=", a.InvoiceID).
+		Update(ctx, db.Values{"refunded_at": date.Now(ctx)})
+	if err != nil {
+		return err
+	}
+
+	text := slack.Markdownf("Invoice #%d refunded by %s", a.InvoiceID, slack.Mention(interaction.UserID))
+
+	return interaction.Update(ctx, slack.Message{Text: text})
+}
+```
+
+List a value of each action type in your application's options, in `bootstrap/app.go`, so the queue worker can find an action when Slack sends it back. A click on an action type that isn't listed does nothing:
+
+```go
+SlackActions: []slack.Action{actions.Refund{}},
+```
+
+Put the action in a button, and Slack sends it back with each click:
+
+```go
+slack.Button{
+	Label:   "Refund",
+	Action:  actions.Refund{InvoiceID: 42},
+	Style:   slack.Danger,
+	Confirm: &slack.Confirm{Text: "Refund $1,200?"},
+}
+```
+
+`Handle` returns an `error`, which fails the action's job as an error fails any other job.
+
+The message stores the action's fields as JSON, so keep them to IDs and load the rest in `Handle`. Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `Handle` that the person who clicked may do what the action does, as `Refund` does above.
+
+Because actions run as [queued jobs](queues.md), an action may have the same `JobOptions` method as [other jobs](queues.md#job-options), such as to give it its own queue and a few tries:
+
+```go
+func (Refund) JobOptions() queue.Options {
+	return queue.Options{Queue: "slack", Tries: 3}
+}
+```
+
+Slack also sends the action's name back with each click. By default, the name is the type's package path and name, such as `app/actions.Refund`, so moving or renaming the type breaks the buttons in messages you've already sent. Before you rename an action, give it an `ActionName` method that returns its old name. For example, if you rename `Refund` to `IssueRefund`:
+
+```go
+func (IssueRefund) ActionName() string { return "app/actions.Refund" }
+```
+
+> [!NOTE]
+> To fill in a user's `slack_id`, most applications either look it up by email with Slack's [`users.lookupByEmail`](https://docs.slack.dev/reference/methods/users.lookupByEmail) Web API method, which needs the `users:read.email` bot scope, and store the ID on the user, or store it when the user connects their Slack account through OAuth.
+
+<a name="menus"></a>
+### Menus
+
+You may add menus inside an `Actions` block, or attach one beside a section's text as the section's `Accessory`.
+
+A `slack.Select` displays a dropdown of up to 100 options, each with an action of the same type, and picking an option runs its action. For example, suppose your application defines a `SetPriority` action with an `IncidentID` and a `Level`:
+
+```go
+priority := slack.Select{Placeholder: "Set priority", Options: []slack.Option{
+	{Label: "Low", Action: actions.SetPriority{IncidentID: 7, Level: "low"}},
+	{Label: "High", Action: actions.SetPriority{IncidentID: 7, Level: "high"}},
+}}
+
+message := slack.Message{
+	Text:   "Incident #7 opened",
+	Blocks: []slack.Block{slack.Actions{Elements: []slack.Element{priority}}},
+}
+```
+
+When you want a compact "⋯" button instead of a full dropdown, use `slack.Overflow` with up to five options. It pairs well with a section's `Accessory` for secondary actions:
+
+```go
+menu := slack.Overflow{Options: []slack.Option{
+	{Label: "Acknowledge", Action: actions.ManageIncident{IncidentID: 7, Status: "acknowledged"}},
+	{Label: "Close", Action: actions.ManageIncident{IncidentID: 7, Status: "closed"}},
+}}
+
+section := slack.Section{Text: "Incident *#7*: API latency spike", Accessory: menu}
+```
+
+To let someone pick from the workspace's users, use `slack.UsersSelect` with the action to run:
+
+```go
+assign := slack.UsersSelect{
+	Placeholder: "Assign to...",
+	Action:      actions.AssignIncident{IncidentID: 7},
+}
+```
+
+Inside your action's `Handle` method, read the chosen user's Slack ID from `interaction.SelectedUser`:
+
+```go
+if slackUserID := interaction.SelectedUser; slackUserID != "" {
+	// Assign the incident...
+}
+```
+
+Similarly, `slack.ConversationsSelect` lets someone pick a channel or conversation from the workspace, and `interaction.SelectedConversation` holds the chosen conversation's ID inside `Handle`:
+
+```go
+forward := slack.ConversationsSelect{
+	Placeholder: "Forward to channel...",
+	Action:      actions.ForwardIncident{IncidentID: 7},
+}
+```
+
+<a name="replying-to-the-user"></a>
+### Replying to the user
+
+A `*slack.Interaction` responds through the response URL that Slack sends with each click, so it doesn't need a bot token.
+
+To send a message that only the person who clicked the button or menu can see, call `Reply`:
+
+```go
+err := interaction.Reply(ctx, slack.Message{Text: "Only admins can refund invoices."})
+```
+
+To replace the message that holds the button or menu, call `Update`. Both `Reply` and `Update` take a `slack.Message`, so the response may have blocks too:
+
+```go
+err := interaction.Update(ctx, slack.Message{
+	Text:   "Invoice #42 refunded",
+	Blocks: []slack.Block{slack.Section{Text: "Invoice *#42* has been refunded."}},
+})
+```
+
+To remove the message altogether, call `Delete`:
+
+```go
+err := interaction.Delete(ctx)
+```
+
+Slack permits up to five responses to a click within 30 minutes. After that, send a notification instead.
 
 <a name="testing"></a>
 ## Testing
 
-You'll want to check that the right teams hear about the right events without posting to a real workspace. A `slacktest.Fake` records each message in place of posting it. Build the client, then pass it to `slacktest.New`, which installs the fake in the client's application:
+In tests, you may check that Slack notifications are sent with the expected content without posting to a real workspace. The [notification fake](notifications.md#testing) records Slack messages along with the other channels, and `notificationtest.Message[slack.Message]` returns the message that was built:
 
 ```go
 package feature_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/notificationtest"
 	"github.com/laravel/go-framework/slack"
-	"github.com/laravel/go-framework/slacktest"
 
+	"app/models"
+	"app/notifications"
 	"app/tests"
 )
 
 func TestDeployingNotifiesTheTeam(t *testing.T) {
 	client := tests.New(t)
-	posts := slacktest.New(client)
+	sent := notificationtest.New(client)
 
-	// Create the team with its Slack channel...
+	team := &models.Team{Name: "Forge", SlackChannelID: "C0123ABCDEF"}
+	if err := model.Create(client.Context(), team); err != nil {
+		t.Fatal(err)
+	}
 
-	client.Post("/teams/1/deployments", nil).AssertOK()
+	client.Post(fmt.Sprintf("/teams/%d/deployments", team.ID), nil).AssertOK()
 
-	posts.AssertSent(func(post slack.Post) bool {
-		return post.Route.Channel == "C0123ABCDEF" && strings.Contains(string(post.Message.Text), "was deployed")
+	sent.AssertSentTo(team, func(deployed notificationtest.Sent[notifications.Deployed]) bool {
+		message, ok := notificationtest.Message[slack.Message](deployed)
+
+		return ok && strings.Contains(string(message.Text), "was deployed")
 	})
 }
 ```
 
-A message over [Slack's limits](#slacks-limits) fails the test, as it would fail a real send. Besides `AssertSent`, the fake has `AssertSentTimes(count)`, `AssertNothingSent()`, and `Sent()`, which returns each post in order.
+A message over [Slack's limits](#slacks-limits) fails the test, as it would fail a real send. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
 
-The fake records the responses of [actions](#replying-to-the-user) too, in place of sending them to Slack. A response's `Response` field is `slack.Replied`, `slack.Updated`, or `slack.Deleted`, and its route's `Channel` is the channel of the message that was clicked. You may therefore test an action without a click, by calling its `Handle` with an `Interaction` of your own. For example, this test checks that the [`Refund`](#writing-actions) action turns away a user who isn't an admin:
+To test an action, you may call its `Handle` method with an `Interaction` of your own. A `slacktest.Fake` records the action's response in place of sending it to Slack, and sets the response's `Response` field to `slack.Replied`, `slack.Updated`, or `slack.Deleted`. For example, this test checks that the [`Refund`](#writing-actions) action turns away a user who isn't an admin:
 
 ```go
 func TestOnlyAdminsCanRefundInvoices(t *testing.T) {
@@ -520,35 +594,15 @@ func TestOnlyAdminsCanRefundInvoices(t *testing.T) {
 
 	// Create a user who isn't an admin, with the Slack ID U0123ABCDEF...
 
-	interaction := &slack.Interaction{UserID: "U0123ABCDEF", ChannelID: "C0123ABCDEF", MessageTS: "1700000000.000100"}
-	if err := (actions.Refund{InvoiceID: 42}).Handle(client.Context(), interaction); err != nil {
+	interaction := &slack.Interaction{UserID: "U0123ABCDEF", ChannelID: "C0123ABCDEF"}
+
+	err := actions.Refund{InvoiceID: 42}.Handle(client.Context(), interaction)
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	posts.AssertSent(func(post slack.Post) bool {
 		return post.Response == slack.Replied && post.Message.Text == "Only admins can refund invoices."
 	})
-}
-```
-
-The [notification fake](notifications.md#testing) records Slack messages along with the rest of each notification. `notificationtest.Message[slack.Message](sent)` returns the message that was built, and `false` when the notifiable received none. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
-
-To test your callback without a real workspace, fake Slack's answer to `slack.com/api/oauth.v2.access` with the [HTTP client fake](http-client.md#testing). Then sign in, store a state in the session with [`WithSession`](session.md#testing), and visit the callback with the same state:
-
-```go
-func TestAddingTheAppStoresTheTeamsChannel(t *testing.T) {
-	client := tests.New(t)
-	httpclienttest.New(client).Respond("slack.com/api/oauth.v2.access", httpclienttest.JSON(map[string]any{
-		"ok":               true,
-		"access_token":     "xoxb-test",
-		"incoming_webhook": map[string]any{"channel_id": "C0123ABCDEF"},
-	}))
-
-	// Create a team and a user in it...
-
-	client.ActingAs(&user).
-		WithSession(map[string]any{"slack.state": "test-state"}).
-		Get("/slack/callback?state=test-state&code=test-code").
-		AssertRedirect("/settings/notifications")
 }
 ```
