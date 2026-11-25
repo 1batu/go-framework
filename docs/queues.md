@@ -930,7 +930,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A `*queue.Batch` encodes as JSON. Its fields include `TotalJobs`, `PendingJobs`, and `FailedJobs`. Its `Progress` method returns a percentage from 0 to 100, and its `Finished` and `Cancelled` methods report whether the batch has finished or was cancelled.
+A `*queue.Batch` encodes as JSON, with its `processed_jobs` and `progress` next to its fields, so a page that polls the batch can show a progress bar. Its fields include `TotalJobs`, `PendingJobs`, and `FailedJobs`. Its `Progress` method returns a percentage from 0 to 100, and its `Finished` and `Cancelled` methods report whether the batch has finished or was cancelled.
 
 <a name="batch-failures"></a>
 ### Batch failures

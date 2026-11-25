@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
@@ -37,6 +38,17 @@ func (b *Batch) Progress() int {
 	}
 
 	return int(b.ProcessedJobs() * 100 / b.TotalJobs)
+}
+
+// MarshalJSON encodes the batch's fields with its processed jobs and its
+// progress, so a page that polls the batch needs no arithmetic of its own.
+func (b *Batch) MarshalJSON() ([]byte, error) {
+	type fields Batch
+	return json.Marshal(struct {
+		*fields
+		ProcessedJobs int64 `json:"processed_jobs"`
+		Progress      int   `json:"progress"`
+	}{(*fields)(b), b.ProcessedJobs(), b.Progress()})
 }
 
 // Finished reports whether every job of the batch has run.

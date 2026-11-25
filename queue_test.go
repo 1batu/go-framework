@@ -2,6 +2,7 @@ package laravel_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -984,6 +985,10 @@ func TestABatchCallsItsCallbacksAsItsJobsEnd(t *testing.T) {
 		batch, ok, err := q.FindBatch(ctx, id)
 		if err != nil || !ok || batch.Name != "Import" || batch.Progress() != 100 || !batch.Finished() {
 			t.Errorf("FindBatch returned %+v, %t, %v, want a finished batch", batch, ok, err)
+		}
+		encoded, err := json.Marshal(batch)
+		if err != nil || !strings.Contains(string(encoded), fmt.Sprintf(`"processed_jobs":%d,"progress":100`, batch.TotalJobs)) {
+			t.Errorf("the batch encodes as %s, %v, want its processed jobs and progress", encoded, err)
 		}
 
 		key = t.Name() + "/fails"
