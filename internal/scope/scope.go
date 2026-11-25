@@ -5,7 +5,10 @@
 // none of them.
 package scope
 
-import "context"
+import (
+	"context"
+	"log/slog"
+)
 
 type key struct{}
 
@@ -37,4 +40,15 @@ func Find[T any](ctx context.Context) (T, bool) {
 	app, ok := ctx.Value(key{}).(T)
 
 	return app, ok
+}
+
+// Logger returns the logger of the application that ctx carries, or
+// slog.Default when ctx carries none, for framework code that works
+// without an application too.
+func Logger(ctx context.Context) *slog.Logger {
+	if app, ok := Find[interface{ Logger() *slog.Logger }](ctx); ok {
+		return app.Logger()
+	}
+
+	return slog.Default()
 }
