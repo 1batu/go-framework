@@ -47,6 +47,25 @@ type NamedRoute struct {
 	Domain string
 }
 
+// Params returns the names of the route's parameters, those of its domain
+// first: account and user for {account}.example.com and /users/{user:slug}.
+func (route NamedRoute) Params() []string {
+	var names []string
+	for _, part := range route.parts() {
+		if name, _, kind := parsePart(part); kind != literal {
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+
+// parts returns the labels of the route's domain and the segments of its
+// path.
+func (route NamedRoute) parts() []string {
+	return slices.Concat(strings.Split(route.Domain, "."), strings.Split(route.URI, "/"))
+}
+
 // A Generator builds URLs.
 type Generator struct {
 	// Root is the scheme and host that URLs start with, such as
@@ -303,7 +322,7 @@ func (g *Generator) keys(fields map[string]string, params Params) (Params, error
 // each with the field it names after a colon, as slug in {post:slug}, or "".
 func fieldsOf(route NamedRoute) map[string]string {
 	fields := map[string]string{}
-	for _, part := range slices.Concat(strings.Split(route.Domain, "."), strings.Split(route.URI, "/")) {
+	for _, part := range route.parts() {
 		if name, field, kind := parsePart(part); kind != literal {
 			fields[name] = field
 		}

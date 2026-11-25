@@ -2,6 +2,7 @@ package urls
 
 import (
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,17 @@ func generator() *Generator {
 			return route, ok
 		},
 		Now: func() time.Time { return time.Unix(1_900_000_000, 0) },
+	}
+}
+
+func TestParamsListTheDomainsThenThePaths(t *testing.T) {
+	route := NamedRoute{URI: "/users/{user:slug}/posts/{page?}/{path...}", Domain: "{account}.example.com"}
+
+	if got, want := route.Params(), []string{"account", "user", "page", "path"}; !slices.Equal(got, want) {
+		t.Errorf("Params() = %q, want %q", got, want)
+	}
+	if got := (NamedRoute{URI: "/"}).Params(); got != nil {
+		t.Errorf("Params() of / = %q, want none", got)
 	}
 }
 
