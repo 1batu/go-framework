@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -235,14 +235,15 @@ func (g *Generator) route(name string, params Params) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("urls: no route is named %q", name)
 	}
-	params, err := g.keys(route.Domain+route.URI, params)
+	fields := fieldsOf(route)
+	params, err := g.keys(fields, params)
 	if err != nil {
 		return "", fmt.Errorf("urls: route %q: %w", name, err)
 	}
 
 	query := url.Values{}
 	for key, value := range params {
-		if value != nil && !hasParameter(route.Domain+route.URI, key) {
+		if _, isParameter := fields[key]; value != nil && !isParameter {
 			addQuery(query, key, value)
 		}
 	}
@@ -270,8 +271,8 @@ func (g *Generator) route(name string, params Params) (string, error) {
 }
 
 // keys returns params with each value replaced by what the URL holds for
-// it, as RouteKey decides.
-func (g *Generator) keys(pattern string, params Params) (Params, error) {
+// it, as RouteKey decides from the field its parameter names.
+func (g *Generator) keys(fields map[string]string, params Params) (Params, error) {
 	if g.RouteKey == nil {
 		return params, nil
 	}
@@ -281,7 +282,7 @@ func (g *Generator) keys(pattern string, params Params) (Params, error) {
 		if value == nil {
 			continue
 		}
-		key, err := g.RouteKey(value, column(pattern, name))
+		key, err := g.RouteKey(value, fields[name])
 		if err != nil {
 			return nil, fmt.Errorf("the %q parameter: %w", name, err)
 		}
@@ -291,17 +292,17 @@ func (g *Generator) keys(pattern string, params Params) (Params, error) {
 	return keyed, nil
 }
 
-// column returns the column that a route's parameter names, as slug in
-// {post:slug}, or "".
-func column(pattern, name string) string {
-	for _, part := range placeholders.FindAllString(pattern, -1) {
-		param, field, _ := strings.Cut(strings.TrimRight(part[1:len(part)-1], "?."), ":")
-		if param == name {
-			return field
+// fieldsOf returns the parameters of a route's domain and path by name,
+// each with the field it names after a colon, as slug in {post:slug}, or "".
+func fieldsOf(route NamedRoute) map[string]string {
+	fields := map[string]string{}
+	for _, part := range slices.Concat(strings.Split(route.Domain, "."), strings.Split(route.URI, "/")) {
+		if name, field, kind := parsePart(part); kind != literal {
+			fields[name] = field
 		}
 	}
 
-	return ""
+	return fields
 }
 
 // normalizeRoot lowercases the scheme and host and drops the scheme's default
@@ -347,7 +348,7 @@ func fill(pattern string, params Params) (string, error) {
 	leftOut := ""
 
 	for _, segment := range segments {
-		name, kind := parameter(segment)
+		name, _, kind := parsePart(segment)
 		if kind == literal {
 			filled = append(filled, segment)
 			continue
@@ -380,7 +381,7 @@ func fill(pattern string, params Params) (string, error) {
 func fillDomain(pattern string, params Params) (string, error) {
 	labels := strings.Split(pattern, ".")
 	for i, label := range labels {
-		name, kind := parameter(label)
+		name, _, kind := parsePart(label)
 		if kind == literal {
 			continue
 		}
@@ -418,39 +419,28 @@ type kind int
 
 const (
 	literal kind = iota
-	required
+	parameter
 	optional
 	wildcard
 )
 
-func parameter(part string) (string, kind) {
+// parsePart parses one segment of a route's path or one label of its
+// domain: the parameter's name, the field after its colon, and its kind.
+func parsePart(part string) (name, field string, k kind) {
 	if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
-		return "", literal
+		return "", "", literal
 	}
 
-	name, k := part[1:len(part)-1], required
+	name, k = part[1:len(part)-1], parameter
 	if trimmed, ok := strings.CutSuffix(name, "?"); ok {
 		name, k = trimmed, optional
 	} else if trimmed, ok := strings.CutSuffix(name, "..."); ok {
 		name, k = trimmed, wildcard
 	}
-	// A field, as slug in {post:slug}, doesn't change the parameter's name.
-	name, _, _ = strings.Cut(name, ":")
+	name, field, _ = strings.Cut(name, ":")
 
-	return name, k
+	return name, field, k
 }
-
-func hasParameter(pattern, name string) bool {
-	for _, part := range placeholders.FindAllString(pattern, -1) {
-		if found, _ := parameter(part); found == name {
-			return true
-		}
-	}
-
-	return false
-}
-
-var placeholders = regexp.MustCompile(`\{[^{}]*\}`)
 
 // addQuery adds a value to the query string, repeating a slice's items
 // under key[]. A slice type with a String method, such as net.IP, is one
