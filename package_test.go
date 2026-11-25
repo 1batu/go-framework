@@ -520,6 +520,26 @@ func TestTheApplicationsLogHandlerReceivesRecordsBeforeThePackages(t *testing.T)
 	}
 }
 
+func TestALogHandlerReadsTheProcesssEnvironmentBesideAConfigOfItsOwn(t *testing.T) {
+	t.Setenv("TRACKER_NAME", "tracker")
+	var name string
+	app, err := laravel.New(laravel.Options{
+		Config: laraveltest.Config(),
+		LogHandler: func(next slog.Handler, env *config.Env) (slog.Handler, error) {
+			name = env.String("TRACKER_NAME", "")
+			return next, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	if name != "tracker" {
+		t.Errorf("the log handler read TRACKER_NAME as %q, want the process's tracker", name)
+	}
+}
+
 func TestALogHandlerThatFailsStopsTheApplication(t *testing.T) {
 	_, err := laravel.New(laravel.Options{
 		Config: laraveltest.Config(),
