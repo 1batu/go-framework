@@ -454,15 +454,17 @@ func (c *Cache) Flush(ctx context.Context) error {
 }
 
 // Prune removes the store's expired values and locks now, when the store
-// is a [PruningStore]. The database store also prunes on its own about once
-// an hour, and other stores expire values as they go, so Prune is for when
-// you want the rows gone at once, as cache:prune does.
-func (c *Cache) Prune(ctx context.Context) error {
-	if pruning, ok := c.store.(PruningStore); ok {
-		return pruning.Prune(ctx)
+// is a [PruningStore], and reports whether it is. The database store also
+// prunes on its own about once an hour, and other stores expire values as
+// they go, so Prune is for when you want the rows gone at once, as
+// cache:prune does.
+func (c *Cache) Prune(ctx context.Context) (bool, error) {
+	pruning, ok := c.store.(PruningStore)
+	if !ok {
+		return false, nil
 	}
 
-	return nil
+	return true, pruning.Prune(ctx)
 }
 
 // decoded returns the key's value as a T, and reports false when the key

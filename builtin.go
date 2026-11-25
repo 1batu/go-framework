@@ -431,12 +431,13 @@ func (a *App) pruneCache(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := store.Store().(cache.PruningStore); !ok {
+	prunes, err := store.Prune(ctx)
+	if err != nil {
+		return err
+	}
+	if !prunes {
 		c.Info("The cache store expires its values itself, so there's nothing to prune.")
 		return nil
-	}
-	if err := store.Prune(ctx); err != nil {
-		return err
 	}
 	c.Success("Expired cache values pruned.")
 

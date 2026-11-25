@@ -759,8 +759,8 @@ func TestPruneDeletesExpiredRowsAtOnce(t *testing.T) {
 		}
 	}
 
-	if err := c.Prune(ctx); err != nil {
-		t.Fatal(err)
+	if prunes, err := c.Prune(ctx); err != nil || !prunes {
+		t.Fatalf("pruning the database store reported %t, %v, want true, nil", prunes, err)
 	}
 
 	keys, err := db.Table("cachetest_cache").On(conn).Pluck[string](ctx, "key")
@@ -771,7 +771,7 @@ func TestPruneDeletesExpiredRowsAtOnce(t *testing.T) {
 	if err != nil || len(locks) != 0 {
 		t.Errorf("the locks table holds %v (%v), want no rows", locks, err)
 	}
-	if err := cache.New(cache.NewMemoryStore(), "").Prune(ctx); err != nil {
-		t.Errorf("pruning a store that isn't a PruningStore returned %v, want nil", err)
+	if prunes, err := cache.New(cache.NewMemoryStore(), "").Prune(ctx); err != nil || prunes {
+		t.Errorf("pruning a store that isn't a PruningStore reported %t, %v, want false, nil", prunes, err)
 	}
 }
