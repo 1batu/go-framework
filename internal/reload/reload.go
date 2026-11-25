@@ -12,11 +12,13 @@
 package reload
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"html"
 	"io/fs"
+	"iter"
 	"path/filepath"
 	"time"
 )
@@ -24,8 +26,8 @@ import (
 // Path is the stream's path, served in debug mode.
 const Path = "/_laravel/reload"
 
-// Interval is how often the stream checks the views.
-const Interval = 200 * time.Millisecond
+// interval is how often the stream checks the views.
+const interval = 200 * time.Millisecond
 
 // boot identifies this process.
 var boot = func() string {
@@ -35,9 +37,36 @@ var boot = func() string {
 	return hex.EncodeToString(bytes)
 }()
 
-// Version returns the application's current version: the process, and the
+// Versions yields the application's version under base, and again
+// whenever a view changes, until ctx is done.
+func Versions(ctx context.Context, base string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		current := version(base)
+		if !yield(current) {
+			return
+		}
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if latest := version(base); latest != current {
+					current = latest
+					if !yield(current) {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+// version returns the application's current version: the process, and the
 // last change to a view in resources/views under base.
-func Version(base string) string {
+func version(base string) string {
 	return fmt.Sprintf("%s-%d", boot, viewsChanged(base).UnixNano())
 }
 
@@ -71,7 +100,7 @@ func Script(base, nonce string) string {
 	return `<script type="module"` + attributes + `>
 if (!window.__laravelReload) {
     window.__laravelReload = true;
-    let version = "` + Version(base) + `";
+    let version = "` + version(base) + `";
     const connect = () => {
         const source = new EventSource("` + Path + `");
         source.addEventListener("version", (event) => {

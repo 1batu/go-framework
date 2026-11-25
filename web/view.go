@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
@@ -244,27 +243,10 @@ func (k *Kernel) isReloadStream(r *Request) bool {
 // and again whenever a view changes, until the page leaves or the server
 // stops. A page rendered at another version reloads.
 func (k *Kernel) reloadStream(r *Request) *Response {
-	base := k.config().App.BasePath
-
 	return Events(func(yield func(Event) bool) {
-		version := reload.Version(base)
-		if !yield(Event{Name: "version", Data: version}) {
-			return
-		}
-
-		ticker := time.NewTicker(reload.Interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-r.Context().Done():
+		for version := range reload.Versions(r, k.config().App.BasePath) {
+			if !yield(Event{Name: "version", Data: version}) {
 				return
-			case <-ticker.C:
-				if latest := reload.Version(base); latest != version {
-					version = latest
-					if !yield(Event{Name: "version", Data: version}) {
-						return
-					}
-				}
 			}
 		}
 	})
