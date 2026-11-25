@@ -37,7 +37,7 @@ func New(cfg config.SES) *Transport {
 		configurationSet: cfg.ConfigurationSet,
 		endpoint:         strings.TrimRight(cfg.Endpoint, "/"),
 		region:           aws.Region(cfg.Region, cfg.Endpoint),
-		credentials:      aws.CredentialsFor(aws.Credentials{AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey, SessionToken: cfg.SessionToken}),
+		credentials:      aws.CredentialsFor(cfg.Credentials),
 	}
 }
 

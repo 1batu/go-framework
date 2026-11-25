@@ -74,7 +74,8 @@ type S3Disk struct {
 	Credentials AWSCredentials
 }
 
-// AWSCredentials are the keys that sign requests to S3.
+// AWSCredentials are the keys that sign requests to AWS, such as to S3,
+// SQS, and SES.
 type AWSCredentials struct {
 	// AccessKeyID is from AWS_ACCESS_KEY_ID.
 	AccessKeyID string

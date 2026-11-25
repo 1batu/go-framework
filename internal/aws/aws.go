@@ -15,6 +15,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/laravel/go-framework/config"
 )
 
 // Credentials sign requests to AWS.
@@ -45,9 +47,9 @@ func (s Static) Retrieve(context.Context) (Credentials, error) {
 // CredentialsFor returns keys when they have an access key ID and a secret
 // access key, as a client's configuration gives them, and a new
 // [DefaultChain] otherwise.
-func CredentialsFor(keys Credentials) Provider {
+func CredentialsFor(keys config.AWSCredentials) Provider {
 	if keys.AccessKeyID != "" && keys.SecretAccessKey != "" {
-		return Static(keys)
+		return Static{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}
 	}
 
 	return DefaultChain()

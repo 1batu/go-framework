@@ -295,7 +295,7 @@ func TestFromEnv(t *testing.T) {
 			FromName:        "Café Orders (EU)",
 			LogoURL:         "https://orders.test/logo.png",
 			Resend:          config.Resend{Key: "re_123"},
-			SES:             config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional"},
+			SES:             config.SES{Region: "eu-west-1", Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}, ConfigurationSet: "transactional"},
 			SMTP:            config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
 			QueueConnection: "sync",
 			Queue:           "mail",

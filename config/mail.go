@@ -44,13 +44,9 @@ type SES struct {
 	// the AWS SDKs find: AWS_REGION, the AWS profile's region, or the EC2
 	// instance's region, and otherwise us-east-1.
 	Region string
-	// AccessKeyID, SecretAccessKey, and SessionToken are the credentials,
-	// from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_SESSION_TOKEN.
-	// Without keys, the mailer finds credentials as the AWS SDKs do, such
-	// as a server's IAM role.
-	AccessKeyID     string
-	SecretAccessKey string
-	SessionToken    string
+	// Credentials are the keys that sign requests. Without keys, the mailer
+	// finds credentials as the AWS SDKs do, such as a server's IAM role.
+	Credentials AWSCredentials
 	// ConfigurationSet is the configuration set every email sends with,
 	// from SES_CONFIGURATION_SET.
 	ConfigurationSet string
@@ -85,10 +81,12 @@ func mailFromEnv(env *Env, appName string) Mail {
 		LogoURL:     env.String("MAIL_LOGO_URL", ""),
 		Resend:      Resend{Key: env.String("RESEND_KEY", "")},
 		SES: SES{
-			Region:           env.String("AWS_DEFAULT_REGION", ""),
-			AccessKeyID:      env.String("AWS_ACCESS_KEY_ID", ""),
-			SecretAccessKey:  env.String("AWS_SECRET_ACCESS_KEY", ""),
-			SessionToken:     env.String("AWS_SESSION_TOKEN", ""),
+			Region: env.String("AWS_DEFAULT_REGION", ""),
+			Credentials: AWSCredentials{
+				AccessKeyID:     env.String("AWS_ACCESS_KEY_ID", ""),
+				SecretAccessKey: env.String("AWS_SECRET_ACCESS_KEY", ""),
+				SessionToken:    env.String("AWS_SESSION_TOKEN", ""),
+			},
 			ConfigurationSet: env.String("SES_CONFIGURATION_SET", ""),
 			Endpoint:         env.String("AWS_ENDPOINT_URL_SESV2", ""),
 		},

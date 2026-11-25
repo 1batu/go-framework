@@ -80,7 +80,7 @@ func newS3(cfg config.S3Disk) (driver, error) {
 		}),
 		region:      region,
 		public:      strings.TrimRight(cfg.URL, "/"),
-		credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}),
+		credentials: aws.CredentialsFor(keys),
 		client:      &http.Client{},
 	}, nil
 }

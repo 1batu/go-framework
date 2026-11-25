@@ -87,13 +87,12 @@ type Driver struct {
 func New(cfg config.SQS, options Options) *Driver {
 	options.Logger = cmp.Or(options.Logger, slog.Default())
 	options.Client = cmp.Or(options.Client, http.DefaultClient)
-	keys := aws.Credentials{AccessKeyID: cfg.Credentials.AccessKeyID, SecretAccessKey: cfg.Credentials.SecretAccessKey, SessionToken: cfg.Credentials.SessionToken}
 
 	return &Driver{
 		cfg:         cfg,
 		endpoint:    strings.TrimRight(cfg.Endpoint, "/"),
 		region:      aws.Region(cfg.Region, cfg.Endpoint),
-		credentials: aws.CredentialsFor(keys),
+		credentials: aws.CredentialsFor(cfg.Credentials),
 		options:     options,
 		urls:        map[string]string{},
 	}

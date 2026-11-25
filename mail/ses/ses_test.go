@@ -51,7 +51,7 @@ func TestSendPostsARawMessageToSES(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("AWS_ACCESS_KEY_ID", "ENVKEY")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "env-secret")
-	transport := ses.New(config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional", Endpoint: srv.URL})
+	transport := ses.New(config.SES{Region: "eu-west-1", Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}, ConfigurationSet: "transactional", Endpoint: srv.URL})
 
 	err := transport.Send(context.Background(), render(t, mail.Message{
 		Subject: "Receipt",
@@ -84,7 +84,7 @@ func TestASESRejectionShowsItsMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := ses.New(config.SES{Region: "us-east-1", AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
+	err := ses.New(config.SES{Region: "us-east-1", Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}, Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
 	if err == nil || !strings.Contains(err.Error(), "HTTP 400: Email address is not verified.") {
 		t.Errorf("got %v", err)
 	}
@@ -125,7 +125,7 @@ func TestSendFindsTheRegion(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("AWS_REGION", "ap-south-1")
 
-	err := ses.New(config.SES{AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
+	err := ses.New(config.SES{Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}, Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
 	if err != nil || !strings.Contains(authorization, "/ap-south-1/ses/aws4_request") {
 		t.Errorf("Send = %v, signed with %q", err, authorization)
 	}
