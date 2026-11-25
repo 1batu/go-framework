@@ -328,6 +328,7 @@ Laravel gives every view functions for the work most pages share, such as loadin
 | `{{error "title"}}` | The field's first validation error, or `""` |
 | `{{errors}}` | Every field's validation errors, in the order the form declares its fields |
 | `{{session "status"}}` | A value from the session, or nothing |
+| `{{shared "team"}}` | A value that a middleware [shared with every view](views.md#sharing-data-with-all-views), or nothing |
 | `{{user}}` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nothing for a guest |
 | `{{if auth}}`, `{{if guest}}` | Whether there's a logged-in user, or a guest |
 | `{{if can (updatePost .)}}`, `{{if cannot ...}}` | Whether the user may, or may not, do what an [ability](authorization.md) decides |
@@ -572,22 +573,28 @@ To find the other functions you may add, such as `str.Excerpt`, `number.FileSize
 <a name="functions-of-your-own"></a>
 ## Functions of your own
 
-Sometimes your views need a helper that only your application has, such as one that names an order's status for your customers. A helper is an ordinary Go function that you add to the `ViewFuncs` option in `bootstrap/app.go`. `ViewFuncs` receives `ctx`, the context of each render, so a function that needs the request or the application reads it from `ctx`, as Laravel's helpers do. Data that a [middleware put on the context](views.md#sharing-data-with-all-views) is in `ctx`, too:
+Sometimes your views need a helper that only your application has, such as one that names an order's status for your customers. A helper is an ordinary Go function that you add to the `ViewFuncs` option in `bootstrap/app.go`. `ViewFuncs` receives `ctx`, the context of each render, so a function that needs the request or the application reads it from `ctx`, as Laravel's helpers do:
 
 ```go
 // bootstrap/app.go
 ViewFuncs: func(ctx context.Context) template.FuncMap {
 	return template.FuncMap{
 		"statusLabel": orders.StatusLabel,
-		"team":        func() *models.Team { return shared.Team(ctx) },
+		"daysLeft": func(end time.Time) int {
+			return int(end.Sub(date.Now(ctx)).Hours() / 24)
+		},
 	}
 },
 ```
 
 ```html
 <p>{{statusLabel .Status}}</p>
-{{with team}}<span>{{.Name}}</span>{{end}}
+<p>{{daysLeft .Trial.EndsAt}} days left in your trial.</p>
 ```
+
+`daysLeft` reads the time from the application's clock with `date.Now(ctx)`, so [time travel](testing.md#time-travel) in a test moves it too.
+
+For a value rather than a function, such as the team the user works in, a middleware may share the value with every view instead. To learn how, check out the views guide's section on [sharing data with all views](views.md#sharing-data-with-all-views).
 
 If your function has the same name as one of Laravel's helpers, your views use your function instead.
 

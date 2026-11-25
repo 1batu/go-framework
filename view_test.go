@@ -62,6 +62,14 @@ func contentSecurityPolicy(r *web.Request, next web.Next) *web.Response {
 	return res.WithHeader("Content-Security-Policy", "script-src 'nonce-r4nd0m'")
 }
 
+func shareTeam(r *web.Request, next web.Next) *web.Response {
+	return next(view.Share(view.Share(r, "team", "Acme"), "plan", "Free"))
+}
+
+func upgradePlan(r *web.Request, next web.Next) *web.Response {
+	return next(view.Share(r, "plan", "Pro"))
+}
+
 func shareUser(r *web.Request, next web.Next) *web.Response {
 	return next(r.WithContext(context.WithValue(r.Context(), testviews.UserKey{}, "Taylor")))
 }
@@ -114,6 +122,9 @@ func viewApp(debug bool) laravel.Options {
 			route.View("/books/new", "books.form", testviews.Book{})
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", "about", nil).Middleware(web.MiddlewareFunc(shareUser))
+			route.View("/team", "team", nil).Middleware(web.MiddlewareFunc(shareTeam))
+			route.View("/team/upgraded", "team", nil).Middleware(web.MiddlewareFunc(shareTeam), web.MiddlewareFunc(upgradePlan))
+			route.View("/team/none", "team", nil)
 			route.View("/greeting", "greeting", nil).Middleware(auth.Session[testviews.Member]{})
 			route.View("/toolbar", "toolbar", int64(1)).Middleware(auth.Session[testviews.Member]{})
 			route.Get("/pages", func(r *web.Request) *web.Response {
@@ -164,6 +175,14 @@ func TestViewsGreetTheLoggedInUser(t *testing.T) {
 		AssertOK().
 		AssertSee(`<p>Signed in as Taylor</p>`).
 		AssertDontSee("Log in")
+}
+
+func TestViewsShowWhatAMiddlewareShared(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false))
+
+	client.Get("/team").AssertOK().AssertSee("Acme on Free")
+	client.Get("/team/upgraded").AssertOK().AssertSee("Acme on Pro")
+	client.Get("/team/none").AssertOK().AssertSee("No team on").AssertDontSee("no value")
 }
 
 func TestViewsShowWhatTheUserMayDo(t *testing.T) {

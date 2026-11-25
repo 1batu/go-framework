@@ -188,33 +188,22 @@ Laravel's [helpers](templates.md#laravels-helpers), such as `csrfField` and `old
 <a name="sharing-data-with-all-views"></a>
 ### Sharing data with all views
 
-Some data belongs on every page, such as the team the user is working in, which your layout's navigation shows. Rather than pass it to each view, put it on the request's context in a [middleware](middleware.md), and give your views a function that reads it. A small package of your own keeps the context key and the function that reads it together:
+Some data belongs on every page, such as the team the user is working in, which your layout's navigation shows. Rather than pass it to each view, share it from a [middleware](middleware.md) with `view.Share`. `view.Share` returns a copy of the request that carries the value under a name, and the middleware passes the copy on to the rest of your application:
 
 ```go
-package shared
+package teams
 
 import (
-	"context"
-
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
 )
 
-type teamKey struct{}
-
-// Team returns the team that ShareTeam found, or nil.
-func Team(ctx context.Context) *models.Team {
-	team, _ := ctx.Value(teamKey{}).(*models.Team)
-
-	return team
-}
-
-// ShareTeam makes the team whose ID the session holds available to every
-// view.
-func ShareTeam(r *web.Request, next web.Next) *web.Response {
+// ShareCurrent shares the team whose ID the session holds with every view.
+func ShareCurrent(r *web.Request, next web.Next) *web.Response {
 	id, ok := session.Value[int64](r.Session(), "team_id")
 	if !ok {
 		return next(r)
@@ -225,26 +214,19 @@ func ShareTeam(r *web.Request, next web.Next) *web.Response {
 		return web.Fail(err)
 	}
 
-	return next(r.WithContext(context.WithValue(r.Context(), teamKey{}, &team)))
+	return next(view.Share(r, "team", team))
 }
 ```
 
-Add `ShareTeam` to the `web` middleware group in `bootstrap/app.go` with `m.Web.Append(web.MiddlewareFunc(shared.ShareTeam))`. Your views can only call the functions you give them, so add a `team` function to the `ViewFuncs` option. `ViewFuncs` receives the context of each render, which holds the team that `ShareTeam` found:
-
-```go
-// bootstrap/app.go
-ViewFuncs: func(ctx context.Context) template.FuncMap {
-	return template.FuncMap{"team": func() *models.Team { return shared.Team(ctx) }}
-},
-```
-
-Any view, including your layout, may then show the team:
+Add `ShareCurrent` to the `web` middleware group in `bootstrap/app.go` with `m.Web.Append(web.MiddlewareFunc(teams.ShareCurrent))`. Every view that the request renders, including your layout, may then read the team with `shared`. `shared` returns nothing when the request didn't share the name, so `with` skips its body for a user who hasn't picked a team:
 
 ```html
-{{with team}}<span>{{.Name}}</span>{{end}}
+{{with shared "team"}}<span>{{.Name}}</span>{{end}}
 ```
 
-You don't need a middleware for the logged-in user. `{{user}}` returns it in any view, or nothing for a guest. For your application's name, URL, and other settings, `config` returns its [configuration](configuration.md), as in `{{config.App.Name}}`.
+A value that a middleware closer to the handler shares under the same name replaces the earlier one. The test assertions on a [view's data](#testing-views), such as `AssertViewHas`, don't see shared values, because they read only the data that the handler passed.
+
+You don't need to share the logged-in user. `{{user}}` returns it in any view, or nothing for a guest. For your application's name, URL, and other settings, `config` returns its [configuration](configuration.md), as in `{{config.App.Name}}`. To give every view a function of your own, such as one that formats prices, add it to the `ViewFuncs` option. To learn how, check out the templates guide's section on [functions of your own](templates.md#functions-of-your-own).
 
 <a name="passing-markup"></a>
 ### Passing markup

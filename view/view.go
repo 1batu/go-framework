@@ -110,6 +110,7 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"error":   func(field string, bag ...string) string { return firstError(ctx, field, bag...) },
 		"errors":  func(bag ...string) validation.Errors { return fieldErrors(ctx, bag...) },
 		"session": func(key string) any { return sessionValue(ctx, key) },
+		"shared":  func(key string) any { return shared(ctx)[key] },
 		"auth":    func() bool { return loggedIn(ctx, "auth") },
 		"guest":   func() bool { return !loggedIn(ctx, "guest") },
 		"user":    func() any { return user(ctx) },
@@ -149,6 +150,32 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"max":     func(args ...any) (any, error) { return extreme(1, args) },
 		"seq":     seq,
 	}
+}
+
+type sharedKey struct{}
+
+// Share returns a copy of r whose views may read value under key with
+// shared, such as the team the user works in, which a layout shows. A
+// middleware shares the value and passes the copy on:
+//
+//	return next(view.Share(r, "team", team))
+//
+// A view reads it as {{with shared "team"}}{{.Name}}{{end}}. shared returns
+// nil for a key the request didn't share.
+func Share(r *web.Request, key string, value any) *web.Request {
+	values := maps.Clone(shared(r))
+	if values == nil {
+		values = map[string]any{}
+	}
+	values[key] = value
+
+	return r.WithContext(context.WithValue(r.Context(), sharedKey{}, values))
+}
+
+func shared(ctx context.Context) map[string]any {
+	values, _ := ctx.Value(sharedKey{}).(map[string]any)
+
+	return values
 }
 
 // Exists reports whether there's a view named name, such as to render a
