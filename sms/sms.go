@@ -226,8 +226,6 @@ func (t *Texter) bind(ctx context.Context, function string) *Texter {
 	return &c
 }
 
-// sender returns the sender that t sends through. It panics when there's
-// none with t's name.
 // Fake makes sender send every message, in place of every sender, from
 // now on, after the texter has checked it. It reports false, and changes
 // nothing, when the texter has a fake already. smstest.New calls it.
@@ -235,6 +233,8 @@ func (t *Texter) Fake(sender Sender) bool {
 	return t.app.fake.Set(sender)
 }
 
+// sender returns the sender that t sends through: the fake, when there is
+// one. It panics when there's no sender with t's name.
 func (t *Texter) sender() Sender {
 	sender, ok := t.app.senders[t.name]
 	if fake, faked := t.app.fake.Get(); faked && ok {
