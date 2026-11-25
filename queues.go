@@ -101,7 +101,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Databases:   databases(conn, connections),
 		Logger:      logger,
 		// A job runs without the dispatcher's user, on every connection.
-		Context: func(ctx context.Context) context.Context {
+		Unit: func(ctx context.Context) context.Context {
 			return authguard.Without(app.Context(ctx))
 		},
 		// The worker's JobProcessed and JobFailed reach the application's

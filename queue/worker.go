@@ -317,10 +317,10 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, options Opt
 	}
 }
 
-// runContext returns the context of a job's run, as Config.Context makes it.
+// runContext returns the context of a job's run, as Config.Unit makes it.
 func (q *Queue) runContext(ctx context.Context) context.Context {
-	if scoped := q.shared.cfg.Context; scoped != nil {
-		return scoped(ctx)
+	if unit := q.shared.cfg.Unit; unit != nil {
+		return unit(ctx)
 	}
 
 	return ctx
