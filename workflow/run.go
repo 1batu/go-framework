@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -271,7 +272,7 @@ func (r *Run) step(name string, recorded Entry, found bool, work func(ctx contex
 	if found {
 		switch recorded.Status {
 		case Completed:
-			return cmpOr(recorded.Output, "null"), nil
+			return cmp.Or(recorded.Output, "null"), nil
 		case Failed:
 			return "", &StepFailedError{Step: name, Err: recorded.Error}
 		}
@@ -933,14 +934,4 @@ func (r *Run) end(kind endingKind, err error) error {
 	}
 
 	return err
-}
-
-func cmpOr(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-
-	return ""
 }
