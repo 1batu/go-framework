@@ -10,6 +10,7 @@ import (
 
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/internal/terminal"
 )
@@ -33,6 +34,9 @@ import (
 type Seeder struct {
 	// Name is the name that db:seed takes to run only this seeder.
 	Name string
+	// WithoutEvents mutes model and application events while this seeder
+	// runs, as [event.Muted] does.
+	WithoutEvents bool
 	// Run writes the seeder's rows through ctx, which is in a transaction
 	// that every seeder of the run shares, so when one fails, nothing the
 	// run wrote is kept. Queries, models, and factories that run with ctx
@@ -209,7 +213,11 @@ func (run *seedRun) call(ctx context.Context, seeder Seeder) error {
 	}
 	run.ran[seeder.Name] = true
 	start := time.Now()
-	if err := seeder.Run(ctx); err != nil {
+	runCtx := ctx
+	if seeder.WithoutEvents {
+		runCtx = event.Muted(runCtx)
+	}
+	if err := seeder.Run(runCtx); err != nil {
 		return err
 	}
 	if run.done != nil {

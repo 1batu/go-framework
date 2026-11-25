@@ -50,6 +50,24 @@ func (r *Request) buffer() ([]byte, error) {
 	return raw, nil
 }
 
+// JSON decodes the request body as JSON into dst, such as a JSON array or a
+// struct, leaving r.Body readable again. An empty or malformed body returns
+// a 400 error.
+func (r *Request) JSON(dst any) error {
+	if r.Body == nil || r.Body == http.NoBody {
+		return &Error{Status: http.StatusBadRequest, Message: "The request body is empty."}
+	}
+	raw, err := r.buffer()
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return &Error{Status: http.StatusBadRequest, Message: "The request body must be valid JSON.", Err: err}
+	}
+
+	return nil
+}
+
 func bodyError(err error) error {
 	var withStatus *Error
 	if errors.As(err, &withStatus) {

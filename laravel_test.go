@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
@@ -465,4 +466,20 @@ func write(t *testing.T, path, contents string) {
 	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestOptionsSessionStoresAndEmptyBroadcastConnection(t *testing.T) {
+	cfg := config.Default()
+	cfg.Session.Driver = "custom"
+	cfg.Broadcasting.Connection = ""
+
+	store := session.NewMemoryStore(time.Hour)
+	app, err := laravel.New(laravel.Options{
+		Config:        cfg,
+		SessionStores: map[string]session.Store{"custom": store},
+	})
+	if err != nil {
+		t.Fatalf("New returned %v, want custom session store and empty broadcast connection to work", err)
+	}
+	_ = app.Close()
 }

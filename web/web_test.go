@@ -1426,3 +1426,46 @@ func TestCleanupDoesNotDelayTheResponse(t *testing.T) {
 	}
 	close(received)
 }
+
+func TestRequestJSONDecodesAndPreservesBody(t *testing.T) {
+	k := &web.Kernel{Handler: func(r *web.Request) *web.Response {
+		var items []string
+		if err := r.JSON(&items); err != nil {
+			return web.Fail(err)
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			return web.Fail(err)
+		}
+		return web.Text(fmt.Sprintf("%d:%s", len(items), string(raw)))
+	}}
+	c := webtest.New(t, k)
+	c.PostBody("/", "application/json", []byte(`["a","b"]`)).AssertOK().AssertSee(`2:["a","b"]`)
+	c.PostBody("/", "application/json", []byte(`{bad`)).AssertStatus(http.StatusBadRequest)
+	c.Get("/").AssertStatus(http.StatusBadRequest)
+}
+
+func TestWrapMiddlewareDropsUnappliedContentEncodingOnStream(t *testing.T) {
+	fakeCompress := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "gzip")
+			next.ServeHTTP(w, r)
+		})
+	}
+	k := &web.Kernel{
+		Handler: func(r *web.Request) *web.Response {
+			return web.WrapMiddleware(fakeCompress).Handle(r, func(r *web.Request) *web.Response {
+				return web.Stream(func(w io.Writer) error {
+					_, err := io.WriteString(w, "hello stream")
+					return err
+				})
+			})
+		},
+	}
+
+	res := webtest.New(t, k).Get("/")
+	res.AssertOK().AssertSee("hello stream")
+	if got := res.Header.Get("Content-Encoding"); got != "" {
+		t.Errorf("Content-Encoding = %q, want empty on uncompressed stream", got)
+	}
+}

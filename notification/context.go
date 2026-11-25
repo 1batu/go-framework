@@ -34,6 +34,30 @@ func Queue[N any](ctx context.Context, notification Notification[N], notifiables
 	return new(Notifier).bind(ctx, "notification.Queue").Queue(ctx, notification, notifiables...)
 }
 
+// SendAll delivers notification to each element of a slice when the
+// notification's Messages method takes a pointer, such as a slice of models
+// returned by a query:
+//
+//	users, err := model.Query[models.User]().Get(r)
+//	err = notification.SendAll(r, notifications.WeeklyDigest{}, users)
+//
+// It panics when ctx doesn't carry the application.
+func SendAll[N any](ctx context.Context, notification Notification[*N], notifiables []N) error {
+	return new(Notifier).bind(ctx, "notification.SendAll").SendAll(ctx, notification, notifiables)
+}
+
+// QueueAll queues notification for each element of a slice when the
+// notification's Messages method takes a pointer, such as a slice of models
+// returned by a query:
+//
+//	users, err := model.Query[models.User]().Get(r)
+//	err = notification.QueueAll(r, notifications.WeeklyDigest{}, users)
+//
+// It panics when ctx doesn't carry the application.
+func QueueAll[N any](ctx context.Context, notification Notification[*N], notifiables []N) error {
+	return new(Notifier).bind(ctx, "notification.QueueAll").QueueAll(ctx, notification, notifiables)
+}
+
 // OnConnection starts a notifier whose [Notifier.Queue] pushes to the
 // queue connection named name, through the application that the ctx of its
 // Send or Queue carries:

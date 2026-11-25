@@ -309,7 +309,7 @@ func (s *Session) AgeFlash() {
 
 // passwordFields are left out of old input, so a password is never written
 // to the session's store or sent back in a form.
-var passwordFields = []string{"password", "password_confirmation", "current_password"}
+var passwordFields = []string{"password", "password_confirmation", "current_password", "_form"}
 
 // FlashInput flashes input, so the next request can show a form with what
 // the visitor typed. Password fields are left out.

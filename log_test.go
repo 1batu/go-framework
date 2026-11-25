@@ -124,3 +124,33 @@ func TestInvalidLogChannelsAreAllReported(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageLogLevelsFilterByCallerPackage(t *testing.T) {
+	var buf bytes.Buffer
+	base := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	handler := packageLevels{
+		Handler: base,
+		base:    slog.LevelWarn,
+		overrides: map[string]slog.Level{
+			"go-framework": slog.LevelDebug,
+		},
+	}
+	logger := slog.New(handler)
+	logger.Debug("visible from go-framework")
+
+	if !strings.Contains(buf.String(), "visible from go-framework") {
+		t.Errorf("log output = %q, want debug line from matched package", buf.String())
+	}
+
+	buf.Reset()
+	strict := slog.New(packageLevels{
+		Handler:   base,
+		base:      slog.LevelWarn,
+		overrides: map[string]slog.Level{"sms": slog.LevelDebug},
+	})
+	strict.Info("suppressed info")
+	strict.Warn("visible warn")
+	if strings.Contains(buf.String(), "suppressed info") || !strings.Contains(buf.String(), "visible warn") {
+		t.Errorf("log output = %q, want warn only", buf.String())
+	}
+}

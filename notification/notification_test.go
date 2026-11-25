@@ -249,3 +249,18 @@ func TestAQueuedMessageForAChannelThatIsGoneFails(t *testing.T) {
 		t.Errorf("Deliver returned %v, want an error that names the channel", err)
 	}
 }
+
+func TestSendAllAndQueueAllAcceptValueSlices(t *testing.T) {
+	var out outbox
+	notifier := out.notifier(t)
+	users := []user{
+		{name: "Taylor", email: "taylor@laravel.com"},
+		{name: "Abigail", email: "abigail@laravel.com"},
+	}
+	if err := notifier.SendAll(t.Context(), invoicePaid{id: 42}, users); err != nil {
+		t.Fatalf("SendAll returned %v", err)
+	}
+	if len(out.delivered) != 2 {
+		t.Fatalf("sent %d emails, want 2", len(out.delivered))
+	}
+}

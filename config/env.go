@@ -123,6 +123,17 @@ func (e *Env) String(name, fallback string) string {
 	return fallback
 }
 
+// Require returns a variable's value. When the variable isn't set, Require
+// returns an empty string and env records the problem so startup reports it.
+func (e *Env) Require(name string) string {
+	if value, ok := e.Lookup(name); ok {
+		return value
+	}
+	e.record(name, fmt.Errorf("config: %s is required", name))
+
+	return ""
+}
+
 // Bool returns a variable as a boolean, or fallback when it isn't set. True
 // is true, 1, on, or yes, and false is false, 0, off, or no, in any case.
 func (e *Env) Bool(name string, fallback bool) bool {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,13 +60,27 @@ func newLogger(cfg *config.Config) (*slog.Logger, *dailyFiles, error) {
 			continue
 		}
 
-		options := &slog.HandlerOptions{Level: cmp.Or[slog.Leveler](channel.Level, cfg.Log.Level)}
+		baseLevel := cmp.Or[slog.Leveler](channel.Level, cfg.Log.Level)
+		minLevel := baseLevel
+		if len(cfg.Log.Levels) > 0 {
+			lowest := baseLevel.Level()
+			for _, lvl := range cfg.Log.Levels {
+				if lvl < lowest {
+					lowest = lvl
+				}
+			}
+			minLevel = lowest
+		}
+		options := &slog.HandlerOptions{Level: minLevel}
 		var handler slog.Handler = slog.NewTextHandler(w, options)
 		switch {
 		case format == "json":
 			handler = slog.NewJSONHandler(w, options)
 		case cfg.App.Env == config.Local && channel.Name != "daily":
 			handler = requestLines{handler, w, terminal.Detect(w)}
+		}
+		if len(cfg.Log.Levels) > 0 {
+			handler = packageLevels{Handler: handler, base: baseLevel, overrides: cfg.Log.Levels}
 		}
 		if channel.Name != "daily" {
 			handler = consoleChannel{handler}
@@ -207,4 +222,76 @@ func (h consoleChannel) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 func (h consoleChannel) WithGroup(name string) slog.Handler {
 	return consoleChannel{h.Handler.WithGroup(name)}
+}
+
+// packageLevels filters records by their caller's Go package when
+// config.Log.Levels sets per-package overrides such as "sms=debug".
+type packageLevels struct {
+	slog.Handler
+	base      slog.Leveler
+	overrides map[string]slog.Level
+}
+
+func (h packageLevels) Handle(ctx context.Context, record slog.Record) error {
+	need := h.base.Level()
+	if record.PC != 0 {
+		frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
+		if pkg := callerPackage(frame.Function); pkg != "" {
+			if lvl, ok := matchPackageLevel(pkg, h.overrides); ok {
+				need = lvl
+			}
+		}
+	}
+	if record.Level < need {
+		return nil
+	}
+
+	return h.Handler.Handle(ctx, record)
+}
+
+func (h packageLevels) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return packageLevels{h.Handler.WithAttrs(attrs), h.base, h.overrides}
+}
+
+func (h packageLevels) WithGroup(name string) slog.Handler {
+	return packageLevels{h.Handler.WithGroup(name), h.base, h.overrides}
+}
+
+// callerPackage returns the Go import path of the package that defined fn,
+// such as "github.com/laravel/go-framework/sms".
+func callerPackage(fn string) string {
+	slash := strings.LastIndexByte(fn, '/')
+	if slash < 0 {
+		dot := strings.IndexByte(fn, '.')
+		if dot < 0 {
+			return fn
+		}
+		return fn[:dot]
+	}
+	dot := strings.IndexByte(fn[slash+1:], '.')
+	if dot < 0 {
+		return fn
+	}
+
+	return fn[:slash+1+dot]
+}
+
+// matchPackageLevel finds the most specific override matching pkg, by full
+// import path or trailing path segments (such as "sms" or "app/orders").
+func matchPackageLevel(pkg string, overrides map[string]slog.Level) (slog.Level, bool) {
+	if lvl, ok := overrides[pkg]; ok {
+		return lvl, true
+	}
+	var (
+		bestLen int
+		bestLvl slog.Level
+		matched bool
+	)
+	for pattern, lvl := range overrides {
+		if strings.HasSuffix(pkg, "/"+pattern) && len(pattern) > bestLen {
+			bestLen, bestLvl, matched = len(pattern), lvl, true
+		}
+	}
+
+	return bestLvl, matched
 }

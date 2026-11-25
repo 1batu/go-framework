@@ -471,3 +471,14 @@ func TestOneBrowserSendsRequestsAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestBodyMethodsSendRawPayloadAndContentType(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, _ = fmt.Fprintf(w, "%s|%s|%s", r.Method, r.Header.Get("Content-Type"), string(body))
+	})
+	client := webtest.New(t, handler)
+	client.PostBody("/hook", "text/plain", []byte("ping")).AssertOK().AssertSee("POST|text/plain|ping")
+	client.PutBody("/hook", "application/xml", []byte("<a/>")).AssertOK().AssertSee("PUT|application/xml|<a/>")
+	client.PatchBody("/hook", "application/json", []byte("[1,2]")).AssertOK().AssertSee("PATCH|application/json|[1,2]")
+}

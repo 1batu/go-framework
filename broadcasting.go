@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -37,18 +38,19 @@ func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App) (*broadca
 		}
 	}
 
-	def, ok := connections[settings.Connection]
+	connectionName := cmp.Or(settings.Connection, "discard")
+	def, ok := connections[connectionName]
 	if !ok {
-		return nil, fmt.Errorf("laravel: BROADCAST_CONNECTION is set to %q, which isn't a broadcast connection: use reverb, log, or discard, or add it to config.Broadcasting.Connections", settings.Connection)
+		return nil, fmt.Errorf("laravel: BROADCAST_CONNECTION is set to %q, which isn't a broadcast connection: use reverb, log, or discard, or add it to config.Broadcasting.Connections", connectionName)
 	}
 	if reverb, ok := def.(*broadcast.Reverb); ok {
 		if err := reverb.Validate(); err != nil {
-			return nil, fmt.Errorf("laravel: BROADCAST_CONNECTION is set to %s: %w", settings.Connection, err)
+			return nil, fmt.Errorf("laravel: BROADCAST_CONNECTION is set to %s: %w", connectionName, err)
 		}
 	}
 
 	return broadcast.New(broadcast.Options{
-		Default:         settings.Connection,
+		Default:         connectionName,
 		Connections:     connections,
 		Enqueue:         app.queueBroadcast,
 		QueueConnection: settings.QueueConnection,
