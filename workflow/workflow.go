@@ -122,9 +122,6 @@ type Config struct {
 	Workflows []any
 	// Store keeps the runs. Nil keeps them in memory.
 	Store Store
-	// Inline reports whether the queue connection runs jobs as they're
-	// dispatched, so it can't delay a wake-up. Nil means none does.
-	Inline func(connection string) bool
 	// Logger receives the warnings of steps that will be tried again. Nil
 	// means [slog.Default].
 	Logger *slog.Logger
@@ -136,7 +133,6 @@ type Workflows struct {
 	store  Store
 	byName map[string]*definition
 	byType map[reflect.Type]*definition
-	inline func(connection string) bool
 	logger *slog.Logger
 	starts fake.Slot[Recorder]
 }
@@ -148,14 +144,10 @@ func New(cfg Config) (*Workflows, error) {
 		store:  cfg.Store,
 		byName: map[string]*definition{},
 		byType: map[reflect.Type]*definition{},
-		inline: cfg.Inline,
 		logger: cfg.Logger,
 	}
 	if w.store == nil {
 		w.store = NewMemoryStore()
-	}
-	if w.inline == nil {
-		w.inline = func(string) bool { return false }
 	}
 	if w.logger == nil {
 		w.logger = slog.Default()

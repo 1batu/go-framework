@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -14,10 +13,8 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/terminal"
-	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/workflow"
 )
 
@@ -37,7 +34,8 @@ func (r *Registrar) WorkflowStore(name string, store workflow.Store) {
 // newWorkflows returns the application's workflows, kept in its own store,
 // or else in the store that WORKFLOW_STORE names. A database store on an
 // application without a database fails on its first use.
-func newWorkflows(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, q *queue.Queue, packages *Registrar, options Options, logger *slog.Logger) (*workflow.Workflows, error) {
+func newWorkflows(b base, packages *Registrar, options Options) (*workflow.Workflows, error) {
+	cfg := b.cfg
 	store := options.WorkflowStore
 	var storeErr error
 	switch name := cfg.Workflow.Store; {
@@ -47,7 +45,7 @@ func newWorkflows(cfg *config.Config, conn *db.DB, connections map[string]*db.DB
 	case name == "memory" || name == "" && cfg.App.Env == config.Testing:
 		store = workflow.NewMemoryStore()
 	case name == "database" || name == "":
-		workflowDB, err := storeConnection(conn, connections, "DB_WORKFLOW_CONNECTION", cfg.Workflow.Connection)
+		workflowDB, err := b.connection("DB_WORKFLOW_CONNECTION", cfg.Workflow.Connection)
 		store, storeErr = workflow.NewDatabaseStore(workflowDB), err
 	default:
 		storeErr = fmt.Errorf("laravel: WORKFLOW_STORE is set to %q, which isn't a workflow store: use %s, or set Options.WorkflowStore to a store of your own", name, storeNames([]string{"database", "memory"}, packages.workflowStores))
@@ -56,30 +54,10 @@ func newWorkflows(cfg *config.Config, conn *db.DB, connections map[string]*db.DB
 	workflows, err := workflow.New(workflow.Config{
 		Workflows: slices.Concat(packages.workflows, options.Workflows),
 		Store:     store,
-		Inline:    inlineConnection(cfg, q, packages, options),
-		Logger:    logger,
+		Logger:    b.logger,
 	})
 
 	return workflows, errors.Join(storeErr, err)
-}
-
-// inlineConnection reports whether a queue connection runs its jobs as
-// they're dispatched, so it can't delay a workflow's wake-up. Tests send
-// every job to the default connection.
-func inlineConnection(cfg *config.Config, q *queue.Queue, packages *Registrar, options Options) func(connection string) bool {
-	return func(connection string) bool {
-		if cfg.App.Env == config.Testing && q != nil {
-			connection = q.DefaultConnection()
-		}
-		if c, ok := options.QueueConnections[connection]; ok {
-			return c.Driver == queue.SyncDriver
-		}
-		if c, ok := packages.queueConnections[connection]; ok {
-			return c.Driver == queue.SyncDriver
-		}
-
-		return cfg.Queue.Connections[connection].Driver == "sync"
-	}
 }
 
 // workflowCommands are the workflow:* commands.

@@ -403,7 +403,7 @@ func New(options Options) (*App, error) {
 	built := base{cfg: cfg, logger: logger, db: conn, connections: connections, redis: redisConnections, cache: appCache, namedCache: namedCache}
 	jobQueue, queueErr := newQueue(built, app, jobs, packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
-	workflows, workflowsErr := newWorkflows(cfg, conn, connections, jobQueue, packages, options, logger)
+	workflows, workflowsErr := newWorkflows(built, packages, options)
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)

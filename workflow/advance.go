@@ -287,7 +287,7 @@ func (w *Workflows) Recover(ctx context.Context) (int, error) {
 func (w *Workflows) schedule(ctx context.Context, id RunID, connection, queueName string, at time.Time) error {
 	now := scope.Now(ctx)
 	due := at.After(now)
-	if due && w.inline(connection) {
+	if due && !queue.From(ctx).Delays(connection) {
 		return nil
 	}
 	q := queue.From(ctx).Connection(connection).OnQueue(queueName)
