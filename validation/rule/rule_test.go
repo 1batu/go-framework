@@ -3,6 +3,7 @@ package rule_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -508,6 +509,48 @@ func TestAMisspelledRuleKeyPanics(t *testing.T) {
 	}()
 
 	validate(t, validation.Rules{"nmae": {rule.Required}}, nil)
+}
+
+type plainLabels struct {
+	Body string `json:"body"`
+}
+
+func (plainLabels) Labels() map[string]string { return map[string]string{"body": "message"} }
+
+type plainMessages struct {
+	Body string `json:"body"`
+}
+
+func (plainMessages) Rules() validation.Rules { return validation.Rules{"body": {rule.Required}} }
+
+func (plainMessages) Messages() map[string]string {
+	return map[string]string{"body.required": "Write a :attribute."}
+}
+
+type plainRules struct {
+	Reply plainMessages `json:"reply"`
+	Note  struct {
+		Body string `json:"body"`
+	} `json:"note"`
+}
+
+func (plainRules) Rules() map[string][]validation.Rule { return nil }
+
+func TestFormMethodsOfTheWrongTypePanicRatherThanBeingIgnored(t *testing.T) {
+	for typ, want := range map[reflect.Type]string{
+		reflect.TypeFor[plainLabels]():   "func (rule_test.plainLabels) Labels() validation.Labels",
+		reflect.TypeFor[plainMessages](): "func (rule_test.plainMessages) Messages() validation.Messages",
+		reflect.TypeFor[plainRules]():    "func (rule_test.plainRules) Rules() validation.Rules",
+	} {
+		func() {
+			defer func() {
+				if value := recover(); value == nil || !strings.Contains(fmt.Sprint(value), want) {
+					t.Errorf("validating a %s recovered %v, want a panic that names %s", typ, value, want)
+				}
+			}()
+			_, _ = validation.Validator{}.Validate(t.Context(), validation.Input{Type: typ, Data: map[string]any{}})
+		}()
+	}
 }
 
 func TestDistinctChecksALongListQuickly(t *testing.T) {
