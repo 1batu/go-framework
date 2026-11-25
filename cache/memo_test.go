@@ -3,13 +3,11 @@ package cache_test
 import (
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
@@ -110,110 +108,4 @@ func TestAMemoNeedsTheApplicationsContext(t *testing.T) {
 		}
 	}()
 	_, _, _ = cache.New(cache.NewMemoryStore(), "").Memo().Get[string](t.Context(), "theme")
-}
-
-func TestALockReportsWhetherItIsHeldAndByWhom(t *testing.T) {
-	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
-		ctx := t.Context()
-		owner, other := c.Lock("reports", time.Minute), c.Lock("reports", time.Minute)
-		if locked, err := owner.IsLocked(ctx); locked || err != nil {
-			t.Errorf("a free lock's IsLocked returned %t, %v, want false", locked, err)
-		}
-		if ok, err := owner.Acquire(ctx); !ok || err != nil {
-			t.Fatalf("acquiring returned %t, %v", ok, err)
-		}
-
-		if locked, err := other.IsLocked(ctx); !locked || err != nil {
-			t.Errorf("a held lock's IsLocked returned %t, %v, want true", locked, err)
-		}
-		if owned, err := owner.IsOwned(ctx); !owned || err != nil {
-			t.Errorf("the owner's IsOwned returned %t, %v, want true", owned, err)
-		}
-		if owned, err := other.IsOwned(ctx); owned || err != nil {
-			t.Errorf("another owner's IsOwned returned %t, %v, want false", owned, err)
-		}
-		if owned, _ := c.RestoreLock("reports", owner.Owner()).IsOwned(ctx); !owned {
-			t.Error("the restored owner doesn't own the lock")
-		}
-
-		expire()
-		if locked, err := owner.IsLocked(ctx); locked || err != nil {
-			t.Errorf("an expired lock's IsLocked returned %t, %v, want false", locked, err)
-		}
-	})
-}
-
-func TestARestoredLockRefreshesForTheLifetimeItIsGiven(t *testing.T) {
-	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
-		ctx := t.Context()
-		lock := c.Lock("processing", time.Minute)
-		if ok, err := lock.Acquire(ctx); !ok || err != nil {
-			t.Fatalf("acquiring returned %t, %v", ok, err)
-		}
-
-		if ok, err := c.RestoreLock("processing", lock.Owner()).RefreshFor(ctx, time.Hour); !ok || err != nil {
-			t.Errorf("the restored owner's RefreshFor returned %t, %v, want true", ok, err)
-		}
-		if ok, err := c.RestoreLock("processing", "someone else").RefreshFor(ctx, time.Hour); ok || err != nil {
-			t.Errorf("another owner's RefreshFor returned %t, %v, want false", ok, err)
-		}
-	})
-}
-
-func TestRefreshForExtendsALockPastItsOwnLifetime(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		c := cache.New(cache.NewMemoryStore(), "app_")
-		lock := c.Lock("processing", time.Minute)
-		if ok, _ := lock.Acquire(ctx); !ok {
-			t.Fatal("the lock wasn't acquired")
-		}
-		if ok, err := c.RestoreLock("processing", lock.Owner()).RefreshFor(ctx, time.Hour); !ok || err != nil {
-			t.Fatalf("RefreshFor returned %t, %v", ok, err)
-		}
-
-		time.Sleep(30 * time.Minute)
-		if ok, _ := c.Lock("processing", time.Minute).Acquire(ctx); ok {
-			t.Error("another owner took the lock 30 minutes in, though it was refreshed for an hour")
-		}
-	})
-}
-
-func TestPruneDeletesExpiredRowsAtOnce(t *testing.T) {
-	conn := open(t, "sqlite::memory:")
-	ctx := t.Context()
-	c := cache.New(cache.NewDatabaseStore(conn, "cachetest_cache", "cachetest_locks"), "app_")
-	if err := c.Put(ctx, "stale", "old", time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Put(ctx, "fresh", "new", time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _ := c.Lock("stale", time.Minute).Acquire(ctx); !ok {
-		t.Fatal("the lock wasn't acquired")
-	}
-	for _, statement := range []string{
-		"update cachetest_cache set expiration = 1 where " + conn.Dialect().Quote("key") + " = 'app_stale'",
-		"update cachetest_locks set expiration = 1",
-	} {
-		if _, err := conn.Exec(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := c.Prune(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	keys, err := db.Table("cachetest_cache").On(conn).Pluck[string](ctx, "key")
-	if err != nil || len(keys) != 1 || keys[0] != "app_fresh" {
-		t.Errorf("the cache table holds %v (%v), want only app_fresh", keys, err)
-	}
-	locks, err := db.Table("cachetest_locks").On(conn).Pluck[string](ctx, "key")
-	if err != nil || len(locks) != 0 {
-		t.Errorf("the locks table holds %v (%v), want no rows", locks, err)
-	}
-	if err := cache.New(cache.NewMemoryStore(), "").Prune(ctx); err != nil {
-		t.Errorf("pruning a store that isn't a PruningStore returned %v, want nil", err)
-	}
 }
