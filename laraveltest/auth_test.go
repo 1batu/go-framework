@@ -1,6 +1,7 @@
 package laraveltest_test
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -37,6 +38,12 @@ func TestRequestOptionsKeepTheApplicationsClient(t *testing.T) {
 		Get("/whoami").
 		AssertOK().
 		AssertSee("Taylor 203.0.113.7 acme /teams tok_123 dark")
+
+	type tenantKey struct{}
+	tenant := client.WithContext(func(ctx context.Context) context.Context { return context.WithValue(ctx, tenantKey{}, "acme") })
+	if got := tenant.ActingAs(taylor).Context().Value(tenantKey{}); got != "acme" {
+		t.Errorf("the context of a client from WithContext holds the tenant %v, want acme", got)
+	}
 }
 
 func TestEveryWayToChangeTheClientKeepsTheApplication(t *testing.T) {

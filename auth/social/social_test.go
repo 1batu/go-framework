@@ -43,7 +43,7 @@ func routes(route *routing.Router, cfg *config.Config) {
 
 // newClient returns a client for an application with every provider
 // configured, whose requests to the providers go to provider.
-func newClient(t *testing.T, tenant string, provider *fakeProvider) (*laraveltest.Client, *webtest.Client) {
+func newClient(t *testing.T, tenant string, provider *fakeProvider) (*laraveltest.Client, *laraveltest.Client) {
 	cfg := laraveltest.Config()
 	cfg.Social = config.Social{
 		Google:          &config.OAuthClient{ClientID: "google-client", ClientSecret: "google-secret"},
@@ -102,7 +102,7 @@ func idToken(claims map[string]any) string {
 
 // logIn follows the redirect's login through the callback and returns the
 // callback's response.
-func logIn(t *testing.T, client *webtest.Client, provider *fakeProvider, redirect, callback string) *webtest.Response {
+func logIn(t *testing.T, client *laraveltest.Client, provider *fakeProvider, redirect, callback string) *webtest.Response {
 	t.Helper()
 
 	location := client.Get(redirect).AssertStatus(http.StatusFound).Header.Get("Location")
