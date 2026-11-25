@@ -220,7 +220,7 @@ func define(job any) (*definition, error) {
 		d.name = named.JobName()
 	}
 	_, d.hasOptions = job.(interface{ JobOptions() Options })
-	options := d.optionsOf(job)
+	options := optionsOf(job)
 	if _, ok := job.(interface{ DebounceID() string }); ok {
 		d.debounceID = func(job any) string { return job.(interface{ DebounceID() string }).DebounceID() }
 	}
@@ -316,28 +316,14 @@ func (m callbackMethod) call(callback any, ctx context.Context, batch *Batch, ar
 	return call(m.fn, callback, ctx, args...)
 }
 
-// optionsOf returns the options of job, a value of d's type.
-func (d *definition) optionsOf(job any) Options {
+// optionsOf returns the options that job's JobOptions method gives, or
+// the zero options when it has none.
+func optionsOf(job any) Options {
 	if with, ok := job.(interface{ JobOptions() Options }); ok {
 		return with.JobOptions()
 	}
 
 	return Options{}
-}
-
-// storedOptions returns the options of the job that data stores, read
-// without its models. A job that doesn't decode has the zero options, and
-// fails for good when it runs.
-func (d *definition) storedOptions(data []byte) Options {
-	if !d.hasOptions {
-		return Options{}
-	}
-	job, _, err := d.read(data)
-	if err != nil {
-		return Options{}
-	}
-
-	return d.optionsOf(d.value(job))
 }
 
 func paramList(params []reflect.Type) string {

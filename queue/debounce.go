@@ -19,8 +19,7 @@ func debounceKeys(job, id string) (latest, waitingSince string) {
 // the delay it waits. Once the oldest waiting dispatch has waited MaxWait,
 // p runs without waiting and replaces none. The returned release undoes
 // the claim when the push fails.
-func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Duration) (time.Duration, func(ctx context.Context), error) {
-	options := q.options(p.Job, p.Data)
+func (q *Queue) claimDebounce(ctx context.Context, p *payload, options Options, delay time.Duration) (time.Duration, func(ctx context.Context), error) {
 	if p.DebounceID == "" || options.DebounceFor <= 0 {
 		return delay, nil, nil
 	}

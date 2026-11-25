@@ -52,20 +52,21 @@ type Batched struct {
 
 // recorded hands the job to the fake, and reports whether the fake took
 // it.
-func (q *Queue) recorded(p *payload, value any, connection, queue string, delay time.Duration) bool {
+func (q *Queue) recorded(out routed, delay time.Duration) bool {
 	fake, ok := q.shared.fake.Get()
-	if !ok || !fake.Records(value) {
+	if !ok || !fake.Records(out.value) {
 		return false
 	}
-	job, err := q.readBack(p.Job, p.Data, value)
+	p := out.p
+	job, err := q.readBack(p.Job, p.Data, out.value)
 	if err != nil {
 		panic(err)
 	}
 	fake.Record(Pushed{
 		ID:         p.ID,
 		Job:        job,
-		Connection: connection,
-		Queue:      queue,
+		Connection: out.connection,
+		Queue:      out.queue,
 		Delay:      delay,
 		Chain:      q.readBackChain(p.Chain.Jobs),
 		Batch:      p.Batch,

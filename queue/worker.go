@@ -213,7 +213,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 			if !kept {
 				w.q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: job.Payload(), Error: res.err.Error(), FailedAt: scope.Now(ctx)})
 			}
-			w.q.failForGood(ctx, p, pl, res.err)
+			w.q.failForGood(ctx, p, pl, options, res.err)
 		}
 		if counted != nil {
 			counted.forget(ctx)
@@ -269,9 +269,9 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 
 // failForGood ends the chain and batch of a job that failed for good, runs
 // its Failed method, and reports the error.
-func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, err error) {
+func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, options Options, err error) {
 	q.failChainAndBatch(ctx, p, err)
-	q.runFailed(ctx, p, pl, err)
+	q.runFailed(ctx, p, pl, options, err)
 	q.emit(ctx, JobFailed{Job: info(p, pl), Err: err})
 	q.shared.logger.ErrorContext(ctx, err.Error(), "attempt", pl.number)
 }
@@ -299,12 +299,12 @@ func (q *Queue) failChainAndBatch(ctx context.Context, p *payload, err error) {
 }
 
 // runFailed runs the job's Failed method, within the job's timeout.
-func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) {
+func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, options Options, err error) {
 	d, ok := q.shared.byName[p.Job]
 	if !ok || !d.failed.IsValid() {
 		return
 	}
-	timeout := q.options(p.Job, p.Data).timeout()
+	timeout := options.timeout()
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
 	defer cancel()
 	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}))
@@ -526,15 +526,16 @@ func (q *Queue) recordMember(ctx context.Context, p *payload, to memberStatus, r
 
 // runOnce runs a job on the sync connection: one attempt, then its Failed
 // method when it fails. It returns the job's error.
-func (q *Queue) runOnce(ctx context.Context, p *payload, connection, queue string) error {
+func (q *Queue) runOnce(ctx context.Context, job routed) error {
+	p := job.p
 	ctx = p.entry(ctx)
-	pl := place{connection: connection, queue: queue, number: 1}
-	res := q.attempt(ctx, p, pl, q.options(p.Job, p.Data))
+	pl := place{connection: job.connection, queue: job.queue, number: 1}
+	res := q.attempt(ctx, p, pl, job.options)
 	if res.kind != ranFailed {
 		return nil
 	}
 	q.failChainAndBatch(ctx, p, res.err)
-	q.runFailed(ctx, p, pl, res.err)
+	q.runFailed(ctx, p, pl, job.options, res.err)
 
 	return res.err
 }

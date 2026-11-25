@@ -153,8 +153,8 @@ func (q *Queue) dispatchChain(ctx context.Context, c chain, batch BatchID, delay
 
 	p := q.payload(ctx, *first.Job)
 	p.Chain, p.Batch = rest, batch
-	own := q.options(first.Job.Job, first.Job.Data).Queue
-	connection, queue := q.routeTo(c.Connection, cmp.Or(c.Queue, own))
+	options := q.options(first.Job.Job, first.Job.Data)
+	connection, queue := q.routeTo(c.Connection, cmp.Or(c.Queue, options.Queue))
 
-	return q.send(ctx, p, first.Job.value, connection, queue, delay)
+	return q.send(ctx, routed{p: p, value: first.Job.value, options: options, connection: connection, queue: queue}, delay)
 }

@@ -333,11 +333,10 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 	if err != nil {
 		return "", err
 	}
-	p := q.payload(ctx, e)
-	connection, queue := q.route(options)
+	out := q.routed(ctx, e, options)
 
-	return p.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return q.send(ctx, p, e.value, connection, queue, q.delayAt(ctx))
+	return e.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
+		return q.send(ctx, out, q.delayAt(ctx))
 	})
 }
 
@@ -350,12 +349,12 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 	}
 	p := newPayload(ctx, e)
 	p.DebounceID = ""
-	queue := cmp.Or(q.queue, options.Queue, "default")
-	if q.recorded(p, e.value, "sync", queue, 0) {
+	out := routed{p: p, value: e.value, options: options, connection: "sync", queue: cmp.Or(q.queue, options.Queue, "default")}
+	if q.recorded(out, 0) {
 		return nil
 	}
 
-	return q.runOnce(ctx, p, "sync", queue)
+	return q.runOnce(ctx, out)
 }
 
 // Bulk dispatches the jobs in as few requests to the backend as it can,
@@ -364,15 +363,14 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 // pushed, the jobs before it may be on the queue. To track the jobs
 // together, use [Queue.Batch].
 func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
-	all := make([]pending, len(jobs))
+	all := make([]routed, len(jobs))
 	ids := make([]JobID, len(jobs))
 	for i, job := range jobs {
 		e, options, err := q.encode(job)
 		if err != nil {
 			return nil, err
 		}
-		connection, queue := q.route(options)
-		all[i] = pending{q.payload(ctx, e), e.value, connection, queue}
+		all[i] = q.routed(ctx, e, options)
 		ids[i] = e.ID
 	}
 
@@ -381,15 +379,24 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 	})
 }
 
-// pending is a job of [Queue.Bulk], encoded and routed.
-type pending struct {
+// routed is a job ready to send: its payload, the value it was encoded
+// from, the value's options, and the connection and queue it goes to.
+type routed struct {
 	p                 *payload
 	value             any
+	options           Options
 	connection, queue string
 }
 
+// routed returns the job e, with options, routed as q's settings choose.
+func (q *Queue) routed(ctx context.Context, e encoded, options Options) routed {
+	connection, queue := q.routeTo(q.connection, cmp.Or(q.queue, options.Queue))
+
+	return routed{p: q.payload(ctx, e), value: e.value, options: options, connection: connection, queue: queue}
+}
+
 // pushAll pushes Bulk's jobs, grouping those of one connection and queue.
-func (q *Queue) pushAll(ctx context.Context, all []pending) error {
+func (q *Queue) pushAll(ctx context.Context, all []routed) error {
 	delay := q.delayAt(ctx)
 	var group [][]byte
 	var target [2]string
@@ -413,14 +420,14 @@ func (q *Queue) pushAll(ctx context.Context, all []pending) error {
 	}
 	for _, job := range all {
 		driver := q.shared.cfg.Connections[job.connection].Driver
-		if q.recorded(job.p, job.value, job.connection, job.queue, delay) {
+		if q.recorded(job, delay) {
 			continue
 		}
 		if job.p.DebounceID != "" || driver == SyncDriver || delay > 0 {
 			if err := flush(); err != nil {
 				return err
 			}
-			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, delay); err != nil {
+			if err := q.send(ctx, job, delay); err != nil {
 				return err
 			}
 			continue
@@ -499,7 +506,7 @@ func (q *Queue) encode(job any) (encoded, Options, error) {
 		return encoded{}, Options{}, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
 	}
 	e := encoded{ID: JobID(NewID()), Job: d.name, Data: data, value: job}
-	options := d.optionsOf(job)
+	options := optionsOf(job)
 	if options.DebounceFor > 0 {
 		e.DebounceID = d.name
 		if d.debounceID != nil {
@@ -533,18 +540,21 @@ func (q *Queue) definitionOf(job any) (*definition, error) {
 	return d, nil
 }
 
-// route returns the connection and queue a job with options goes to.
-func (q *Queue) route(options Options) (connection, queue string) {
-	return q.routeTo(q.connection, cmp.Or(q.queue, options.Queue))
-}
-
-// options returns the options of the job named name that data stores.
+// options returns the options of the job named name that data stores, as
+// JobOptions reports them on the job read back without its models. A job
+// that doesn't decode has the zero options, and fails for good when it
+// runs.
 func (q *Queue) options(name string, data []byte) Options {
-	if d, ok := q.shared.byName[name]; ok {
-		return d.storedOptions(data)
+	d, ok := q.shared.byName[name]
+	if !ok || !d.hasOptions {
+		return Options{}
+	}
+	job, _, err := d.read(data)
+	if err != nil {
+		return Options{}
 	}
 
-	return Options{}
+	return optionsOf(d.value(job))
 }
 
 // routeTo returns the connection a job named for connection goes to, and
@@ -559,17 +569,18 @@ func (q *Queue) routeTo(connection, queue string) (string, string) {
 	return connection, cmp.Or(queue, own, q.shared.cfg.Connections[connection].Queue, "default")
 }
 
-// send pushes a payload, or runs it on the sync connection.
-func (q *Queue) send(ctx context.Context, p *payload, value any, connection, queue string, delay time.Duration) error {
-	if q.recorded(p, value, connection, queue, delay) {
+// send pushes the job, or runs it on the sync connection.
+func (q *Queue) send(ctx context.Context, job routed, delay time.Duration) error {
+	if q.recorded(job, delay) {
 		return nil
 	}
-	driver := q.shared.cfg.Connections[connection].Driver
+	p := job.p
+	driver := q.shared.cfg.Connections[job.connection].Driver
 	if driver == SyncDriver {
 		p.DebounceID = ""
-		return q.runOnce(ctx, p, connection, queue)
+		return q.runOnce(ctx, job)
 	}
-	delay, claim, err := q.claimDebounce(ctx, p, delay)
+	delay, claim, err := q.claimDebounce(ctx, p, job.options, delay)
 	if err != nil {
 		return err
 	}
@@ -579,7 +590,7 @@ func (q *Queue) send(ctx context.Context, p *payload, value any, connection, que
 		data, err = p.encode()
 	}
 	if err == nil {
-		err = driver.Push(ctx, queue, data, delay)
+		err = driver.Push(ctx, job.queue, data, delay)
 	}
 	if err != nil && claim != nil {
 		claim(ctx)
