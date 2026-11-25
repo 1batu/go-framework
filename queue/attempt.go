@@ -274,7 +274,7 @@ func ended(err error) result {
 }
 
 // rateLimited reports how long a job must wait when err is a rate limit's
-// refusal, such as a *rate.TooManyAttempts: an error that responds with 429
+// refusal, such as a *rate.TooManyAttemptsError: an error that responds with 429
 // Too Many Requests and a Retry-After header in seconds.
 func rateLimited(err error) (time.Duration, bool) {
 	limited, ok := errors.AsType[interface {

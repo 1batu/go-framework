@@ -174,7 +174,7 @@ func (o Options) backoff(attempt int) time.Duration {
 // which the worker calls on the job it read from the queue. They run in
 // that order, the first outermost.
 //
-// When a job or its middleware returns a *rate.TooManyAttempts, or another
+// When a job or its middleware returns a *rate.TooManyAttemptsError, or another
 // error that responds with 429 Too Many Requests and a Retry-After header,
 // the worker releases the job until the limit allows it, as [Release]
 // would. It fails the job for good when that wait runs past the job's

@@ -606,7 +606,7 @@ func (j ProcessPodcast) Handle(ctx context.Context) error {
 - `queue.Delete()` removes the job without running it again.
 - `queue.Fail(err)` fails the job for good with `err`, without retrying it.
 
-Any other error fails the run, and the worker retries the job if its options allow. The one exception is a [rate limit](rate-limiting.md#outside-a-request)'s `*rate.TooManyAttempts`: the worker puts the job back on its queue until the limit allows another attempt, as `queue.Release` would. If the wait would run past the job's `RetryFor`, the job fails for good instead.
+Any other error fails the run, and the worker retries the job if its options allow. The one exception is a [rate limit](rate-limiting.md#outside-a-request)'s `*rate.TooManyAttemptsError`: the worker puts the job back on its queue until the limit allows another attempt, as `queue.Release` would. If the wait would run past the job's `RetryFor`, the job fails for good instead.
 
 <a name="handling-failures"></a>
 ### Handling failures
@@ -629,7 +629,7 @@ func (j ProcessPodcast) Failed(ctx context.Context, err error) error {
 
 Some checks apply to many jobs, such as staying within your mail provider's sending limit, or skipping work for a user who never verified their email address. Rather than repeat the check in each `Handle`, you may write it once as job middleware, which wraps code around a job's `Handle`.
 
-A `queue.Middleware` is a function that takes the run's context and a `next` function, which runs the rest of the job. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) the jobs that send mail to 14 a second across every worker. When a job is over the limit, `rate.Attempt` returns a `*rate.TooManyAttempts`, and the worker puts the job back on its queue until the limit allows it:
+A `queue.Middleware` is a function that takes the run's context and a `next` function, which runs the rest of the job. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) the jobs that send mail to 14 a second across every worker. When a job is over the limit, `rate.Attempt` returns a `*rate.TooManyAttemptsError`, and the worker puts the job back on its queue until the limit allows it:
 
 ```go
 // jobs/middleware.go
@@ -1137,7 +1137,7 @@ You may check `e.Err` with `errors.As` to tell why a job failed. These are the q
 | `*queue.TimeoutError` | A run took longer than the job's `Timeout` |
 | `*queue.MissingModelsError` | The row of a [model field](#models-in-jobs) was gone when the job ran |
 | `*queue.PanicError` | The job panicked |
-| `*rate.TooManyAttempts` | A [rate limit](rate-limiting.md#outside-a-request) didn't allow the job before its `RetryFor` ended |
+| `*rate.TooManyAttemptsError` | A [rate limit](rate-limiting.md#outside-a-request) didn't allow the job before its `RetryFor` ended |
 
 <a name="writing-a-driver"></a>
 ## Writing a driver
