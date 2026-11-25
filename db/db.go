@@ -33,7 +33,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -319,16 +318,6 @@ func Unavailable(err error) *DB {
 	return &DB{database: &database{err: err}}
 }
 
-// failing is a connector whose connections fail with its error, for a
-// *sql.Row that reports it.
-type failing struct{ err error }
-
-func (f failing) Connect(context.Context) (driver.Conn, error) { return nil, f.err }
-
-func (f failing) Driver() driver.Driver { return f }
-
-func (f failing) Open(string) (driver.Conn, error) { return nil, f.err }
-
 // Close closes the pool and its read replicas' pools. Closing a
 // transaction does nothing: commit it or roll it back.
 func (d *DB) Close() error {
@@ -516,16 +505,25 @@ func (d *DB) hold(ctx context.Context, kind holdKind) (func(), error) {
 	return release, nil
 }
 
-// QueryContext runs a query as written. In a transaction, the rows hold the
-// transaction's connection until they're closed, so close them before the
-// transaction's next query.
+// QueryContext runs a query as written. In a transaction, it reads every
+// row before it returns, as the transaction's connection runs one query at
+// a time, so stream a large result with [Cursor] instead.
 func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	rows, release, err := d.query(ctx, statementHold, query, args...)
-	if release != nil {
-		release()
+	if d.tx == nil {
+		rows, _, err := d.query(ctx, statementHold, query, args...)
+		return rows, err
 	}
 
-	return rows, err
+	rows, err := d.rows(ctx, statementHold, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	replayed, err := read(rows, false)
+	if err != nil {
+		return nil, err
+	}
+
+	return replayed.rows(ctx)
 }
 
 // query runs a query as written. In a transaction, it holds the level as
@@ -595,35 +593,31 @@ func (r *rows) Close() error {
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if d.tx != nil {
+		rows, err := d.rows(ctx, statementHold, query, args...)
+		if err != nil {
+			return replay{err: err}.row(ctx)
+		}
+		replayed, err := read(rows, true)
+		if err != nil {
+			return replay{err: err}.row(ctx)
+		}
+		return replayed.row(ctx)
+	}
+
 	args, err := d.bound(ctx, args)
 	if unusable := d.usable(); unusable != nil || err != nil {
-		return failed(ctx, cmp.Or(unusable, err))
+		return replay{err: cmp.Or(unusable, err)}.row(ctx)
 	}
 	start := time.Now()
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
 
-	if d.tx != nil {
-		release, err := d.hold(ctx, statementHold)
-		if err != nil {
-			return failed(ctx, err)
-		}
-		defer release()
-		d.guard(ctx)
-		return d.tx.QueryRowContext(ctx, query, args...)
-	}
-
 	return d.reader(ctx, query).QueryRowContext(ctx, query, args...)
 }
 
-// failed returns a row whose Scan returns err.
-func failed(ctx context.Context, err error) *sql.Row {
-	pool := sql.OpenDB(failing{err})
-	defer pool.Close()
-
-	return pool.QueryRowContext(ctx, "")
-}
-
-// PrepareContext prepares a statement as written.
+// PrepareContext prepares a statement as written. In a transaction, the
+// statement's queries don't take turns with other work in the transaction,
+// as [Concurrent] describes, so run them from one goroutine at a time.
 func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
 	if err := d.usable(); err != nil {
 		return nil, err

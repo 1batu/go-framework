@@ -995,7 +995,7 @@ When you need something Laravel doesn't wrap, use `database/sql`'s own methods. 
 post, err := queries.New(db.From(r)).FindPost(r, id)
 ```
 
-These methods send the SQL to the driver as written, so a query uses the driver's own placeholders: `$1` on PostgreSQL, and `?` on MySQL and SQLite. A missing row is `sql.ErrNoRows`, which isn't a `*db.NotFoundError`, so check for it with `errors.Is` and answer with `web.Abort(http.StatusNotFound)` when that's what you want.
+These methods send the SQL to the driver as written, so a query uses the driver's own placeholders: `$1` on PostgreSQL, and `?` on MySQL and SQLite. Inside a transaction, `QueryContext` reads every row before it returns, since the transaction's connection runs one query at a time, so use [`db.Cursor`](#running-a-select-query) to stream a large result. A missing row is `sql.ErrNoRows`, which isn't a `*db.NotFoundError`, so check for it with `errors.Is` and answer with `web.Abort(http.StatusNotFound)` when that's what you want.
 
 If a library needs a `*sql.DB`, the `Pool` method returns the underlying one. Queries on that `*sql.DB` never join a transaction, even when you call `Pool` on a transaction.
 
