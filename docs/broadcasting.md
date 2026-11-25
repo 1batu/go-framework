@@ -138,7 +138,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-The handler queues a broadcast of `OrderShipped` to the `private-orders.42` channel, carrying `order_id` and `tracking_number` in its payload. The event's [listeners](events.md#defining-listeners) still run as usual. A [command](console.md) or queued job dispatches the same event by passing its `ctx` in place of `r`.
+The handler queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. The event's [listeners](events.md#defining-listeners) still run as usual. A [command](console.md) or a job dispatches the same event by passing its `ctx` in place of `r`.
 
 <a name="channels"></a>
 ### Channels
@@ -185,7 +185,7 @@ To listen for a name that contains dots, such as `order.shipped`, Echo needs a l
 <a name="dispatching-broadcast-events"></a>
 ### Dispatching broadcast events
 
-A single `OrderShipped` event can both email the tracking number and notify the browser, because `event.Dispatch` broadcasts the event before running its listeners. A broadcast failure doesn't stop the listeners, so a Reverb outage doesn't prevent the customer from receiving their tracking email. `Dispatch` still returns the broadcast error joined with any listener errors.
+One `OrderShipped` event may email the tracking number and reach the browser, because `event.Dispatch` broadcasts the event before it runs the event's listeners. A broadcast that fails doesn't stop the listeners, so a Reverb outage doesn't cost the customer their tracking email. `Dispatch` still returns the broadcast's error, joined with any listener's.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
@@ -502,7 +502,7 @@ The props must encode as a JSON object. They travel beside the event's payload, 
 <a name="when-broadcasts-publish"></a>
 ## When broadcasts publish
 
-`Dispatch` and `Send` prepare the broadcast's channels, name, and payload, then queue a job that publishes the broadcast. If Reverb is down, the job retries up to three times (after one second, then five seconds). If Reverb rejects the broadcast, such as a `401` for an invalid `REVERB_APP_SECRET`, retrying won't help, so the job fails immediately with Reverb's reason (for example, `Reverb refused the broadcast with HTTP 401: Authentication signature invalid.`).
+`Dispatch` and `Send` prepare the broadcast's channels, name, and payload, then queue a job that publishes the broadcast. If Reverb is down, the job tries again, up to three times, one second and then five seconds apart. If Reverb refuses the broadcast, such as with a `401` for a wrong `REVERB_APP_SECRET`, trying again can't help, so the job fails at once with Reverb's reason, as in `Reverb refused the broadcast with HTTP 401: Authentication signature invalid.`
 
 Some broadcasts belong on a queue of their own, such as a busy feed that shouldn't hold up your other jobs. An event may choose its own queue connection and queue with a `BroadcastQueue` method. An empty string keeps the default, so this event changes only the queue:
 
@@ -576,7 +576,7 @@ func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 }
 ```
 
-The fake's assertions take the event type and an optional predicate that receives the event and its `Broadcast` (holding the channels and payload subscribers would have received). When you pass a predicate, Go infers the event type from its first parameter. `Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. An event that you dispatch, or a broadcast that you send, inside a transaction reaches the fake at the commit, and a rollback drops it. The fake also has `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
+The fake's assertions take the event's type, and an optional function that receives the event and its `Broadcast`, which holds the channels and payload that subscribers would have received. When you pass the function, Go infers the type from the function's first argument. `Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. An event that you dispatch, or a broadcast that you send, inside a transaction reaches the fake at the commit, and a rollback drops it. The fake also has `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
 
 ```go
 progress := broadcasts.Named("export.progress")

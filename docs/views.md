@@ -188,7 +188,7 @@ Laravel's [helpers](templates.md#laravels-helpers), such as `csrfField` and `old
 <a name="sharing-data-with-all-views"></a>
 ### Sharing data with all views
 
-Some data belongs on every page, such as the team the user is working in, which your layout's navigation shows. Rather than pass it to every view manually, share it from a [middleware](middleware.md) with `view.Share`. It returns a copy of the request carrying the value under a name, which you pass to `next`:
+Some data belongs on every page, such as the team the user is working in, which your layout's navigation shows. Rather than pass it to each view, share it from a [middleware](middleware.md) with `view.Share`. `view.Share` returns a copy of the request that carries the value under a name, which you pass on to `next`:
 
 ```go
 package teams
@@ -224,9 +224,9 @@ Add `ShareCurrent` to the `web` middleware group in `bootstrap/app.go` with `m.W
 {{with shared "team"}}<span>{{.Name}}</span>{{end}}
 ```
 
-If a later middleware shares a value under the same name, it replaces the earlier one. The test assertions on a [view's data](#testing-views), such as `AssertViewHas`, don't see shared values because they inspect only the data passed directly by the handler.
+A value that a middleware closer to the handler shares under the same name replaces the earlier one. The test assertions on a [view's data](#testing-views), such as `AssertViewHas`, don't see shared values, because they read only the data that the handler passed.
 
-You don't need to share the logged-in user. `{{user}}` returns it in any view, or nothing for a guest. For your application's name, URL, and other settings, `config` returns its [configuration](configuration.md), as in `{{config.App.Name}}`. To give every view a custom function, such as one that formats prices, add it to the `ViewFuncs` option. To learn how, check out the templates guide's section on [functions of your own](templates.md#functions-of-your-own).
+You don't need to share the logged-in user. `{{user}}` returns it in any view, or nothing for a guest. For your application's name, URL, and other settings, `config` returns its [configuration](configuration.md), as in `{{config.App.Name}}`. To give every view a function of your own, such as one that formats prices, add it to the `ViewFuncs` option. To learn how, check out the templates guide's section on [functions of your own](templates.md#functions-of-your-own).
 
 <a name="passing-markup"></a>
 ### Passing markup

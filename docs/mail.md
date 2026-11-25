@@ -163,7 +163,7 @@ When every mailer fails, `Send` returns all of their errors together.
 <a name="adding-mailers"></a>
 ### Adding mailers
 
-Sometimes one provider account isn't enough, such as sending marketing email through a separate Resend account so deliverability issues don't affect transactional receipts. Register a mailer for the second account under `Mailers` in `bootstrap/app.go` with the name you'll use to send through it. This example reads the second account's API key from `RESEND_MARKETING_KEY`:
+Sometimes one provider account isn't enough, such as when marketing email goes through a second Resend account so that its complaints don't affect your receipts. Add a mailer for the second account to your options' `Mailers` in `bootstrap/app.go`, under the name you'll send through. This example reads the second account's API key from a `RESEND_MARKETING_KEY` variable:
 
 ```go
 // bootstrap/app.go
@@ -179,7 +179,7 @@ func Options() laravel.Options {
 }
 ```
 
-Then send through the mailer by name, as in `mail.Use("marketing").To(user).Queue(r, mails.Changelog{})`. To add a mailer for a provider Laravel doesn't include, write a [custom transport](#writing-a-transport).
+Then send through the mailer by its name, as in `mail.Use("marketing").To(user).Queue(r, mails.Changelog{})`. To add a mailer for a provider that Laravel doesn't include, write a [transport](#writing-a-transport) of your own.
 
 <a name="writing-mailables"></a>
 ## Writing mailables
@@ -544,7 +544,7 @@ r.Background(func(ctx context.Context) error {
 return web.Back()
 ```
 
-Inside a [transaction](database.md#transactions), the background send waits until the transaction commits, and a rollback discards it. Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, Laravel doesn't retry a failed background send, and a crash loses the email. A queued email has neither problem, so use `Queue` for email that must arrive.
+Inside a [transaction](database.md#transactions), the send starts once the transaction commits, and a rollback discards it. Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, Laravel doesn't retry a failed background send, and a crash loses the email. A queued email has neither problem, so use `Queue` for email that must arrive.
 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit
@@ -608,7 +608,7 @@ mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf")
 
 By default, the name is the last part of the path or URL, and the content type is the one the name suggests, such as `application/pdf` for `Contract.pdf`. An email's attachments may hold up to 25 MiB together.
 
-Laravel deletes an uploaded file once the response is sent, so `AttachUpload` reads the file immediately when you call `Send` or `Queue`, and a queued email stores the file's bytes in the job. Laravel detects the content type from the file's contents (such as `application/pdf`) rather than trusting what the visitor's browser reported. For example, this handler emails the user a copy of the signed contract they uploaded:
+Laravel deletes an uploaded file once the response is sent, so `AttachUpload` reads the file when you call `Send` or `Queue`, and a queued email's job holds the file's bytes. Laravel detects the content type from the file's contents, such as `application/pdf`, rather than trusting what the visitor's browser claims. For example, this handler emails the user a copy of the signed contract they upload:
 
 ```go
 func StoreContract(r *web.Request) *web.Response {
@@ -630,7 +630,7 @@ func StoreContract(r *web.Request) *web.Response {
 }
 ```
 
-Because the visitor's browser chooses the uploaded filename, pass your own attachment name (such as `Contract.pdf`), or pass `contract.Name` to preserve the visitor's filename. Because a queued job holds the entire file until a worker sends it, [store large uploads](requests.md#keeping-uploaded-files) on a disk your workers can reach and attach them with `AttachDisk` instead.
+The visitor's browser names the file, so give the attachment a name of your own, such as `Contract.pdf`, or pass `contract.Name` to keep the visitor's. The job keeps the whole file until a worker sends the email, so for a large file, [store the upload](requests.md#keeping-uploaded-files) on a disk your workers can reach and attach it with `AttachDisk` instead.
 
 <a name="inline-images"></a>
 ### Inline images

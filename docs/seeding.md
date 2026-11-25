@@ -203,7 +203,7 @@ go run . db:seed
 go run . db:seed roles
 ```
 
-`db:seed` prints each seeder as it finishes alongside its duration. A seeder that [calls another](#calling-other-seeders) completes after the seeders it calls:
+`db:seed` prints each seeder as it finishes, with how long it took. A seeder that [calls another](#calling-other-seeders) finishes after the seeder it calls:
 
 ```text
 ◆ roles  2.1ms

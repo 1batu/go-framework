@@ -534,7 +534,7 @@ func (CardDeclined) Error() string { return "The card was declined." }
 func (CardDeclined) StatusCode() int { return http.StatusPaymentRequired }
 ```
 
-For additional error handling, pass a `web.Errors` value to `app.Errors` inside `Register`, using the same fields as an application's [`Errors` option](errors.md#customizing-the-error-handler). For example, a billing package might keep payment fields out of flashed [old input](validation.md#errors-and-old-input) and render a structured JSON response for API requests when a card is declined:
+A package may also change how the application reports and renders errors, as the application's own [`Errors` option](errors.md#customizing-the-error-handler) does. Pass a `web.Errors` to `app.Errors` in `Register`. For example, a billing package might keep card numbers out of [old input](validation.md#errors-and-old-input), and answer an API client whose card was declined with JSON that says why:
 
 ```go
 func (b *Billing) Register(app *laravel.Registrar) error {
@@ -554,7 +554,7 @@ func (b *Billing) Register(app *laravel.Registrar) error {
 }
 ```
 
-The application's own `Errors` option applies after every package, so the application takes precedence. Its `Render` runs first, and when it returns `nil`, Laravel falls back to each package's `Render`. Its `Respond` runs last, receiving the response produced by any package's `Respond`. Every package's `Report` callback runs, an error matched by any package's `Ignore` isn't reported, and Laravel omits every package's `DontFlash` fields from old input.
+The application's own `Errors` apply after every package's, so the application takes precedence. Its `Render` runs first, and when it returns `nil`, Laravel falls back to each package's `Render`. Its `Respond` receives the response that the packages' `Respond` functions returned. Every package's `Report` runs, an error that any package's `Ignore` matches isn't reported, and Laravel keeps every package's `DontFlash` fields out of old input.
 
 <a name="logging"></a>
 ## Logging

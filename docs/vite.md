@@ -123,9 +123,7 @@ const dsn = import.meta.env.VITE_SENTRY_DSN;
 <a name="content-security-policy"></a>
 ## Content Security Policy
 
-A [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) restricts which scripts and styles a browser may run on a page, so injected scripts can't execute. A strict policy allows only script and style tags that carry a per-request nonce, a random value generated for each response.
-
-To attach a nonce to Vite's tags, generate one in a middleware with `crypto/rand`'s `rand.Text`, store it on the request context with `vite.WithCSPNonce`, and include it in the response's `Content-Security-Policy` header:
+A [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) tells the browser which scripts and styles a page may run, so a script that an attacker slips into a comment or a profile never runs. A strict policy allows only the tags that carry the response's nonce, a random value that changes with every request. Give each request a nonce in a middleware with `vite.WithCSPNonce`, and allow the same nonce in the response's `Content-Security-Policy` header. `rand.Text` from `crypto/rand` makes a nonce:
 
 ```go
 package security
@@ -147,9 +145,9 @@ func ContentSecurityPolicy(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-Add `security.ContentSecurityPolicy` to the `web` middleware group in `bootstrap/app.go` with `m.Web.Append(web.MiddlewareFunc(security.ContentSecurityPolicy))`. Every tag rendered by `vite` and `viteReactRefresh` then includes the `nonce` attribute (such as `<script type="module" src="/build/assets/app-4f2a.js" nonce="...">`), so your pages and Inertia root view continue to load normally. With `'strict-dynamic'`, scripts imported by your entry points may load too.
+Add `security.ContentSecurityPolicy` to the `web` middleware group in `bootstrap/app.go` with `m.Web.Append(web.MiddlewareFunc(security.ContentSecurityPolicy))`. The tags that `vite` and `viteReactRefresh` write then carry the nonce, as in `<script type="module" src="/build/assets/app-4f2a.js" nonce="...">`, so your pages and your Inertia root view load as before. With `'strict-dynamic'`, the scripts that your entry points import may load too.
 
-Any inline script of your own needs the nonce as well, such as a script in your root view that applies a dark theme before the page draws. Call `cspNonce` in any view to output the current request's nonce:
+A script of your own needs the nonce as well, such as a script in your root view that applies the visitor's dark theme before the page draws. `cspNonce` returns the request's nonce in any view:
 
 ```html
 <script nonce="{{cspNonce}}">
@@ -157,12 +155,12 @@ Any inline script of your own needs the nonce as well, such as a script in your 
 </script>
 ```
 
-In a handler or middleware, `vite.CSPNonce(r)` returns the same nonce.
+In a handler or a middleware, `vite.CSPNonce(r)` returns the same nonce.
 
 <a name="subresource-integrity"></a>
 ### Subresource integrity
 
-[Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity) instructs the browser to verify that each script and stylesheet matches the hash produced by your build, so tampered assets can't run. Vite's manifest doesn't include integrity hashes by default, so install the `vite-plugin-manifest-sri` plugin:
+[Subresource Integrity](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity) makes the browser check that each script and stylesheet it loads is the file your build made, so a copy that someone changed on a server or along the way never runs. Vite's manifest doesn't hold the hashes that the browser checks, but the `vite-plugin-manifest-sri` plugin adds them. Install the plugin:
 
 ```shell
 npm install --save-dev vite-plugin-manifest-sri
@@ -183,7 +181,7 @@ export default defineConfig({
 });
 ```
 
-After your next `npm run build`, the tags rendered by `vite` include each file's `integrity` attribute (such as `<script type="module" src="/build/assets/app-4f2a.js" integrity="sha384-...">`). Tags omit the `integrity` attribute while the development server is running because files change as you edit them.
+After your next `npm run build`, the tags that `vite` writes carry each file's `integrity` attribute, as in `<script type="module" src="/build/assets/app-4f2a.js" integrity="sha384-...">`. While the development server runs, the tags have no `integrity` attribute, since the server's files change as you save.
 
 <a name="vite-in-tests"></a>
 ## Vite in tests

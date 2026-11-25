@@ -547,7 +547,7 @@ To load relationships into a slice of models, use `model.LoadMany`. Like `With`,
 err := model.LoadMany(r, users, "posts")
 ```
 
-To [constrain a lazy eager load](#constraining-eager-loads), pass `model.LoadQuery` or `model.LoadManyQuery` a function that modifies the related models' query, as you would with `WithQuery`. For example, a profile page might show only the user's five newest published posts:
+To [constrain the load](#constraining-eager-loads), pass `model.LoadQuery` or `model.LoadManyQuery` a function that adds clauses to the related models' query, as you would pass `WithQuery`. For example, a profile page might show only the user's five newest published posts:
 
 ```go
 err := model.LoadQuery(r, &user, "posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
@@ -701,7 +701,7 @@ popular, err := model.Query[models.User]().
 
 The operator may be `=`, `<>`, `<`, `<=`, `>`, or `>=`. If zero meets the comparison, as in `HasCount("posts", "<", 3)`, the query also keeps the users who have no posts at all.
 
-When building a leaderboard, you may also want to list the most active authors first. `OrderByCountDesc` sorts models by how many related models each has (most first), while `OrderByCount` sorts fewest first. Users without posts count as zero. This query retrieves the ten users with the most posts, breaking ties alphabetically by name:
+A leaderboard also lists its most prolific authors first. `OrderByCountDesc` sorts the models by how many related models each one has, and `OrderByCount` sorts fewest first. A user without posts counts as zero. This query retrieves the ten users with the most posts, and sorts users with the same count by name:
 
 ```go
 busiest, err := model.Query[models.User]().
@@ -855,7 +855,7 @@ A handler that removes the tag looks the same, but calls `model.Detach(r, &post,
 
 `Attach` inserts a join row even when the tag is already linked, and that insert fails on the join table's unique index. If some of the tags may already be linked, use `Sync` instead. To detach every tag, sync an empty list.
 
-`Sync` and `Toggle` return a `model.Changes`, whose `Attached` and `Detached` fields list the IDs that were linked and unlinked. Its `Updated` field lists already-linked IDs whose join rows were updated by [`SyncWith`](#writing-join-row-columns). For example, you might notify the followers of each newly added tag:
+`Sync` and `Toggle` return a `model.Changes`, whose `Attached` and `Detached` fields list the IDs that the call linked and unlinked. Its `Updated` field lists the already linked IDs whose join rows [`SyncWith`](#writing-join-row-columns) wrote. For example, you might notify the followers of each newly added tag:
 
 ```go
 changes, err := model.Sync(r, &post, "tags", form.TagIDs)
@@ -908,7 +908,7 @@ func Grant(r *web.Request) *web.Response {
 }
 ```
 
-`SyncWith` writes each ID's column values to the join rows it inserts and to the join rows it keeps. So a form that sends every role with its level both links the roles and updates their levels. Like `Sync`, `SyncWith` returns a `model.Changes`, whose `Updated` field lists the roles the user already held and had updated. In this example, `owner` and `editor` are `models.Role` values:
+`SyncWith` writes each ID's column values to the join rows it inserts and to the join rows it keeps. So a form that sends every role with its level both links the roles and updates their levels. Like `Sync`, `SyncWith` returns a `model.Changes`, and its `Updated` field lists the roles the user already held, whose levels it wrote. In this example, `owner` and `editor` are `models.Role` values:
 
 ```go
 changes, err := model.SyncWith(r, &user, "roles", map[int64]db.Values{

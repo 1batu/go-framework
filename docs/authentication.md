@@ -122,7 +122,7 @@ Laravel sends users to a few of your pages. A guest who visits a protected page 
 route.Get("/login", sessions.Create).Name("login")
 ```
 
-Name only the pages your application has. For example, leave out `verification.notice` and `verification.verify` if your users don't verify their email. The links in Laravel's emails fill parameters on these routes, so `password.reset` needs a `{token}` parameter, and `verification.verify` needs `{id}` and `{hash}`. If one of these routes is missing a required parameter, the application refuses to start and reports the route and parameter name.
+Name only the pages your application has. For example, leave out `verification.notice` and `verification.verify` if your users don't verify their email. The links in Laravel's emails fill some parameters of their routes, so the `password.reset` route needs a `{token}` parameter, and the `verification.verify` route needs `{id}` and `{hash}`. If one of these routes lacks a parameter, the application refuses to start and reports the route and the missing parameter.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -400,7 +400,7 @@ In a [view](templates.md), `user` returns the logged-in user, or nothing for a g
 
 To learn more about checking the user and their abilities in a view, check out the templates guide's section on [users and abilities](templates.md#users-and-abilities).
 
-When you only need to check whether someone is logged in without loading the user, call `auth.Check`. To read the logged-in user's ID as text (or `""` for a guest or a job that hasn't called `auth.WithUser`), call `auth.ID`:
+When you only need to know whether someone is logged in, without the user, call `auth.Check`. `auth.ID` returns the logged-in user's ID as text, or `""` for a guest and for a job that hasn't called `auth.WithUser`:
 
 ```go
 if auth.Check(r) {
@@ -523,7 +523,7 @@ func LogoutOthers(r *web.Request) *web.Response {
 
 The [`auth.CurrentPassword`](validation.md#current-password) rule rejects the form when the field doesn't match the logged-in user's password.
 
-Laravel stores a signed fingerprint of the user's password hash in each session and "remember me" cookie and verifies it on every request. Because bcrypt generates a new random salt every time it hashes a password, calling `UpdatePassword` produces a different stored hash even for the same password. Laravel refreshes the fingerprint on the current device (keeping it signed in), while every other device's session and "remember me" cookie fails the fingerprint check on its next request and is logged out.
+Laravel stores a signed fingerprint of the user's password hash in each session and "remember me" cookie, and checks it on every request. Bcrypt makes a new random salt each time it hashes a password, so `UpdatePassword` stores a different hash even for the same password. Laravel gives the current device the new fingerprint, so it stays logged in, while every other device's session and "remember me" cookie fails the check on its next request and is logged out.
 
 <a name="changing-a-password"></a>
 ## Changing a password
@@ -579,7 +579,7 @@ Changing a password logs the user out of every other session and "remember me" c
 <a name="authenticating-requests-without-a-session"></a>
 ## Stateless authentication
 
-API clients, such as mobile apps or other servers, typically authenticate each request with a bearer token, API key header, or signed credential instead of a session cookie. To authenticate stateless requests, write a request guard. A request guard is a function that inspects the incoming request and returns the matching user, or `nil` if the request can't be authenticated.
+API clients, such as mobile apps or other servers, usually authenticate each request with a bearer token, an API key header, or a signed credential instead of a session cookie. To authenticate these stateless requests, write a request guard. A request guard is a function that inspects the incoming request and returns the matching user, or `nil` when the request can't be authenticated.
 
 Store a hash of each API token rather than the API token itself, so a leaked database doesn't leak working tokens. A SHA-256 hash is enough for a long random token, and unlike a bcrypt hash, the database can look a row up by it. For example, say your `users` table has an `api_token` column that holds the SHA-256 hash. This guard, in `handlers/apitokens/apitokens.go`, reads the API token from the `Authorization: Bearer` header:
 

@@ -80,7 +80,7 @@ func createFeaturesTable(ctx context.Context) error {
 Keep the unique index on `name` and `scope`. When two requests check a feature for the same user at once, the index makes them agree on one value.
 
 > [!NOTE]
-> Inside a [database transaction](database.md#transactions), the first check of a feature stores its value inside that transaction. If the transaction rolls back, the stored value rolls back with it, and the next check runs the feature's resolver again (which may draw a different lottery result). Check features before starting a transaction when the initial result must persist.
+> Inside a [database transaction](database.md#transactions), the first check of a feature stores its value in the transaction. When the transaction rolls back, the value goes with it, and the next check runs the feature's function again, which may draw a different lottery result. Check features before you start a transaction when their first value must stay.
 
 <a name="defining-features"></a>
 ## Defining features
@@ -377,7 +377,7 @@ func share(r *web.Request) (inertia.Props, error) {
 
 The map from `feature.For(user).All` leaves out application-wide features. If your pages need those too, add the map that `feature.All(r)` returns.
 
-If your application renders [views](views.md), a layout may need a feature on every page, such as showing a link to a new API in the navigation. Rather than pass the feature value to every view, register a `feature` helper in `ViewFuncs` in `bootstrap/app.go`. The helper looks up the feature by name and evaluates it for the logged-in user returned by `auth.User`:
+If your pages are [views](views.md), a layout may need a feature on every page, such as to show a link to the new API in the navigation. Rather than pass the feature's value to every view, give your views a `feature` function in the `ViewFuncs` option of `bootstrap/app.go`. The function finds the feature by its name and checks it for the logged-in user that `auth.User` returns:
 
 ```go
 // bootstrap/app.go
@@ -395,7 +395,7 @@ ViewFuncs: func(ctx context.Context) template.FuncMap {
 },
 ```
 
-Any view can then check a feature by name. An inactive feature evaluates to `false`, and a rich feature evaluates to its value:
+Any view may then check a feature by its name. An inactive feature is `false`, and a rich value is the value itself:
 
 ```html
 {{if feature "new_api"}}
