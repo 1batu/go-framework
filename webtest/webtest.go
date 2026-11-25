@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,7 +40,9 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// A Client sends requests to a handler and remembers its cookies.
+// A Client sends requests to a handler and remembers its cookies. It's
+// safe for concurrent use, so a test may send requests at once, as a
+// browser does.
 type Client struct {
 	t       testing.TB
 	handler http.Handler
@@ -48,9 +51,9 @@ type Client struct {
 	contexts []func(ctx context.Context) context.Context
 	// cookies holds the plain cookies from [Client.WithCookie], escaped.
 	cookies map[string]string
-	// jar holds the cookies that responses set, as the browser holds them.
-	// Every client made from the same [New] shares it.
-	jar map[string]string
+	// jar holds the cookies that responses set. Every client made from the
+	// same [New] shares it.
+	jar *jar
 	// stay keeps the client from following redirects.
 	stay bool
 	// ip is the address requests come from, or "" for httptest's.
@@ -71,7 +74,41 @@ func New(t testing.TB, handler http.Handler) *Client {
 		handler: handler,
 		header:  http.Header{"Sec-Fetch-Site": {"same-origin"}},
 		cookies: map[string]string{},
-		jar:     map[string]string{},
+		jar:     &jar{cookies: map[string]string{}},
+	}
+}
+
+// A jar holds the cookies that responses set, escaped, as a browser holds
+// them. A browser sends requests at once, so a jar is safe for concurrent
+// use.
+type jar struct {
+	mu      sync.Mutex
+	cookies map[string]string
+}
+
+func (j *jar) all() map[string]string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
+	return maps.Clone(j.cookies)
+}
+
+func (j *jar) set(name, value string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.cookies[name] = value
+}
+
+// keep stores the cookies a response sets, and drops those it removes.
+func (j *jar) keep(set []*http.Cookie) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, cookie := range set {
+		if removes(cookie) {
+			delete(j.cookies, cookie.Name)
+		} else {
+			j.cookies[cookie.Name] = cookie.Value
+		}
 	}
 }
 
@@ -164,7 +201,7 @@ func (c *Client) WithCookie(name, value string) *Client {
 // reads the value as it reads a browser's copy, so give an encrypted
 // cookie's value encrypted.
 func (c *Client) SetCookie(name, value string) {
-	c.jar[name] = cookie.Escape(value)
+	c.jar.set(name, cookie.Escape(value))
 }
 
 // Get sends a GET request.
@@ -323,7 +360,7 @@ func (c *Client) do(request *http.Request) *Response {
 			request.Header[key] = values
 		}
 	}
-	sent := maps.Clone(c.jar)
+	sent := c.jar.all()
 	maps.Copy(sent, c.cookies)
 	var plain []string
 	for name, value := range sent {
@@ -354,13 +391,7 @@ func (c *Client) do(request *http.Request) *Response {
 	c.handler.ServeHTTP(recorder, web.Capture(request, &captured, plain...))
 
 	result := recorder.Result()
-	for _, set := range result.Cookies() {
-		if removes(set) {
-			delete(c.jar, set.Name)
-		} else {
-			c.jar[set.Name] = set.Value
-		}
-	}
+	c.jar.keep(result.Cookies())
 
 	return &Response{
 		Status:   result.StatusCode,
