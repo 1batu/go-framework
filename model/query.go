@@ -334,12 +334,12 @@ func (b *Builder[T]) OrderByDesc(column string) *Builder[T] {
 //	lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
 //	users, err := model.Query[User]().OrderBySub(lastLogin).Get(ctx)
 func (b *Builder[T]) OrderBySub(sub *db.Query) *Builder[T] {
-	return b.with(b.query.OrderBySub(sub, db.Asc))
+	return b.with(b.query.OrderBySub(sub))
 }
 
 // OrderBySubDesc sorts the models by a subquery's value, largest first.
 func (b *Builder[T]) OrderBySubDesc(sub *db.Query) *Builder[T] {
-	return b.with(b.query.OrderBySub(sub, db.Desc))
+	return b.with(b.query.OrderBySubDesc(sub))
 }
 
 // orderColumn checks a column an order names, and qualifies it with the
@@ -578,33 +578,26 @@ func (b *Builder[T]) CountDistinct(ctx context.Context, column string) (int, err
 //
 //	votes, err := model.Query[Post]().Where("user_id", "=", user.ID).Sum[int64](ctx, "votes")
 func (b *Builder[T]) Sum[V any](ctx context.Context, column string) (V, error) {
-	return aggregate[V](ctx, b, (*db.Query).Sum, column)
+	return b.query.Sum[V](b.context(ctx), b.schema.column(column))
 }
 
 // Avg returns the average of the column over the matching models, as V.
 // When no model may match, which averages to null, V is a pointer, such as
 // *float64, which is then nil.
 func (b *Builder[T]) Avg[V any](ctx context.Context, column string) (V, error) {
-	return aggregate[V](ctx, b, (*db.Query).Avg, column)
+	return b.query.Avg[V](b.context(ctx), b.schema.column(column))
 }
 
 // Min returns the column's smallest value in the matching models, as V.
 // When no model may match, V is a pointer, which is then nil.
 func (b *Builder[T]) Min[V any](ctx context.Context, column string) (V, error) {
-	return aggregate[V](ctx, b, (*db.Query).Min, column)
+	return b.query.Min[V](b.context(ctx), b.schema.column(column))
 }
 
 // Max returns the column's largest value in the matching models, as V.
 // When no model may match, V is a pointer, which is then nil.
 func (b *Builder[T]) Max[V any](ctx context.Context, column string) (V, error) {
-	return aggregate[V](ctx, b, (*db.Query).Max, column)
-}
-
-func aggregate[V, T any](ctx context.Context, b *Builder[T], fn func(*db.Query, context.Context, string, any) error, column string) (V, error) {
-	var value V
-	err := fn(b.query, b.context(ctx), b.schema.column(column), &value)
-
-	return value, err
+	return b.query.Max[V](b.context(ctx), b.schema.column(column))
 }
 
 // Value returns one column of the first matching model, as V, without
@@ -612,20 +605,14 @@ func aggregate[V, T any](ctx context.Context, b *Builder[T], fn func(*db.Query, 
 //
 //	title, err := model.Query[Post]().Latest("votes").Value[string](ctx, "title")
 func (b *Builder[T]) Value[V any](ctx context.Context, column string) (V, error) {
-	var value V
-	err := b.query.Value(b.context(ctx), b.schema.column(column), &value)
-
-	return value, err
+	return b.query.Value[V](b.context(ctx), b.schema.column(column))
 }
 
 // Pluck returns one column of every matching model, as V:
 //
 //	titles, err := model.Query[Post]().OrderBy("title").Pluck[string](ctx, "title")
 func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, error) {
-	values := []V{}
-	err := b.query.Pluck(b.context(ctx), b.schema.column(column), &values)
-
-	return values, err
+	return b.query.Pluck[V](b.context(ctx), b.schema.column(column))
 }
 
 // Chunk reads the matching models in pages of size, in the query's order,

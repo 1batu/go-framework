@@ -894,8 +894,8 @@ func TestSelectMakesAModelQueryASubquery(t *testing.T) {
 			t.Errorf("the users with popular articles are %+v (%v), want Taylor", users, err)
 		}
 
-		var names []string
-		if err := db.Table("modeltest_users").On(conn).WhereNotIn("id", model.Query[Article]().Select("user_id")).Pluck(ctx, "name", &names); err != nil || !slices.Equal(names, []string{"Nuno"}) {
+		names, err := db.Table("modeltest_users").On(conn).WhereNotIn("id", model.Query[Article]().Select("user_id")).Pluck[string](ctx, "name")
+		if err != nil || !slices.Equal(names, []string{"Nuno"}) {
 			t.Errorf("the users without articles are %v (%v), want Nuno", names, err)
 		}
 	})
@@ -1476,8 +1476,8 @@ func TestCreateRelatedSetsTheKeysThatLinkTheModels(t *testing.T) {
 		if err := model.CreateRelated(ctx, &b.second, "labels", &label); err != nil {
 			t.Fatal(err)
 		}
-		var labelIDs []int64
-		if err := db.Table("modeltest_labels").On(conn).Where("post_id", "=", b.second.ID).Pluck(ctx, "label_id", &labelIDs); err != nil || !slices.Equal(labelIDs, []int64{label.ID}) {
+		labelIDs, err := db.Table("modeltest_labels").On(conn).Where("post_id", "=", b.second.ID).Pluck[int64](ctx, "label_id")
+		if err != nil || !slices.Equal(labelIDs, []int64{label.ID}) {
 			t.Errorf("the join table the tag names holds %v (%v), want the new label %d", labelIDs, err, label.ID)
 		}
 

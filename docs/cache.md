@@ -207,10 +207,7 @@ Most often, you'll want to read a value and compute it when it's missing. `Remem
 
 ```go
 titles, err := cache.Remember(r, "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
-	var titles []string
-	err := db.Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
-
-	return titles, err
+	return db.Table("posts").WhereNotNull("published_at").Pluck[string](ctx, "title")
 })
 ```
 

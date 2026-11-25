@@ -92,8 +92,8 @@ func TestAQueuedEmailIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
 		if len(sent.emails) != 0 {
 			t.Fatal("Queue sent the email at once")
 		}
-		var payload string
-		if err := db.Table("apptest_jobs").On(conn).Value(t.Context(), "payload", &payload); err != nil {
+		payload, err := db.Table("apptest_jobs").On(conn).Value[string](t.Context(), "payload")
+		if err != nil {
 			t.Fatal(err)
 		}
 		for _, plain := range []string{"Order shipped", "taylor@laravel.com"} {

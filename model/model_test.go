@@ -1382,8 +1382,8 @@ func TestSelectOfAUnionIsASubquery(t *testing.T) {
 			t.Errorf("posts in the union differ (-want +got):\n%s", diff)
 		}
 
-		var slugs []string
-		if err := db.Table("modeltest_posts").WhereNotIn("id", either.Select("id")).Pluck(ctx, "slug", &slugs); err != nil {
+		slugs, err := db.Table("modeltest_posts").WhereNotIn("id", either.Select("id")).Pluck[string](ctx, "slug")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"popular"}, slugs); diff != "" {

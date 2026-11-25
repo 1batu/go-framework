@@ -199,8 +199,8 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 		if err != nil {
 			return err
 		}
-		var linked []K
-		if err := rows.OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked); err != nil {
+		linked, err := rows.OrderBy(join.relatedColumn).Pluck[K](ctx, join.relatedColumn)
+		if err != nil {
 			return err
 		}
 		changes = change(linked)
@@ -330,8 +330,8 @@ func (j join) held(ctx context.Context) (*db.Query, error) {
 	if j.scoped == nil {
 		return j.rows(), nil
 	}
-	var keys []any
-	if err := j.scoped.Pluck(ctx, j.relatedKey, &keys); err != nil {
+	keys, err := j.scoped.Pluck[any](ctx, j.relatedKey)
+	if err != nil {
 		return nil, err
 	}
 

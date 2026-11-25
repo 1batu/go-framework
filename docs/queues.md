@@ -469,8 +469,7 @@ The job runs as a worker would run it, through its middleware, and `DispatchSync
 When you have many jobs to dispatch at once, such as one for each of a podcast's subscribers, a `Dispatch` for each job makes a write for each job. Pass the jobs to `Bulk` instead, which pushes them in as few writes as it can:
 
 ```go
-var subscriberIDs []int64
-err := db.Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck(r, "id", &subscriberIDs)
+subscriberIDs, err := db.Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck[int64](r, "id")
 if err != nil {
 	return web.Fail(err)
 }
@@ -895,8 +894,8 @@ A job of a batch may add jobs to its batch through its attempt. For a large impo
 
 ```go
 func (j SplitImport) Handle(ctx context.Context) error {
-	var total int64
-	if err := db.Table("imports").Where("id", "=", j.ImportID).Value(ctx, "total_rows", &total); err != nil {
+	total, err := db.Table("imports").Where("id", "=", j.ImportID).Value[int64](ctx, "total_rows")
+	if err != nil {
 		return err
 	}
 

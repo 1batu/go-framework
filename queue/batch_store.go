@@ -238,11 +238,8 @@ func (s *BatchStore) cancelled(ctx context.Context, id BatchID) (bool, error) {
 }
 
 func (s *BatchStore) failedJobs(ctx context.Context, id BatchID) ([]JobID, error) {
-	var ids []JobID
-	err := db.Table(s.jobsTable).On(s.conn).Where("batch_id", "=", string(id)).Where("status", "=", string(memberFailed)).
-		OrderBy("job_id").Pluck(ctx, "job_id", &ids)
-
-	return ids, err
+	return db.Table(s.jobsTable).On(s.conn).Where("batch_id", "=", string(id)).Where("status", "=", string(memberFailed)).
+		OrderBy("job_id").Pluck[JobID](ctx, "job_id")
 }
 
 func (s *BatchStore) prune(ctx context.Context, which Prune, before time.Time) (int64, error) {
@@ -258,14 +255,14 @@ func (s *BatchStore) prune(ctx context.Context, which Prune, before time.Time) (
 	}
 	var deleted int64
 	for {
-		var ids []string
-		if err := selected(db.Table(s.table).On(s.conn)).OrderBy("id").Limit(batchChunk).Pluck(ctx, "id", &ids); err != nil {
+		ids, err := selected(db.Table(s.table).On(s.conn)).OrderBy("id").Limit(batchChunk).Pluck[string](ctx, "id")
+		if err != nil {
 			return deleted, err
 		}
 		if len(ids) == 0 {
 			return deleted, nil
 		}
-		err := db.Transaction(s.conn.Context(ctx), func(ctx context.Context) error {
+		err = db.Transaction(s.conn.Context(ctx), func(ctx context.Context) error {
 			if _, err := db.Table(s.jobsTable).WhereIn("batch_id", ids).Delete(ctx); err != nil {
 				return err
 			}

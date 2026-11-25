@@ -161,8 +161,8 @@ func TestEachChannelsQueuedMessagesGoToItsQueueUnlessTheNotificationNamesOne(t *
 		oncall := pagedMember{member: team[0], Phone: "+15555550123"}
 
 		queues := func() []string {
-			var queues []string
-			if err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck(t.Context(), "queue", &queues); err != nil {
+			queues, err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck[string](t.Context(), "queue")
+			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.Table("apptest_jobs").On(conn).Delete(t.Context()); err != nil {

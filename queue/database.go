@@ -152,8 +152,8 @@ func (d *DatabaseDriver) Sizes(ctx context.Context, queue string) (Sizes, error)
 	if err != nil {
 		return Sizes{}, err
 	}
-	var oldest []int64
-	if err := pending.OrderBy("id").Limit(1).Pluck(ctx, "created_at", &oldest); err != nil {
+	oldest, err := pending.OrderBy("id").Limit(1).Pluck[int64](ctx, "created_at")
+	if err != nil {
 		return Sizes{}, err
 	}
 	if len(oldest) > 0 {

@@ -32,8 +32,8 @@ func TestAQueuedTextIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		telnyx.AssertNothingSent()
-		var payload string
-		if err := db.Table("apptest_jobs").On(conn).Value(t.Context(), "payload", &payload); err != nil {
+		payload, err := db.Table("apptest_jobs").On(conn).Value[string](t.Context(), "payload")
+		if err != nil {
 			t.Fatal(err)
 		}
 		for _, plain := range []string{"913642", "5555550123"} {

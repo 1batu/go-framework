@@ -199,8 +199,8 @@ func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []
 
 		// A locking read sees the row that won even when it's newer than
 		// the snapshot of the transaction it runs in.
-		var earlier []string
-		if err := d.pair(ctx, feature, scope).SharedLock().Pluck(ctx, "value", &earlier); err != nil {
+		earlier, err := d.pair(ctx, feature, scope).SharedLock().Pluck[string](ctx, "value")
+		if err != nil {
 			return nil, err
 		}
 		if len(earlier) > 0 {
@@ -241,10 +241,7 @@ func (d *DatabaseStore) Purge(ctx context.Context, features ...string) error {
 }
 
 func (d *DatabaseStore) Names(ctx context.Context) ([]string, error) {
-	var names []string
-	err := db.Table(d.table).On(d.on(ctx)).Distinct().Pluck(ctx, "name", &names)
-
-	return names, err
+	return db.Table(d.table).On(d.on(ctx)).Distinct().Pluck[string](ctx, "name")
 }
 
 func (d *DatabaseStore) pair(ctx context.Context, feature, scope string) *db.Query {

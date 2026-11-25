@@ -466,8 +466,8 @@ if err != nil {
 	return err
 }
 
-var emails []string
-if err := db.Table("users").Pluck(ctx, "email", &emails); err != nil {
+emails, err := db.Table("users").Pluck[string](ctx, "email")
+if err != nil {
 	return err
 }
 
@@ -639,8 +639,7 @@ func (*PrunePosts) Signals() []os.Signal { return []os.Signal{os.Interrupt, sysc
 
 func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 	for {
-		var ids []int64
-		err := db.Table("posts").WhereNull("published_at").OrderBy("id").Limit(100).Pluck(ctx, "id", &ids)
+		ids, err := db.Table("posts").WhereNull("published_at").OrderBy("id").Limit(100).Pluck[int64](ctx, "id")
 		if err != nil || len(ids) == 0 {
 			return err
 		}

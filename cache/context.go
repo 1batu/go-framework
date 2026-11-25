@@ -135,9 +135,7 @@ func IncrementOrAdd(ctx context.Context, key string, by int64, ttl time.Duration
 // and stores what it returns for ttl, as [Cache.Remember] does:
 //
 //	titles, err := cache.Remember(r, "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
-//		var titles []string
-//		err := db.Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
-//		return titles, err
+//		return db.Table("posts").WhereNotNull("published_at").Pluck[string](ctx, "title")
 //	})
 func Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	return from(ctx, "cache.Remember").Remember(ctx, key, ttl, fn)

@@ -118,8 +118,7 @@ func (d *DatabaseStore) Increment(ctx context.Context, key string, by int64) (in
 	var total int64
 	var found bool
 	err := db.Transaction(d.on(ctx).Context(ctx), func(ctx context.Context) error {
-		var rows []string
-		err := db.Table(d.table).Where("key", "=", key).Where("expiration", ">", scope.Now(ctx).Unix()).LockForUpdate().Pluck(ctx, "value", &rows)
+		rows, err := db.Table(d.table).Where("key", "=", key).Where("expiration", ">", scope.Now(ctx).Unix()).LockForUpdate().Pluck[string](ctx, "value")
 		if err != nil || len(rows) == 0 {
 			return err
 		}
@@ -185,8 +184,7 @@ func (d *DatabaseStore) ReleaseLock(ctx context.Context, name, owner string) (bo
 }
 
 func (d *DatabaseStore) LockOwner(ctx context.Context, name string) (string, error) {
-	var owners []string
-	err := db.Table(d.lockTable).On(d.on(ctx)).Where("key", "=", name).Where("expiration", ">", scope.Now(ctx).Unix()).Pluck(ctx, "owner", &owners)
+	owners, err := db.Table(d.lockTable).On(d.on(ctx)).Where("key", "=", name).Where("expiration", ">", scope.Now(ctx).Unix()).Pluck[string](ctx, "owner")
 	if err != nil || len(owners) == 0 {
 		return "", err
 	}

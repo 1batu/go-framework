@@ -152,8 +152,8 @@ func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var payloads []string
-		if err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck(ctx, "payload", &payloads); err != nil {
+		payloads, err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck[string](ctx, "payload")
+		if err != nil {
 			t.Fatal(err)
 		}
 		want := fmt.Sprintf(`"data":{"Key":%q,"User":%d,"Editor":%d,"Posts":[%d,%d,%d]}`, key, ada.ID, grace.ID, third.ID, first.ID, second.ID)

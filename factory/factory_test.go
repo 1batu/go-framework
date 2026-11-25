@@ -236,8 +236,8 @@ func TestHasLinksBelongsToManyChildrenWithTheirJoinRows(t *testing.T) {
 		if len(post.Tags) != 2 {
 			t.Fatalf("the post holds tags %+v, want 2", post.Tags)
 		}
-		var flags []bool
-		if err := db.Table("factorytest_post_tag").On(conn).Where("post_id", "=", post.ID).OrderBy("tag_id").Pluck(ctx, "pinned", &flags); err != nil || len(flags) != 2 || !flags[0] || flags[1] {
+		flags, err := db.Table("factorytest_post_tag").On(conn).Where("post_id", "=", post.ID).OrderBy("tag_id").Pluck[bool](ctx, "pinned")
+		if err != nil || len(flags) != 2 || !flags[0] || flags[1] {
 			t.Errorf("the post's join rows are pinned %v (%v), want [true false]", flags, err)
 		}
 

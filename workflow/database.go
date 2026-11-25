@@ -208,8 +208,8 @@ func (s *DatabaseStore) writeAttributes(ctx context.Context, id RunID, attribute
 // forget forgets the tokens the runs waited for, with the values of those
 // no other run remembers.
 func (s *DatabaseStore) forget(ctx context.Context, ids []string) error {
-	var tokens []string
-	if err := s.table(waitsTable).WhereIn("run_id", ids).Pluck(ctx, "token", &tokens); err != nil {
+	tokens, err := s.table(waitsTable).WhereIn("run_id", ids).Pluck[string](ctx, "token")
+	if err != nil {
 		return err
 	}
 	if _, err := s.table(waitsTable).WhereIn("run_id", ids).Delete(ctx); err != nil {
@@ -293,8 +293,8 @@ func (s *DatabaseStore) Create(ctx context.Context, run NewRun) (RunID, error) {
 		}
 		// The run holding the key may finish before it's read, so try again
 		// then.
-		var holders []string
-		if err := s.table(runsTable).Where("unique_key", "=", run.Unique).Pluck(ctx, "id", &holders); err != nil {
+		holders, err := s.table(runsTable).Where("unique_key", "=", run.Unique).Pluck[string](ctx, "id")
+		if err != nil {
 			return "", err
 		}
 		if len(holders) > 0 {
@@ -317,8 +317,8 @@ func (s *DatabaseStore) Claim(ctx context.Context, id RunID, lease time.Duration
 		return Claim{}, err
 	}
 	if claimed == 0 {
-		var statuses []string
-		if err := s.run(id).Pluck(ctx, "status", &statuses); err != nil {
+		statuses, err := s.run(id).Pluck[string](ctx, "status")
+		if err != nil {
 			return Claim{}, err
 		}
 		if len(statuses) == 0 || Status(statuses[0]).Ended() {
@@ -368,8 +368,8 @@ func (s *DatabaseStore) Wait(ctx context.Context, id RunID, token string, number
 		return "", false, err
 	}
 
-	var values []string
-	if err := s.values(token).OrderBy("number").Offset(max(number-1, 0)).Limit(1).Pluck(ctx, "value", &values); err != nil {
+	values, err := s.values(token).OrderBy("number").Offset(max(number-1, 0)).Limit(1).Pluck[string](ctx, "value")
+	if err != nil {
 		return "", false, err
 	}
 	if len(values) == 0 {
@@ -389,8 +389,8 @@ func (s *DatabaseStore) Resume(ctx context.Context, token, value string) ([]RunI
 	numbered := false
 	var next int64
 	for range numberTries {
-		var last *int64
-		if err := s.values(token).Max(ctx, "number", &last); err != nil {
+		last, err := s.values(token).Max[*int64](ctx, "number")
+		if err != nil {
 			return nil, err
 		}
 		next = 1
@@ -419,8 +419,8 @@ func (s *DatabaseStore) Resume(ctx context.Context, token, value string) ([]RunI
 	if _, err := answered().Update(ctx, db.Values{"resumed_at": time.Now().UnixMilli()}); err != nil {
 		return nil, err
 	}
-	var runs []string
-	if err := answered().OrderBy("run_id").Pluck(ctx, "run_id", &runs); err != nil {
+	runs, err := answered().OrderBy("run_id").Pluck[string](ctx, "run_id")
+	if err != nil {
 		return nil, err
 	}
 
@@ -428,8 +428,7 @@ func (s *DatabaseStore) Resume(ctx context.Context, token, value string) ([]RunI
 }
 
 func (s *DatabaseStore) Waiting(ctx context.Context, token string) ([]RunID, error) {
-	var runs []string
-	err := s.table(waitsTable).Where("token", "=", token).WhereNotNull("number").OrderBy("run_id").Pluck(ctx, "run_id", &runs)
+	runs, err := s.table(waitsTable).Where("token", "=", token).WhereNotNull("number").OrderBy("run_id").Pluck[string](ctx, "run_id")
 
 	return runIDs(runs), err
 }
@@ -550,8 +549,8 @@ func (s *DatabaseStore) Retry(ctx context.Context, id RunID, now time.Time) (boo
 }
 
 func (s *DatabaseStore) Overdue(ctx context.Context, now time.Time) ([]RunRecord, error) {
-	var resumed []string
-	if err := s.table(waitsTable).WhereNotNull("number").WhereNotNull("resumed_at").Pluck(ctx, "run_id", &resumed); err != nil {
+	resumed, err := s.table(waitsTable).WhereNotNull("number").WhereNotNull("resumed_at").Pluck[string](ctx, "run_id")
+	if err != nil {
 		return nil, err
 	}
 	system := time.Now().UnixMilli()
@@ -577,8 +576,7 @@ func (s *DatabaseStore) Overdue(ctx context.Context, now time.Time) ([]RunRecord
 func (s *DatabaseStore) Prune(ctx context.Context, before time.Time) (int64, error) {
 	var deleted int64
 	for {
-		var ids []string
-		err := s.table(runsTable).Where("finished_at", "<", before.UnixMilli()).OrderBy("finished_at").Limit(chunk).Pluck(ctx, "id", &ids)
+		ids, err := s.table(runsTable).Where("finished_at", "<", before.UnixMilli()).OrderBy("finished_at").Limit(chunk).Pluck[string](ctx, "id")
 		if err != nil || len(ids) == 0 {
 			return deleted, err
 		}

@@ -205,12 +205,12 @@ func TestPruneDeletesExpiredRowsAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var keys []string
-	if err := db.Table("cachetest_cache").On(conn).Pluck(ctx, "key", &keys); err != nil || len(keys) != 1 || keys[0] != "app_fresh" {
+	keys, err := db.Table("cachetest_cache").On(conn).Pluck[string](ctx, "key")
+	if err != nil || len(keys) != 1 || keys[0] != "app_fresh" {
 		t.Errorf("the cache table holds %v (%v), want only app_fresh", keys, err)
 	}
-	var locks []string
-	if err := db.Table("cachetest_locks").On(conn).Pluck(ctx, "key", &locks); err != nil || len(locks) != 0 {
+	locks, err := db.Table("cachetest_locks").On(conn).Pluck[string](ctx, "key")
+	if err != nil || len(locks) != 0 {
 		t.Errorf("the locks table holds %v (%v), want no rows", locks, err)
 	}
 	if err := cache.New(cache.NewMemoryStore(), "").Prune(ctx); err != nil {

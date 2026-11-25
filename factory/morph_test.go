@@ -156,8 +156,8 @@ func TestHasCreatesChildrenThroughPolymorphicRelationships(t *testing.T) {
 			t.Errorf("the notes' For created %d posts, want none, since Has gives each note its video", n)
 		}
 
-		var types []string
-		if err := db.Table("factorytest_taggables").On(conn).Pluck(ctx, "taggable_type", &types); err != nil {
+		types, err := db.Table("factorytest_taggables").On(conn).Pluck[string](ctx, "taggable_type")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(types, []string{"video", "video", "video", "video"}) {
