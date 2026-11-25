@@ -184,7 +184,7 @@ Ticks: []laravel.Tick{
 },
 ```
 
-Only `serve` runs ticks. In a test, run a tick by its name with the client's `Tick` method, then assert on what it did:
+Laravel [reports](errors.md#reporting-errors) a tick's error or panic, as it reports a handler's, and the next tick runs as usual. Only `serve` runs ticks. In a test, run a tick by its name with the client's `Tick` method, then assert on what it did:
 
 ```go
 if err := client.Tick("flush-view-counts"); err != nil {

@@ -44,9 +44,9 @@ type Tick struct {
 	// the requests and background work in progress finish, so what they
 	// buffered isn't lost.
 	RunOnShutdown bool
-	// Run is the tick's work. Its error is logged, and the next tick runs
-	// as usual. Its context ends when the server's shutdown deadline
-	// passes.
+	// Run is the tick's work. Its error, or a panic in it, is reported as a
+	// handler's is, and the next tick runs as usual. Its context ends when
+	// the server's shutdown deadline passes.
 	Run func(ctx context.Context) error
 }
 
@@ -134,7 +134,7 @@ func (a *App) startTick(tick Tick) <-chan struct{} {
 	a.background.start(ctx, func(ctx context.Context) {
 		defer close(finished)
 		if err := runRecovered(ctx, tick.Run); err != nil && !endedByShutdown(ctx, err) {
-			a.kernel.Logger.ErrorContext(ctx, err.Error())
+			Report(ctx, err)
 		}
 	})
 

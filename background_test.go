@@ -350,6 +350,34 @@ func TestTicksRunAtTheirInterval(t *testing.T) {
 	})
 }
 
+func TestTickErrorsAndPanicsAreReported(t *testing.T) {
+	var mu sync.Mutex
+	var reported []string
+	app, _ := backgroundApp(t, nil, func(options *Options) {
+		options.Errors.Report = func(ctx context.Context, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			reported = append(reported, err.Error())
+		}
+		options.Ticks = []Tick{
+			{Name: "flush-view-counts", Every: time.Hour, Run: func(context.Context) error {
+				return errors.New("the counts table is locked")
+			}},
+			{Name: "refresh-flags", Every: time.Hour, Run: func(context.Context) error { panic("the flags broke") }},
+		}
+	})
+
+	for _, tick := range app.Ticks() {
+		<-app.startTick(tick)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reported) != 2 || reported[0] != "the counts table is locked" || !strings.Contains(reported[1], "the flags broke") {
+		t.Errorf("the report hook got %q, want the tick's error and its panic", reported)
+	}
+}
+
 func TestTickJitterStaysWithinItsBounds(t *testing.T) {
 	tick := Tick{Every: 10 * time.Second, Jitter: 2 * time.Second}
 	for range 1000 {
