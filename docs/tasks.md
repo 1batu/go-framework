@@ -93,7 +93,7 @@ The first function to return wins, even when it returns an error. Once one funct
 <a name="limiting-how-many-run-at-once"></a>
 ### Limiting how many run at once
 
-Sometimes you have a list of things to fetch, such as the profile of each organization a user belongs to, and the API you call limits how many requests you may send at once. `task.Map` calls a function for each item, with at most the number of calls you give it running at the same time, and returns the results in the order of the items. For example, this handler fetches each organization, five at a time:
+Sometimes you have a list of items to fetch, such as the profile for each organization a user is a member of, and the upstream API limits how many requests you may send at once. `task.Map` runs a function for each item with at most the given number of calls in flight at once, returning the results in the original order. For example, this handler fetches organizations five at a time:
 
 ```go
 package organizations
@@ -120,7 +120,7 @@ func Index(r *web.Request) *web.Response {
 }
 ```
 
-`responses[0]` is the response for `laravel`, whichever request finished first. When one call fails, `Map` returns that call's error, starts no more calls, and ends the context of the calls still running, as `task.Run` does.
+`responses[0]` holds the response for `laravel` regardless of which request finished first. If any call fails, `Map` returns that error, stops starting new calls, and cancels the contexts of any calls still running, as `task.Run` does.
 
 <a name="time-limits-and-pauses"></a>
 ## Time limits and pauses
@@ -188,7 +188,7 @@ func Show(r *web.Request) *web.Response {
 <a name="tasks-in-a-transaction"></a>
 ## Tasks in a transaction
 
-Inside a transaction, such as inside `db.Transaction` or in a test that uses [`RefreshDatabase`](testing.md#refreshing-the-database), the functions you pass to the `task` package still run at the same time, and their queries run in the transaction. A transaction runs one query at a time, so the functions' queries take turns on its connection, while their other work, such as HTTP requests, runs at once. A handler that loads its data with `task.Run` works the same in your tests as it does in production. See [concurrent work in a transaction](database.md#concurrent-work-in-a-transaction) for goroutines of your own.
+Inside a transaction, such as `db.Transaction` or a test using [`RefreshDatabase`](testing.md#refreshing-the-database), functions passed to the `task` package still run concurrently and share the transaction. Because a transaction uses a single connection, queries execute one at a time while other work, such as HTTP requests, runs in parallel. A handler that loads data with `task.Run` behaves identically in tests and production. To run your own goroutines inside a transaction, check out the database guide's section on [concurrent work in a transaction](database.md#concurrent-work-in-a-transaction).
 
 <a name="background-work"></a>
 ## Background work
@@ -201,7 +201,7 @@ r.Background(func(ctx context.Context) error {
 })
 ```
 
-Inside a transaction, the work starts once the transaction commits, so a webhook never hears about an order that was rolled back. Laravel reports the work's error or panic, and the server waits for the work when it shuts down, up to `SERVER_SHUTDOWN_TIMEOUT`. To learn more, check out the context guide's section on [background work](context.md#background-work).
+Inside a transaction, background work waits until the transaction commits so a webhook never receives an order that rolled back. Laravel reports the work's error or panic, and the server waits for the work when it shuts down, up to `SERVER_SHUTDOWN_TIMEOUT`. To learn more, check out the context guide's section on [background work](context.md#background-work).
 
 > [!WARNING]
 > Background work isn't a [queue](queues.md). Nothing retries it, and a crash loses it. For work that must happen, such as charging a card or sending a receipt, dispatch a queued job instead.
@@ -217,7 +217,7 @@ Ticks: []laravel.Tick{
 },
 ```
 
-Laravel [reports](errors.md#reporting-errors) a tick's error or panic, as it reports a handler's, and the next tick runs as usual. Only `serve` runs ticks. In a test, run a tick by its name with the client's `Tick` method, then assert on what it did:
+Laravel [reports](errors.md#reporting-errors) any error or panic from a tick as it does for handlers, and continues scheduling future ticks. Only `serve` runs ticks. In a test, run a tick by its name with the client's `Tick` method, then assert on what it did:
 
 ```go
 if err := client.Tick("flush-view-counts"); err != nil {

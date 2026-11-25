@@ -435,9 +435,9 @@ if err != nil {
 roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"}, console.Defaults("editor"))
 ```
 
-A default must be one of the choices. `console.Defaults` lists the choices that `MultiChoice` starts with picked, and `console.Required()` makes `MultiChoice` refuse an answer with no choices. For a long list, add `console.Searchable()`, so the person can filter the menu by typing. `console.Validate` checks the choice that the person picks, as it checks a typed answer.
+A default must be one of the choices. `console.Defaults` lists the choices that `MultiChoice` starts with picked, and `console.Required()` makes `MultiChoice` refuse an answer with no choices. For a long list, add `console.Searchable()`, so the person can filter the menu by typing. `console.Validate` validates the selected choice as it validates typed input.
 
-Sometimes the value your command needs isn't the text that the person should read, such as an environment constant of your own, or a record's ID beside its name. A plain list of strings would make you match the person's answer back to the value. Pass `console.Item` values to `console.Select` instead. Each item has the `Value` that `Select` returns, the `Label` the menu shows, and a `Hint` that appears dimmed beside the label:
+When you want an option's display label to differ from its returned value, such as an environment constant or a record ID beside its name, pass `console.Item` values to `console.Select`. Each item carries the `Value` that `Select` returns, the `Label` shown in the menu, and an optional `Hint` displayed dimmed beside the label:
 
 ```go
 type Environment int
@@ -453,7 +453,7 @@ env, err := console.Select(ctx, c, "Which environment?", []console.Item[Environm
 }, console.Default(Staging))
 ```
 
-`console.MultiSelect` does the same for several choices and returns their values. `console.Default`, `console.Defaults`, and the function you pass to `console.Validate` take the items' values, such as `Staging`, rather than their labels. Off a terminal, and in your tests, the answer is an item's label, such as `"Staging"`, or its number in the list.
+`console.MultiSelect` accepts the same `console.Item` slice for multiple choices and returns the selected values. Defaults (`console.Default`, `console.Defaults`) and `console.Validate` callbacks operate on the underlying item values, such as `Staging`, rather than their display labels. In non-interactive terminals and tests, provide an item's label (such as `"Staging"`) or its number in the list.
 
 <a name="suggestions-and-multiline-answers"></a>
 ### Suggestions and multiline answers

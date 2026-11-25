@@ -320,7 +320,7 @@ On Unix, signals, `Stop`, timeouts, and the end of the context also reach the pr
 <a name="concurrent-processes"></a>
 ## Concurrent processes
 
-Sometimes you have several processes that don't depend on each other, such as two import scripts. Running them one after another takes as long as both together. Instead, pass a function for each process to [`task.Run`](tasks.md#running-work-concurrently), which runs the functions at once and returns when they've all returned. Each function runs its process with the `ctx` it receives:
+Sometimes you have several independent processes to run, such as two import scripts. Running them sequentially takes as long as both combined. Instead, pass a function for each process to [`task.Run`](tasks.md#running-work-concurrently), which runs them concurrently and waits for all of them to finish. Each function passes its `ctx` to the process:
 
 ```go
 var users, posts *process.Result
@@ -339,7 +339,7 @@ if err != nil {
 }
 ```
 
-When one process fails, `task.Run` ends the other function's context, so Laravel kills the other process rather than letting it run for nothing. `task.Run` then returns the failed process's error.
+If one process fails, `task.Run` cancels the other function's context so Laravel stops the remaining process instead of letting it run to waste, and returns the failed process's error.
 
 <a name="logging"></a>
 ## Logging

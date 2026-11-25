@@ -362,7 +362,7 @@ id, err := workflow.OnConnection("redis").
 	Start(r, workflows.OnboardUser{UserID: user.ID})
 ```
 
-To start the run at a set time, such as when a team's trial ends, use `DelayUntil`:
+To start a run at a specific time, such as when a team's trial ends, use `DelayUntil`:
 
 ```go
 id, err := workflow.DelayUntil(team.TrialEndsAt).Start(r, workflows.ConvertTrial{TeamID: team.ID})
@@ -503,7 +503,7 @@ func (s SyncContacts) syncContacts(ctx context.Context) error {
 }
 ```
 
-`res.RetryAfter` reports a wait only for a `429` or `503` response with a `Retry-After` header. Any other failed response fails the try through `EnsureSuccessful`, and the step tries again after its backoff.
+`res.RetryAfter` returns a wait duration only for a `429` or `503` response that includes a `Retry-After` header. Any other error response fails the attempt through `EnsureSuccessful`, and the step retries after its backoff.
 
 If a worker crashes after a step's work is done but before Laravel saves its result, the step runs again, so make your steps safe to repeat. Inside a step, `workflow.CurrentStep(ctx)` returns the try in progress. Its `Key` combines the run's ID and the step's name, and stays the same across tries, so you may pass it to a payment provider as an idempotency key to keep a retry from charging twice:
 
@@ -916,19 +916,19 @@ func (a ApproveLargeExpense) Handle(run *workflow.Run) (Outcome, error) {
 }
 ```
 
-Each vote reaches the inbox through `workflow.Resume` with the inbox's token, as a single wait's value does. The loop ends when your code returns, or when five days pass and `NextWithin` reports `false`.
+Each vote is delivered through `workflow.Resume` using the inbox token, as with a single wait. The loop exits when your code returns, or when five days pass and `NextWithin` returns `false`.
 
-Laravel records a read that timed out, so every later advance leaves the loop at the same read, even when a vote arrives afterward. A late vote isn't lost. The timeout applies only to that read, so a later `NextWithin` on the same inbox returns the vote at once.
+Once a read times out, Laravel records that timeout so replays exit the loop at the same point even if late votes arrive afterward. A late vote isn't lost: the timeout applies only to that read, so a subsequent `NextWithin` call on the same inbox returns it immediately.
 
-You may also build [resume and webhook URLs](#resume-urls) for an inbox's token, such as "Approve" and "Reject" links in each approver's email:
+You can also build [resume and webhook URLs](#resume-urls) for an inbox token, such as "Approve" and "Reject" links in each approver's email:
 
 ```go
 approve, err := workflow.ResumeURL(ctx, VotesFor(a.ExpenseID), Vote{ApproverID: approver.ID, Approve: true})
 ```
 
-Every request to the URL adds another value to the inbox, so an approver who clicks the link twice votes twice. Count distinct approvers rather than values, as the `approvers` map above does.
+Because every request to the URL appends another value to the inbox, clicking a link twice sends two votes. Deduplicate by approver ID rather than counting raw values, as the `approvers` map above does.
 
-The inbox also returns values that arrived before the run opened it, and every run that reads a token reads all of the token's values. A run may read one inbox at most 1,000 times, so hand a longer conversation to a new run.
+An inbox also delivers values that arrived before the run opened it, and every run reading that inbox token receives all of its values. Because values replay on every advance, a run may read from a single inbox at most 1,000 times, so hand a longer conversation to a new run.
 
 <a name="inspecting-and-cancelling-runs"></a>
 ## Inspecting and cancelling runs
@@ -959,7 +959,7 @@ cancelled, err := workflow.Cancel(ctx, id, "the customer closed their account")
 
 `Cancel` reports `false` when the run doesn't exist or has already ended.
 
-You may keep a run's ID on a model to find or cancel the run later, such as the onboarding run of each user. Add a nullable `onboarding_run_id` column in a migration, as a `uuid` column or a string of 36 characters, then add a `*workflow.RunID` field to your model:
+`workflow.RunID` binds and decodes directly as a `uuid` or 36-character string column, so you can store it on a model to inspect or cancel a run later, such as each user's onboarding run. Add a nullable `onboarding_run_id` column in a migration, then add a `*workflow.RunID` field to your model:
 
 ```go
 type User struct {
@@ -1038,7 +1038,7 @@ func LogFailedWorkflow(ctx context.Context, e workflow.RunFailed) error {
 }
 ```
 
-Each advance of a run gets a [tracing](tracing.md) span named after the workflow, such as `workflow orders.checkout`, and each try of a step gets a child span, such as `step charge card`. The spans record the run's ID, the step's name, and the try's number. A span is marked failed when its advance or try fails. When a request starts or resumes a run, the advance it queues continues the request's trace, so the request and the work it set off appear in the same trace.
+Each advance of a run gets a [tracing](tracing.md) span named after the workflow, such as `workflow orders.checkout`, and each try of a step gets a child span, such as `step charge card`. The spans record the run's ID, the step's name, and the try's number. A span is marked failed when its advance or try fails. When a request starts or resumes a run, the queued advance continues the request's trace so the HTTP request and the workflow work it triggered appear in the same trace.
 
 <a name="writing-a-store"></a>
 ## Writing a store

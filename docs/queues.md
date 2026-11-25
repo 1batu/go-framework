@@ -168,7 +168,7 @@ If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.a
 
 Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
 
-SQS delays a message by at most 15 minutes, but you may still dispatch a job with a longer delay, and Laravel holds the job until it's due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs.
+Although SQS limits native message delays to 15 minutes, you may still dispatch a job with a longer delay, and Laravel holds the job until it is due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs.
 
 <a name="fifo-queues"></a>
 #### FIFO queues
@@ -443,14 +443,14 @@ _, err := queue.OnConnection("reports").
 	Dispatch(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
 ```
 
-When the job should run at a certain time, such as a reminder an hour before an event starts, use `queue.DelayUntil` instead of working out the delay yourself. The delay counts down on your application's clock, so a test that [travels in time](testing.md#time-travel) sees the delay it expects:
+When a job should run at a specific time, such as a reminder an hour before an event starts, use `queue.DelayUntil` instead of calculating the delay yourself. The delay follows the application's clock, so [time travel](testing.md#time-travel) in tests advances it as expected:
 
 ```go
 _, err := queue.DelayUntil(event.StartsAt.Add(-time.Hour)).
 	Dispatch(r, jobs.SendReminder{EventID: event.ID})
 ```
 
-A time that has already passed runs the job without waiting. The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead. When a dispatch calls `OnQueue`, Laravel uses the queue that `OnQueue` names.
+If the target time has already passed, the job runs without delay. The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead. When a dispatch calls `OnQueue`, Laravel uses the queue that `OnQueue` names.
 
 <a name="running-a-job-straight-away"></a>
 ### Running a job straight away
@@ -534,7 +534,7 @@ With these options, a job that keeps failing waits 10 seconds before its second 
 | `MaxErrors` | How many runs may fail before the job [fails for good](#limiting-errors) | No limit besides `Tries` |
 | `DebounceFor`, `MaxWait` | How long a dispatch waits for a later dispatch to [replace it](#debounced-jobs) | Not debounced |
 
-The worker calls `JobOptions` on the job it reads from the queue, so a change to the method applies to the jobs already waiting on the queue once you deploy it. Because the method receives the job, it may also return options from the job's fields, such as a `Tries` that the code dispatching the job chose.
+The worker calls `JobOptions` on each job it reads from the queue, so updating the method applies to jobs already waiting on the queue once you deploy the new code. Because `JobOptions` receives the job value, it can also derive options from the job's fields, such as a `Tries` count chosen when the job was dispatched.
 
 A timeout ends the run's context and fails the run. Go can't stop a goroutine from outside, so pass `ctx` to the queries and requests your job makes, and those queries and requests stop when the context ends.
 
@@ -853,7 +853,7 @@ func (c ImportFinished) Catch(ctx context.Context, err error) error {
 }
 ```
 
-When a callback needs the batch's job counts, such as to log how many rows failed, its method may also take a `*queue.Batch` after `ctx`. The batch holds its counts as they are when the worker calls the callback:
+When a callback needs the batch's job counts, such as logging how many jobs failed, add a `*queue.Batch` parameter after `ctx`. The `*queue.Batch` holds the counts as they stand when the worker invokes the callback:
 
 ```go
 func (c ImportFinished) Finally(ctx context.Context, batch *queue.Batch) error {
@@ -929,7 +929,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A `*queue.Batch` encodes as JSON, with its `processed_jobs` and `progress` next to its fields, so a page that polls the batch can show a progress bar. Its fields include `TotalJobs`, `PendingJobs`, and `FailedJobs`. Its `Progress` method returns a percentage from 0 to 100, and its `Finished` and `Cancelled` methods report whether the batch has finished or was cancelled.
+A `*queue.Batch` encodes as JSON and includes `processed_jobs` and `progress` alongside its fields, so a page polling the batch can render a progress bar. Its fields include `TotalJobs`, `PendingJobs`, and `FailedJobs`. Its `Progress` method returns a percentage from 0 to 100, and its `Finished` and `Cancelled` methods report whether the batch has finished or was cancelled.
 
 <a name="batch-failures"></a>
 ### Batch failures
@@ -946,13 +946,13 @@ _, err := queue.NewBatch(
 	Dispatch(r)
 ```
 
-A batch that allows failures calls its `Catch` callbacks after its first failure, and calls its `Then` callbacks only once a retry of each failed job succeeds. To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`, which also takes several IDs at once. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
+A batch that allows failures calls its `Catch` callbacks after its first failure, and calls its `Then` callbacks only once a retry of each failed job succeeds. To retry every failed job in a batch, pass the batch's ID (or multiple IDs) to `queue:retry-batch`. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
 
 ```shell
 go run . queue:retry-batch 01a1cd68-56b9-78a0-97cb-35ffb6a41b05
 ```
 
-A retried job may add jobs to its finished batch, or continue its chain. The batch then stays open until those jobs finish, and calls its `Finally` callbacks again, so write `Finally` callbacks that are safe to run twice.
+A retried job can still add jobs to a finished batch or continue its chain. The batch remains open until those jobs finish and runs its `Finally` callbacks again, so write `Finally` callbacks to be safe if called more than once.
 
 <a name="pruning-batches"></a>
 ### Pruning batches
@@ -1208,7 +1208,7 @@ func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 }
 ```
 
-The match function receives a `queuetest.Job`, which holds the job in `Job` along with its `ID`, `Connection`, `Queue`, and `Delay`. The job's fields read as a worker would read them after the queue stores them, so a job that the queue can't store fails your test. Inside a [transaction](#jobs-and-database-transactions), the fake records a job once the transaction commits, and records nothing on a rollback. The fake also has `AssertNotPushed` and `AssertNothingPushed()`, and `Pushed[T]()` returns the recorded jobs of a type.
+The match function receives a `queuetest.Job`, which holds the job in `Job` along with its `ID`, `Connection`, `Queue`, and `Delay`. The job's fields are serialized and decoded as a worker would read them, so a job that can't be serialized fails your test. Inside a [transaction](#jobs-and-database-transactions), the fake records a job only once the transaction commits, and records nothing if it rolls back. The fake also has `AssertNotPushed` and `AssertNothingPushed()`, and `Pushed[T]()` returns the recorded jobs of a type.
 
 Sometimes a test should run most jobs and fake only a few, such as a job that calls a payment provider. To fake only some jobs, pass `queuetest.Only(jobs.ProcessPodcast{})`, or fake every job except some with `queuetest.Except(jobs.SendInvoice{})`. The jobs that the fake doesn't record dispatch as usual.
 
@@ -1260,7 +1260,7 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 
 The `queue.Batched` value also holds the batch's `Then`, `Catch`, and `Finally` callbacks, and whether the batch allows failures. `queued.AssertBatchCount(n)` checks how many batches were dispatched, and `queued.AssertNothingBatched()` checks that no batch was. `AssertPushedWithoutChain[T]()` checks that a job of type `T` was dispatched on its own, without a chain after it. To test a callback, call its method with `client.Context()`, and a `*queue.Batch` that you build when the method takes one.
 
-To test a job that [adds jobs to its chain](#adding-jobs-to-the-chain), run the job with `client.Attempt`, and pass `AssertChained` a value of each added job's type, in the order they would run:
+To test a job that [adds jobs to its chain](#adding-jobs-to-the-chain), run it with `client.Attempt` and pass an instance of each expected job type to `AssertChained` in the order they should run:
 
 ```go
 client.Attempt(jobs.ProcessPodcast{PodcastID: podcast.ID}).
@@ -1268,7 +1268,7 @@ client.Attempt(jobs.ProcessPodcast{PodcastID: podcast.ID}).
 	AssertChained(jobs.TranscribePodcast{}, jobs.NotifyHosts{})
 ```
 
-The result's `Chained` holds the added jobs themselves, so you may check their fields, and the jobs don't run. For a job that adds jobs to its batch, pass `queuetest.InBatch()` to `client.Attempt`. The result's `AddedToBatch` then lists the jobs that the job added, and `AssertBatchCancelled` checks that the job cancelled its batch.
+The result's `Chained` slice holds the added jobs so you can inspect their fields without executing them. For a job that adds jobs to its batch, pass `queuetest.InBatch()` to `client.Attempt`. The result's `AddedToBatch` slice lists the added jobs, and `AssertBatchCancelled` verifies that the job cancelled its batch.
 
 <a name="testing-the-worker"></a>
 ### Testing the worker
