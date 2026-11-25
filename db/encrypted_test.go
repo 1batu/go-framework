@@ -70,8 +70,8 @@ func TestQueriesBindAndScanEncryptedValues(t *testing.T) {
 			t.Errorf("the codes scan as %+v", scanned)
 		}
 
-		var tokens []crypt.Encrypted[string]
-		if err := db.Table("encryptedtest_vaults").On(conn).Pluck(ctx, "token", &tokens); err != nil || len(tokens) != 1 || tokens[0].Value != "ghp_secret" {
+		tokens, err := db.Table("encryptedtest_vaults").On(conn).Pluck[crypt.Encrypted[string]](ctx, "token")
+		if err != nil || len(tokens) != 1 || tokens[0].Value != "ghp_secret" {
 			t.Errorf("Pluck = %v, %v", tokens, err)
 		}
 	})
@@ -101,8 +101,7 @@ func TestEncryptedValuesNeedAnEncrypterAndAPointerForNull(t *testing.T) {
 		t.Errorf("a read without an encrypter = %v, want an error that names WithEncrypter", err)
 	}
 
-	var codes []crypt.Encrypted[[]string]
-	err = db.Table("encryptedtest_vaults").On(conn.WithEncrypter(encrypter)).Pluck(ctx, "codes", &codes)
+	_, err = db.Table("encryptedtest_vaults").On(conn.WithEncrypter(encrypter)).Pluck[crypt.Encrypted[[]string]](ctx, "codes")
 	if err == nil || !strings.Contains(err.Error(), `"codes"`) || !strings.Contains(err.Error(), "*crypt.Encrypted[[]string]") {
 		t.Errorf("scanning NULL into a crypt.Encrypted = %v, want an error naming the column and the pointer type", err)
 	}

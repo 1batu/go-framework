@@ -46,11 +46,12 @@ func (q *Query) InsertGetID(ctx context.Context, values Values) (int64, error) {
 	}
 
 	if conn.dialect == Postgres {
-		var id int64
-		err := conn.QueryRowContext(ctx, conn.rebind(sql+" returning "+conn.quote("id")), args...).Scan(&id)
+		rows, err := conn.rows(ctx, statementHold, conn.rebind(sql+" returning "+conn.quote("id")), args...)
 		if err != nil {
-			err = conn.wrap(sql, err)
+			return 0, err
 		}
+		var id int64
+		err = scanOne(rows, &id, source{table: q.table})
 		return id, err
 	}
 
@@ -592,7 +593,7 @@ func (q *Query) returning(ctx context.Context, conn *DB, verb, statement string,
 		args = append(args, column.Args...)
 	}
 
-	rows, err := conn.rows(ctx, conn.rebind(statement+clause), args...)
+	rows, err := conn.rows(ctx, statementHold, conn.rebind(statement+clause), args...)
 	if err != nil {
 		return err
 	}

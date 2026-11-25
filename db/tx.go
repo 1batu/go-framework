@@ -132,8 +132,21 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 	}
 
 	if d.tx != nil {
+		// The savepoint holds this level while it's open, so this level's
+		// other work waits rather than run inside the savepoint.
+		release, err := d.hold(ctx, savepointHold)
+		if err != nil {
+			return nil, err
+		}
 		tx := d.child(d.tx, d.depth+1, &frame{parent: d.frame})
-		if _, err := d.ExecContext(ctx, "savepoint "+tx.savepoint()); err != nil {
+		tx.releaseParent = release
+		hold, err := tx.level.take(ctx, statementHold)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		if _, err := tx.execHeld(ctx, hold, "savepoint "+tx.savepoint()); err != nil {
+			release()
 			return nil, err
 		}
 
@@ -158,7 +171,7 @@ func (d *DB) child(sqlTx *sql.Tx, depth int, f *frame) *DB {
 		outside = d
 	}
 
-	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, listener: d.listener, name: d.name, precision: d.precision, digits: d.digits, tx: sqlTx, depth: depth, statementSavepoints: d.statementSavepoints, frame: f, ended: new(atomic.Bool), outside: outside, encrypter: d.encrypter, morphs: d.morphs}
+	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, listener: d.listener, name: d.name, precision: d.precision, digits: d.digits, tx: sqlTx, depth: depth, statementSavepoints: d.statementSavepoints, level: newLevel(), frame: f, ended: new(atomic.Bool), outside: outside, encrypter: d.encrypter, morphs: d.morphs}
 }
 
 // ErrTransactionEnded is the error of a query on a transaction that has
@@ -192,13 +205,19 @@ func (d *DB) Commit(ctx context.Context) error {
 		return err
 	}
 
-	var err error
-	if d.depth > 1 {
-		_, err = d.ExecContext(ctx, "release savepoint "+d.savepoint())
-	} else {
-		err = d.finish(ctx, "commit", time.Now(), d.tx.Commit())
+	release, err := d.hold(ctx, statementHold)
+	if err != nil {
+		return err
 	}
-	d.ended.Store(true)
+	if d.depth > 1 {
+		_, err = d.execHeld(ctx, release, "release savepoint "+d.savepoint())
+	} else {
+		start := time.Now()
+		commitErr := d.tx.Commit()
+		release()
+		err = d.finish(ctx, "commit", start, commitErr)
+	}
+	d.end()
 	if err != nil {
 		return err
 	}
@@ -218,17 +237,32 @@ func (d *DB) Rollback(ctx context.Context) error {
 
 	d.frame.rollBack()
 	if d.depth > 1 {
-		_, err := d.ExecContext(ctx, "rollback to savepoint "+d.savepoint())
-		d.ended.Store(true)
+		release, err := d.hold(ctx, statementHold)
+		if err != nil {
+			return err
+		}
+		_, err = d.execHeld(ctx, release, "rollback to savepoint "+d.savepoint())
+		d.end()
 		return err
 	}
 
-	d.ended.Store(true)
+	// database/sql's Rollback cancels the transaction's running statements
+	// and waits for them, so it doesn't wait for the level.
+	d.end()
 	if err := d.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		return d.finish(ctx, "rollback", time.Now(), err)
 	}
 
 	return nil
+}
+
+// end ends the transaction or savepoint, and lets a savepoint's parent run
+// its other work again.
+func (d *DB) end() {
+	d.ended.Store(true)
+	if d.releaseParent != nil {
+		d.releaseParent()
+	}
 }
 
 func (d *DB) savepoint() string {

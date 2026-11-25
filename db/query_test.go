@@ -19,8 +19,8 @@ import (
 func titles(t *testing.T, q *db.Query) []string {
 	t.Helper()
 
-	var got []string
-	if err := q.Pluck(t.Context(), "title", &got); err != nil {
+	got, err := q.Pluck[string](t.Context(), "title")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -96,12 +96,12 @@ func TestDateClausesCompareParts(t *testing.T) {
 		}{
 			{"date as text", posts.WhereDate("published_at", "=", "2026-11-10"), []string{"Hello", "Popular"}},
 			{"date from a time", posts.WhereDate("published_at", "=", time.Date(2026, 11, 10, 23, 59, 0, 0, time.UTC)), []string{"Hello", "Popular"}},
-			{"date before", posts.WhereDate("published_at", "<", "2026-11-10"), nil},
+			{"date before", posts.WhereDate("published_at", "<", "2026-11-10"), []string{}},
 			{"time", posts.WhereTime("published_at", ">=", "12:00:00"), []string{"Hello", "Popular"}},
-			{"time after", posts.WhereTime("published_at", ">", "12:00:00"), nil},
+			{"time after", posts.WhereTime("published_at", ">", "12:00:00"), []string{}},
 			{"year", posts.WhereYear("published_at", "=", 2026), []string{"Hello", "Popular"}},
 			{"month", posts.WhereMonth("published_at", "=", 11), []string{"Hello", "Popular"}},
-			{"another month", posts.WhereMonth("published_at", "=", 10), nil},
+			{"another month", posts.WhereMonth("published_at", "=", 10), []string{}},
 			{"day", posts.WhereDay("published_at", ">", 9), []string{"Hello", "Popular"}},
 		}
 		for _, c := range cases {
@@ -170,8 +170,8 @@ func TestInsertsAndTruncatesOnAnAliasedTable(t *testing.T) {
 		if _, err := users.InsertUsing(ctx, []string{"name", "email"}, nuno); err != nil {
 			t.Fatal(err)
 		}
-		var names []string
-		if err := users.OrderBy("u.name").Pluck(ctx, "u.name", &names); err != nil {
+		names, err := users.OrderBy("u.name").Pluck[string](ctx, "u.name")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"Abigail", "Jess", "Nuno", "Taylor Otwell"}, names); diff != "" {
@@ -183,8 +183,8 @@ func TestInsertsAndTruncatesOnAnAliasedTable(t *testing.T) {
 			t.Fatal(err)
 		}
 		insert(t, conn, "dbtest_posts", db.Values{"user_id": 1, "title": "First again"})
-		var id int64
-		if err := posts.Value(ctx, "p.id", &id); err != nil || id != 1 {
+		id, err := posts.Value[int64](ctx, "p.id")
+		if err != nil || id != 1 {
 			t.Errorf("after the truncate, the first post's id is %d (%v), want 1", id, err)
 		}
 	})
@@ -215,8 +215,8 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 
 		names := func(q *db.Query) []string {
 			t.Helper()
-			var got []string
-			if err := q.OrderBy("id").Pluck(ctx, "name", &got); err != nil {
+			got, err := q.OrderBy("id").Pluck[string](ctx, "name")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return got
@@ -236,17 +236,17 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			{"a range", settings.WhereBetween("options->size", 10, 20), []string{"abigail"}},
 			{"contains", settings.WhereJSONContains("options->languages", "de"), []string{"taylor"}},
 			{"contains each", settings.WhereJSONContains("options->languages", []string{"de", "en"}), []string{"taylor"}},
-			{"contains some", settings.WhereJSONContains("options->languages", []string{"de", "fr"}), nil},
+			{"contains some", settings.WhereJSONContains("options->languages", []string{"de", "fr"}), []string{}},
 			{"an array contains no values", settings.WhereJSONContains("options->languages", []string{}), []string{"taylor", "abigail"}},
-			{"a missing path contains no values", settings.WhereJSONContains("options->missing", []string{}), nil},
+			{"a missing path contains no values", settings.WhereJSONContains("options->missing", []string{}), []string{}},
 			{"doesn't contain", settings.WhereJSONDoesntContain("options->languages", "de"), []string{"abigail"}},
 			{"a missing path doesn't contain", settings.WhereJSONDoesntContain("options->missing", "de"), []string{"taylor", "abigail"}},
 			{"length", settings.WhereJSONLength("options->languages", ">", 1), []string{"taylor"}},
 			{"has a key", settings.WhereJSONContainsKey("options->theme"), []string{"taylor"}},
 			{"has a nested key", settings.WhereJSONContainsKey("options->notifications->mentions"), []string{"taylor", "abigail"}},
 			{"has an element", settings.WhereJSONContainsKey("options->languages[1]"), []string{"taylor"}},
-			{"a key of a missing object", settings.WhereJSONContainsKey("options->missing->theme"), nil},
-			{"a key of a string", settings.WhereJSONContainsKey("options->language->theme"), nil},
+			{"a key of a missing object", settings.WhereJSONContainsKey("options->missing->theme"), []string{}},
+			{"a key of a string", settings.WhereJSONContainsKey("options->language->theme"), []string{}},
 			{"doesn't have a key", settings.WhereJSONDoesntContainKey("options->theme"), []string{"abigail"}},
 			{"doesn't have an element", settings.WhereJSONDoesntContainKey("options->languages[1]"), []string{"abigail"}},
 			{"ordered by a key", settings.OrderByDesc("options->language"), []string{"abigail", "taylor"}},
@@ -278,8 +278,8 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			}
 		}
 
-		var languages []string
-		if err := settings.OrderBy("id").Pluck(ctx, "options->language", &languages); err != nil {
+		languages, err := settings.OrderBy("id").Pluck[string](ctx, "options->language")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"en", "fr"}, languages); diff != "" {
@@ -324,8 +324,8 @@ func TestJSONNullReadsAsNullOnEveryDatabase(t *testing.T) {
 
 		names := func(q *db.Query) []string {
 			t.Helper()
-			var got []string
-			if err := q.OrderBy("id").Pluck(ctx, "name", &got); err != nil {
+			got, err := q.OrderBy("id").Pluck[string](ctx, "name")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return got
@@ -340,8 +340,8 @@ func TestJSONNullReadsAsNullOnEveryDatabase(t *testing.T) {
 			t.Errorf("Where = nil differs (-want +got):\n%s", diff)
 		}
 
-		var themes []*string
-		if err := settings.OrderBy("id").Pluck(ctx, "options->theme", &themes); err != nil {
+		themes, err := settings.OrderBy("id").Pluck[*string](ctx, "options->theme")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if len(themes) != 3 || themes[0] != nil || themes[1] == nil || *themes[1] != "null" || themes[2] != nil {
@@ -385,8 +385,8 @@ func TestGroupingAndOrderingByTheSameJSONPath(t *testing.T) {
 
 		// Without a group, a number still sorts as a number, except on
 		// MariaDB, which sorts the JSON's text.
-		var sizes []int64
-		if err := settings.Select("id").OrderByDesc("options->size").OrderBy("id").Pluck(ctx, "id", &sizes); err != nil {
+		sizes, err := settings.Select("id").OrderByDesc("options->size").OrderBy("id").Pluck[int64](ctx, "id")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if want := []int64{1, 3, 2}; conn.Dialect() != db.MariaDB && !slices.Equal(sizes, want) {
@@ -478,9 +478,9 @@ func TestJoinsAndSubqueriesAsSourcesAndColumns(t *testing.T) {
 		}
 
 		var popular []string
-		err = users.JoinOn("dbtest_posts as p", func(q *db.Query) *db.Query {
+		popular, err = users.JoinOn("dbtest_posts as p", func(q *db.Query) *db.Query {
 			return q.WhereColumn("p.user_id", "=", "dbtest_users.id").Where("p.votes", ">", 50)
-		}).OrderBy("p.votes").Pluck(ctx, "p.title", &popular)
+		}).OrderBy("p.votes").Pluck[string](ctx, "p.title")
 		if diff := cmp.Diff([]string{"Popular", "Draft"}, popular); err != nil || diff != "" {
 			t.Errorf("JoinOn read %v (%v), want the posts with more than 50 votes", popular, err)
 		}
@@ -516,8 +516,8 @@ func TestJoinsAndSubqueriesAsSourcesAndColumns(t *testing.T) {
 		}
 
 		totals := posts.Select("user_id").SelectRaw("sum(votes) as total").GroupBy("user_id")
-		var big []int64
-		if err := db.TableSub(totals, "totals").On(conn).Where("total", ">", 600).Pluck(ctx, "user_id", &big); err != nil || len(big) != 1 {
+		big, err := db.TableSub(totals, "totals").On(conn).Where("total", ">", 600).Pluck[int64](ctx, "user_id")
+		if err != nil || len(big) != 1 {
 			t.Errorf("TableSub read %v (%v), want Taylor's id", big, err)
 		}
 		if _, err := db.TableSub(totals, "totals").On(conn).Delete(ctx); err == nil {
@@ -544,8 +544,8 @@ func TestExistsAndSubqueryComparisons(t *testing.T) {
 
 		names := func(q *db.Query) []string {
 			t.Helper()
-			var got []string
-			if err := q.OrderBy("id").Pluck(ctx, "name", &got); err != nil {
+			got, err := q.OrderBy("id").Pluck[string](ctx, "name")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return got
@@ -579,8 +579,8 @@ func TestHavingFiltersGroupsByAggregates(t *testing.T) {
 
 		authors := func(q *db.Query) int {
 			t.Helper()
-			var ids []int64
-			if err := q.Pluck(ctx, "user_id", &ids); err != nil {
+			ids, err := q.Pluck[int64](ctx, "user_id")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return len(ids)
@@ -661,8 +661,8 @@ func TestRelativeDatesCompareWithNowWhenTheQueryRuns(t *testing.T) {
 			t.Skip("today is about to change, so today's rows are ambiguous")
 		}
 		users := db.Table("dbtest_users").On(conn)
-		var taylor int64
-		if err := users.Value(ctx, "id", &taylor); err != nil {
+		taylor, err := users.Value[int64](ctx, "id")
+		if err != nil {
 			t.Fatal(err)
 		}
 		insert(t, conn, "dbtest_posts", db.Values{"user_id": taylor, "title": "Today", "published_at": now.Add(-time.Second)})
@@ -708,8 +708,8 @@ func TestNullSafeComparisonsAndCaseSensitiveLikes(t *testing.T) {
 		if _, err := posts.Reorder().Where("title", "=", "Hello").Update(ctx, db.Values{"body": "x"}); err != nil {
 			t.Fatal(err)
 		}
-		var taylor int64
-		if err := db.Table("dbtest_users").On(conn).Value(ctx, "id", &taylor); err != nil {
+		taylor, err := db.Table("dbtest_users").On(conn).Value[int64](ctx, "id")
+		if err != nil {
 			t.Fatal(err)
 		}
 		insert(t, conn, "dbtest_posts", db.Values{"user_id": taylor, "title": "Why?"})
@@ -725,12 +725,12 @@ func TestNullSafeComparisonsAndCaseSensitiveLikes(t *testing.T) {
 			{"not distinct from a value", posts.WhereNotDistinctFrom("body", "x"), []string{"Hello"}},
 			{"not distinct from null", posts.WhereNotDistinctFrom("body", nil), []string{"Popular", "Draft", "Why?", "Whyx"}},
 			{"like ignores case", posts.WhereLike("title", "hel%", false), []string{"Hello"}},
-			{"like with case", posts.WhereLike("title", "hel%", true), nil},
+			{"like with case", posts.WhereLike("title", "hel%", true), []string{}},
 			{"like with the right case", posts.WhereLike("title", "Hel_o", true), []string{"Hello"}},
 			{"not like with case", posts.WhereNotLike("title", "%o%", true), []string{"Draft", "Why?", "Whyx"}},
 			{"not like ignores case", posts.WhereNotLike("title", "%H%", false), []string{"Popular", "Draft"}},
 			{"a question mark is literal", posts.WhereLike("title", "Why?", true), []string{"Why?"}},
-			{"a star is literal", posts.WhereLike("title", "Why*", true), nil},
+			{"a star is literal", posts.WhereLike("title", "Why*", true), []string{}},
 		}
 		for _, c := range cases {
 			if diff := cmp.Diff(c.want, titles(t, c.query)); diff != "" {
@@ -979,22 +979,21 @@ func TestAggregatesOfASubqueryNameColumnsWithATable(t *testing.T) {
 		for _, c := range []struct {
 			name   string
 			query  *db.Query
-			fn     func(*db.Query, context.Context, string, any) error
+			fn     func(*db.Query, context.Context, string) (int64, error)
 			column string
 			expect int64
 		}{
-			{"limited", posts.OrderBy("dbtest_posts.id").Limit(2), (*db.Query).Sum, "dbtest_posts.votes", 111},
+			{"limited", posts.OrderBy("dbtest_posts.id").Limit(2), (*db.Query).Sum[int64], "dbtest_posts.votes", 111},
 			// Both tables have an id, which MySQL refuses twice in a subquery.
-			{"limited join", joined.OrderBy("dbtest_posts.id").Limit(2), (*db.Query).Sum, "dbtest_posts.votes", 111},
-			{"offset join max", joined.OrderBy("dbtest_posts.id").Offset(1), (*db.Query).Max, "dbtest_posts.votes", 500},
-			{"distinct select", posts.Select("dbtest_posts.title", "dbtest_posts.votes").Distinct(), (*db.Query).Sum, "dbtest_posts.votes", 611},
-			{"grouped", posts.Select("dbtest_posts.user_id").SelectRaw("sum(votes) as votes").GroupBy("dbtest_posts.user_id"), (*db.Query).Sum, "dbtest_posts.votes", 611},
-			{"union, the first query's table", posts.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(aliased.Select("p.votes").Where("p.votes", ">", 400)), (*db.Query).Sum, "dbtest_posts.votes", 512},
-			{"union, the second query's table", posts.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(aliased.Select("p.votes").Where("p.votes", ">", 400)), (*db.Query).Max, "p.votes", 500},
-			{"union, a joined table", joined.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(posts.Select("votes").Where("votes", ">", 400)), (*db.Query).Min, "dbtest_posts.votes", 12},
+			{"limited join", joined.OrderBy("dbtest_posts.id").Limit(2), (*db.Query).Sum[int64], "dbtest_posts.votes", 111},
+			{"offset join max", joined.OrderBy("dbtest_posts.id").Offset(1), (*db.Query).Max[int64], "dbtest_posts.votes", 500},
+			{"distinct select", posts.Select("dbtest_posts.title", "dbtest_posts.votes").Distinct(), (*db.Query).Sum[int64], "dbtest_posts.votes", 611},
+			{"grouped", posts.Select("dbtest_posts.user_id").SelectRaw("sum(votes) as votes").GroupBy("dbtest_posts.user_id"), (*db.Query).Sum[int64], "dbtest_posts.votes", 611},
+			{"union, the first query's table", posts.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(aliased.Select("p.votes").Where("p.votes", ">", 400)), (*db.Query).Sum[int64], "dbtest_posts.votes", 512},
+			{"union, the second query's table", posts.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(aliased.Select("p.votes").Where("p.votes", ">", 400)), (*db.Query).Max[int64], "p.votes", 500},
+			{"union, a joined table", joined.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(posts.Select("votes").Where("votes", ">", 400)), (*db.Query).Min[int64], "dbtest_posts.votes", 12},
 		} {
-			var got int64
-			if err := c.fn(c.query, ctx, c.column, &got); err != nil || got != c.expect {
+			if got, err := c.fn(c.query, ctx, c.column); err != nil || got != c.expect {
 				t.Errorf("%s = %d (%v), want %d", c.name, got, err, c.expect)
 			}
 		}
@@ -1002,8 +1001,8 @@ func TestAggregatesOfASubqueryNameColumnsWithATable(t *testing.T) {
 		if n, err := joined.OrderBy("dbtest_posts.id").Limit(2).CountDistinct(ctx, "dbtest_posts.user_id"); err != nil || n != 1 {
 			t.Errorf("CountDistinct of a limited join = %d (%v), want 1", n, err)
 		}
-		var avg *float64
-		if err := posts.Where("votes", ">", 1000).Limit(1).Avg(ctx, "dbtest_posts.votes", &avg); err != nil || avg != nil {
+		avg, err := posts.Where("votes", ">", 1000).Limit(1).Avg[*float64](ctx, "dbtest_posts.votes")
+		if err != nil || avg != nil {
 			t.Errorf("Avg of no rows = %v (%v), want nil", avg, err)
 		}
 	})
@@ -1025,8 +1024,8 @@ func TestPluckAndValueReadOneColumnOfAUnion(t *testing.T) {
 			{"offset", union.OrderBy("votes").Offset(1).Limit(5), []string{"Draft"}},
 			{"raw order binds after the union", union.OrderByRaw("case when title = ? then 0 else 1 end", "Draft"), []string{"Draft", "Hello"}},
 		} {
-			var titles []string
-			if err := c.query.Pluck(ctx, "dbtest_posts.title", &titles); err != nil {
+			titles, err := c.query.Pluck[string](ctx, "dbtest_posts.title")
+			if err != nil {
 				t.Errorf("%s: %v", c.name, err)
 				continue
 			}
@@ -1035,11 +1034,12 @@ func TestPluckAndValueReadOneColumnOfAUnion(t *testing.T) {
 			}
 		}
 
-		var title string
-		if err := union.OrderByDesc("dbtest_posts.votes").Value(ctx, "title", &title); err != nil || title != "Draft" {
+		title, err := union.OrderByDesc("dbtest_posts.votes").Value[string](ctx, "title")
+		if err != nil || title != "Draft" {
 			t.Errorf("Value of a union = %q (%v), want Draft", title, err)
 		}
-		if err := posts.Where("votes", "<", 0).Union(posts.Where("votes", ">", 1000)).Value(ctx, "title", &title); !errors.Is(err, sql.ErrNoRows) {
+		_, err = posts.Where("votes", "<", 0).Union(posts.Where("votes", ">", 1000)).Value[string](ctx, "title")
+		if !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("Value of an empty union: %v, want no rows", err)
 		}
 	})
@@ -1088,8 +1088,8 @@ func TestUpsertSetComputesValuesFromTheIncomingAndCurrentRow(t *testing.T) {
 		if _, err := views.UpsertSet(ctx, []db.Values{{"path": "/", "views": 100}}, []string{"path"}, db.Values{}); err != nil {
 			t.Fatal(err)
 		}
-		var root int64
-		if err := views.Where("path", "=", "/").Value(ctx, "views", &root); err != nil || root != 7 {
+		root, err := views.Where("path", "=", "/").Value[int64](ctx, "views")
+		if err != nil || root != 7 {
 			t.Errorf("an empty set changed / to %d (%v), want it left at 7", root, err)
 		}
 
@@ -1178,10 +1178,12 @@ func TestOrderBySubSortsBySubqueryValue(t *testing.T) {
 		mostVotes := db.Table("dbtest_posts").SelectRaw("max(votes)").WhereColumn("dbtest_posts.user_id", "=", "dbtest_users.id")
 		var desc, asc []string
 		users := db.Table("dbtest_users").On(conn)
-		if err := users.OrderBySub(mostVotes, db.Desc).OrderBy("name").Pluck(ctx, "name", &desc); err != nil {
+		desc, err := users.OrderBySubDesc(mostVotes).OrderBy("name").Pluck[string](ctx, "name")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := users.WhereNotNull("id").OrderBySub(mostVotes.Where("votes", ">", 0), db.Asc).Limit(2).Pluck(ctx, "name", &asc); err != nil {
+		asc, err = users.WhereNotNull("id").OrderBySub(mostVotes.Where("votes", ">", 0)).Limit(2).Pluck[string](ctx, "name")
+		if err != nil {
 			t.Fatal(err)
 		}
 		// NULL sorts first ascending on SQLite and MySQL, and last on

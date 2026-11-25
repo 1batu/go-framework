@@ -154,10 +154,10 @@ func scanOne(rows *rows, dst any, from source) error {
 // columnFields returns the index of the field that each column scans into,
 // or nil for a column without one. It returns nil for a type that scans
 // whole: a single value, a time, a [crypt.Encrypted], or a type with a Scan
-// method. When the query read every column, a field without one is an
+// or an UnmarshalText method. When the query read every column, a field without one is an
 // error, since the struct and the table disagree.
 func columnFields(t reflect.Type, columns []string, from source) ([][]int, error) {
-	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) || reflect.PointerTo(t).Implements(encryptedColumnType) {
+	if t.Kind() != reflect.Struct || t == timeType || textual(t) || reflect.PointerTo(t).Implements(scannerType) || reflect.PointerTo(t).Implements(encryptedColumnType) {
 		return nil, nil
 	}
 

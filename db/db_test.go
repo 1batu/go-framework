@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/numeric"
+	"github.com/laravel/go-framework/str"
 )
 
 var drivers = []db.Driver{postgres.Driver, mysql.Driver, sqlite.Driver}
@@ -221,8 +225,8 @@ func TestLimitPerLimitsEachGroupOfRows(t *testing.T) {
 		// Hello and Popular share a published_at, and Draft has none.
 		top := db.Table("dbtest_posts").On(conn).OrderByDesc("votes").Limit(1).LimitPer("published_at")
 
-		var titles []string
-		if err := top.Pluck(ctx, "title", &titles); err != nil {
+		titles, err := top.Pluck[string](ctx, "title")
+		if err != nil {
 			t.Fatal(err)
 		}
 		slices.Sort(titles)
@@ -277,14 +281,13 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 		ctx := conn.Context(t.Context())
 		posts := db.Table("dbtest_posts").On(conn)
 
-		var titles []string
-		err := posts.
+		titles, err := posts.
 			WhereNotNull("published_at").
 			WhereGroup(func(q *db.Query) *db.Query {
 				return q.Where("votes", ">", 50).OrWhere("title", "like", "Hel%")
 			}).
 			OrderByDesc("votes").
-			Pluck(ctx, "title", &titles)
+			Pluck[string](ctx, "title")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,20 +323,21 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			}
 		}
 
-		var none []string
-		if err := posts.OrderBy("id").Limit(0).Pluck(ctx, "title", &none); err != nil || len(none) != 0 {
+		none, err := posts.OrderBy("id").Limit(0).Pluck[string](ctx, "title")
+		if err != nil || len(none) != 0 {
 			t.Errorf("Limit(0) read %v (%v), want no rows", none, err)
 		}
 
-		var total int64
-		if err := posts.WhereNotNull("published_at").Sum(ctx, "votes", &total); err != nil || total != 111 {
+		total, err := posts.WhereNotNull("published_at").Sum[int64](ctx, "votes")
+		if err != nil || total != 111 {
 			t.Errorf("sum is %d (%v), want 111", total, err)
 		}
-		if err := posts.Where("votes", ">", 1000).Sum(ctx, "votes", &total); err != nil || total != 0 {
+		total, err = posts.Where("votes", ">", 1000).Sum[int64](ctx, "votes")
+		if err != nil || total != 0 {
 			t.Errorf("sum of no rows is %d (%v), want 0", total, err)
 		}
-		var highest *int64
-		if err := posts.Where("votes", ">", 1000).Max(ctx, "votes", &highest); err != nil || highest != nil {
+		highest, err := posts.Where("votes", ">", 1000).Max[*int64](ctx, "votes")
+		if err != nil || highest != nil {
 			t.Errorf("max of no rows is %v (%v), want nil", highest, err)
 		}
 
@@ -424,8 +428,8 @@ func TestTheBuilderWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var names []string
-		if err := users.OrderBy("email").Pluck(ctx, "name", &names); err != nil {
+		names, err := users.OrderBy("email").Pluck[string](ctx, "name")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"Abigail", "Jess", "Mohamed", "Nuno", "Taylor Otwell"}, names); diff != "" {
@@ -436,8 +440,8 @@ func TestTheBuilderWrites(t *testing.T) {
 		if err != nil {
 			t.Errorf("an upsert with nothing to update returned %v", err)
 		}
-		var name string
-		if err := users.Where("email", "=", "taylor@laravel.com").Value(ctx, "name", &name); err != nil || name != "Taylor Otwell" {
+		name, err := users.Where("email", "=", "taylor@laravel.com").Value[string](ctx, "name")
+		if err != nil || name != "Taylor Otwell" {
 			t.Errorf("after an upsert with nothing to update, the name is %q (%v), want Taylor Otwell", name, err)
 		}
 
@@ -483,8 +487,8 @@ func TestUpdatesSetColumnsNamedWithTheirTable(t *testing.T) {
 		if _, err := aliased.Increment(ctx, "p.votes", 1); err != nil {
 			t.Fatal(err)
 		}
-		var votes []int64
-		if err := posts.OrderBy("id").Pluck(ctx, "votes", &votes); err != nil {
+		votes, err := posts.OrderBy("id").Pluck[int64](ctx, "votes")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]int64{1, 100, 500}, votes); diff != "" {
@@ -588,8 +592,8 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
 		titles := func(conn *db.DB) []string {
-			var titles []string
-			if err := db.Table("dbtest_posts").On(conn).OrderBy("id").Pluck(ctx, "title", &titles); err != nil {
+			titles, err := db.Table("dbtest_posts").On(conn).OrderBy("id").Pluck[string](ctx, "title")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return titles
@@ -857,8 +861,7 @@ func TestQueriesWithoutADatabaseExplainWhy(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := db.Unavailable(errors.New("set DATABASE_URL"))
 
-		var titles []string
-		err := db.Table("posts").On(conn).Pluck(context.Background(), "title", &titles)
+		_, err := db.Table("posts").On(conn).Pluck[string](context.Background(), "title")
 		if err == nil || err.Error() != "set DATABASE_URL" {
 			t.Errorf("got %v, want the unavailable database's error", err)
 		}
@@ -902,8 +905,8 @@ func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var stored time.Time
-			if err := draft.Value(t.Context(), "published_at", &stored); err != nil {
+			stored, err := draft.Value[time.Time](t.Context(), "published_at")
+			if err != nil {
 				t.Fatal(err)
 			}
 			if !stored.Equal(local) {
@@ -932,10 +935,12 @@ func TestTimesCompareWithTimesThatSQLWrote(t *testing.T) {
 		posts := db.Table("dbtest_posts").On(conn)
 
 		var equal, before []string
-		if err := posts.Where("published_at", "=", at).Pluck(ctx, "title", &equal); err != nil {
+		equal, err := posts.Where("published_at", "=", at).Pluck[string](ctx, "title")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := posts.Where("published_at", "<", at).Where("title", "=", "Draft").Pluck(ctx, "title", &before); err != nil {
+		before, err = posts.Where("published_at", "<", at).Where("title", "=", "Draft").Pluck[string](ctx, "title")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if !cmp.Equal(equal, []string{"Draft"}) || len(before) != 0 {
@@ -1165,8 +1170,8 @@ func TestRawQueriesSpreadListsAndRows(t *testing.T) {
 		}
 
 		titles := db.Table("dbtest_posts").On(conn).WhereRaw("title in (?)", db.In([]string{"Hello", "Popular"})).OrderBy("id")
-		var built []string
-		if err := titles.Pluck(ctx, "title", &built); err != nil || len(built) != 2 {
+		built, err := titles.Pluck[string](ctx, "title")
+		if err != nil || len(built) != 2 {
 			t.Errorf("WhereRaw with In read %v (%v), want Hello and Popular", built, err)
 		}
 	})
@@ -1291,11 +1296,167 @@ func TestDecimalsKeepEveryDigitInColumnsAndSums(t *testing.T) {
 			return
 		}
 		var small, all numeric.Decimal
-		if err := orders.Where("total", "<", 1).Sum(ctx, "total", &small); err != nil || !small.Equal(numeric.MustParse("0.3")) {
+		small, err = orders.Where("total", "<", 1).Sum[numeric.Decimal](ctx, "total")
+		if err != nil || !small.Equal(numeric.MustParse("0.3")) {
 			t.Errorf("Sum = %s (%v), want exactly 0.3", small, err)
 		}
-		if err := orders.Sum(ctx, "total", &all); err != nil || !all.Equal(numeric.MustParse("10000000000.29")) {
+		all, err = orders.Sum[numeric.Decimal](ctx, "total")
+		if err != nil || !all.Equal(numeric.MustParse("10000000000.29")) {
 			t.Errorf("Sum = %s (%v), want 10000000000.29", all, err)
+		}
+	})
+}
+
+func TestTypesWithTextMethodsBindAndScanAsText(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		if err := db.Schema(ctx).DropIfExists(ctx, "dbtest_logins"); err != nil {
+			t.Fatal(err)
+		}
+		err := db.Schema(ctx).Create(ctx, "dbtest_logins", func(table *db.Blueprint) {
+			table.UUID("id")
+			table.IPAddress("ip_address")
+			table.IPAddress("forwarded_for").Nullable()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		id := uuid.MustParse("019a6c1e-7b2d-7c3e-8f4a-5b6c7d8e9f01")
+		ip := netip.MustParseAddr("203.0.113.7")
+		if _, err := db.Exec(ctx, "insert into dbtest_logins (id, ip_address, forwarded_for) values (?, ?, ?)", id, ip, (*netip.Addr)(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Table("dbtest_logins").Insert(ctx, db.Values{"id": uuid.Nil(), "ip_address": netip.MustParseAddr("2001:db8::1"), "forwarded_for": &ip}); err != nil {
+			t.Fatal(err)
+		}
+
+		var stored string
+		if err := db.SelectOne(ctx, &stored, "select ip_address from dbtest_logins where id = ?", id); err != nil || stored != "203.0.113.7" {
+			t.Errorf("the address was stored as %q, %v, want its text", stored, err)
+		}
+
+		type Login struct {
+			ID           uuid.UUID
+			IPAddress    netip.Addr
+			ForwardedFor *netip.Addr
+		}
+		var logins []Login
+		if err := db.Table("dbtest_logins").OrderBy("id").Get(ctx, &logins); err != nil {
+			t.Fatal(err)
+		}
+		want := []Login{
+			{ID: uuid.Nil(), IPAddress: netip.MustParseAddr("2001:db8::1"), ForwardedFor: &ip},
+			{ID: id, IPAddress: ip},
+		}
+		if diff := cmp.Diff(want, logins, cmp.Comparer(func(a, b netip.Addr) bool { return a == b })); diff != "" {
+			t.Errorf("the logins differ (-want +got):\n%s", diff)
+		}
+
+		var ids []uuid.UUID
+		if err := db.Select(ctx, &ids, "select id from dbtest_logins order by id"); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]uuid.UUID{uuid.Nil(), id}, ids); diff != "" {
+			t.Errorf("the IDs differ (-want +got):\n%s", diff)
+		}
+
+		var address netip.Addr
+		if err := db.SelectOne(ctx, &address, "select ip_address from dbtest_logins where id = ?", id); err != nil || address != ip {
+			t.Errorf("a single address scanned as %v, %v, want %v", address, err, ip)
+		}
+
+		var bad uuid.UUID
+		if err := db.SelectOne(ctx, &bad, "select ip_address from dbtest_logins where id = ?", id); err == nil {
+			t.Errorf("an address scanned into a UUID as %v, want an error", bad)
+		}
+	})
+}
+
+func TestConcurrentWorkInATransactionTakesTurns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
+		defer cancel()
+
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			var wg sync.WaitGroup
+			errs := make(chan error, 16)
+			for i := range 8 {
+				wg.Go(func() {
+					ctx := db.Concurrent(ctx)
+					for range 5 {
+						var posts []Post
+						if err := db.Table("dbtest_posts").OrderBy("id").Get(ctx, &posts); err != nil {
+							errs <- err
+							return
+						}
+						if _, err := db.Table("dbtest_posts").Where("id", "=", posts[i%3].ID).Increment(ctx, "votes", 1); err != nil {
+							errs <- err
+							return
+						}
+						err := db.Transaction(ctx, func(ctx context.Context) error {
+							_, err := db.Table("dbtest_users").InsertGetID(ctx, db.Values{"name": "Nested", "email": str.UUID()})
+							if err == nil && i%2 == 0 {
+								err = errors.New("roll back")
+							}
+							return err
+						})
+						if err != nil && err.Error() != "roll back" {
+							errs <- err
+							return
+						}
+					}
+				})
+			}
+			wg.Wait()
+			close(errs)
+
+			return <-errs
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		votes, err := db.Table("dbtest_posts").Sum[int64](ctx, "votes")
+		if err != nil || votes != 611+40 {
+			t.Errorf("the posts have %d votes, %v, want each of the 40 increments", votes, err)
+		}
+		nested, err := db.Table("dbtest_users").Where("name", "=", "Nested").Count(ctx)
+		if err != nil || nested != 20 {
+			t.Errorf("%d nested inserts committed, %v, want the 20 whose savepoints were released", nested, err)
+		}
+	})
+}
+
+func TestWorkThatWouldWaitForItselfInATransactionFails(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
+		defer cancel()
+
+		err := db.Transaction(ctx, func(outer context.Context) error {
+			err := db.Transaction(outer, func(context.Context) error {
+				_, err := db.Table("dbtest_posts").Count(outer)
+				return err
+			})
+			if !errors.Is(err, db.ErrSavepointOpen) {
+				t.Errorf("a query with the outer ctx inside a nested transaction returned %v, want ErrSavepointOpen", err)
+			}
+
+			for _, err := range db.Cursor[Post](outer, "select * from dbtest_posts") {
+				if err != nil {
+					return err
+				}
+				if _, err := db.Table("dbtest_posts").Count(outer); !errors.Is(err, db.ErrCursorOpen) {
+					t.Errorf("a query inside a cursor loop returned %v, want ErrCursorOpen", err)
+				}
+				break
+			}
+
+			_, err = db.Table("dbtest_posts").Count(outer)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 }

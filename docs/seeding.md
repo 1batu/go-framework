@@ -164,8 +164,8 @@ func comments(ctx context.Context) error {
 		return err
 	}
 
-	var posts []int64
-	if err := db.Table("posts").Pluck(ctx, "id", &posts); err != nil {
+	posts, err := db.Table("posts").Pluck[int64](ctx, "id")
+	if err != nil {
 		return err
 	}
 	for _, post := range posts {
@@ -203,11 +203,11 @@ go run . db:seed
 go run . db:seed roles
 ```
 
-`db:seed` prints each seeder as it starts:
+`db:seed` prints each seeder as it finishes, with how long it took. A seeder that [calls another](#calling-other-seeders) finishes after the seeder it calls:
 
 ```text
-◇ Seeding `roles`...
-◇ Seeding `products`...
+◆ roles  2.1ms
+◆ products  118.0ms
 ◆ Database seeded.
 ```
 

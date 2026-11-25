@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
+	"github.com/laravel/go-framework/internal/terminal"
 )
 
 // A Seeder fills a database with rows to work with, such as a user to log
@@ -151,7 +153,9 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 		return nil
 	}
 
-	ctx, run := a.seeding(ctx, func(name string) { c.Step("Seeding `" + name + "`...") })
+	ctx, run := a.seeding(ctx, func(name string, took time.Duration) {
+		c.Successf("%s  %s", name, terminal.Muted.Paint(terminal.Elapsed(took), terminal.Detect(c.Stdout())))
+	})
 	err := db.Transaction(conn.Context(ctx), func(ctx context.Context) error {
 		for _, seeder := range seeders {
 			if err := run.call(ctx, seeder); err != nil {
@@ -203,8 +207,8 @@ type seedRunKey struct{}
 // A seedRun is one run of seeders, which runs each seeder at most once.
 type seedRun struct {
 	app *App
-	// step announces a seeder as it starts, or is nil.
-	step func(name string)
+	// done reports a seeder that finished and how long it took, or is nil.
+	done func(name string, took time.Duration)
 	ran  map[string]bool
 }
 
@@ -214,17 +218,21 @@ func (run *seedRun) call(ctx context.Context, seeder Seeder) error {
 		return nil
 	}
 	run.ran[seeder.Name] = true
-	if run.step != nil {
-		run.step(seeder.Name)
+	start := time.Now()
+	if err := seeder.Run(ctx); err != nil {
+		return err
+	}
+	if run.done != nil {
+		run.done(seeder.Name, time.Since(start))
 	}
 
-	return seeder.Run(ctx)
+	return nil
 }
 
 // seeding starts a seeding run in ctx, with a faker that the run's
 // factories share, unless ctx has one, such as a test's.
-func (a *App) seeding(ctx context.Context, step func(name string)) (context.Context, *seedRun) {
-	run := &seedRun{app: a, step: step, ran: map[string]bool{}}
+func (a *App) seeding(ctx context.Context, done func(name string, took time.Duration)) (context.Context, *seedRun) {
+	run := &seedRun{app: a, done: done, ran: map[string]bool{}}
 	ctx = factory.WithFaker(ctx, factory.FakerOf(ctx))
 
 	return context.WithValue(ctx, seedRunKey{}, run), run

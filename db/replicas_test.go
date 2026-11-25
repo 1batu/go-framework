@@ -49,8 +49,8 @@ func replicated(t *testing.T, sticky bool) *db.DB {
 func server(t *testing.T, ctx context.Context, conn *db.DB) string {
 	t.Helper()
 
-	var names []string
-	if err := db.Table("dbtest_servers").On(conn).Pluck(ctx, "name", &names); err != nil {
+	names, err := db.Table("dbtest_servers").On(conn).Pluck[string](ctx, "name")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(names) == 0 {
@@ -94,8 +94,8 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 		"NoWait":        db.Table("dbtest_servers").On(conn).SharedLock().NoWait(),
 	}
 	for name, locked := range locks {
-		var names []string
-		if err := locked.Pluck(ctx, "name", &names); err != nil || len(names) != 1 || names[0] != "written" {
+		names, err := locked.Pluck[string](ctx, "name")
+		if err != nil || len(names) != 1 || names[0] != "written" {
 			t.Errorf("%s outside a transaction read %v (%v), want the writer's row", name, names, err)
 		}
 	}

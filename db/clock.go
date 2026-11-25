@@ -48,14 +48,19 @@ func clocked(ctx context.Context, args []any) []any {
 
 // bound returns the values a statement binds, with each clock replaced by
 // its time, each time truncated to the connection's precision, each
-// encrypted value encrypted, and, on SQLite, each time written as text.
+// encrypted value encrypted, each value with text methods written as its
+// text, and, on SQLite, each time written as text.
 func (d *DB) bound(ctx context.Context, args []any) ([]any, error) {
 	args = truncated(clocked(ctx, args), d.precision)
 	if d.dialect == SQLite {
 		args = sqliteTimes(args)
 	}
+	args, err := d.encrypt(args)
+	if err != nil {
+		return nil, err
+	}
 
-	return d.encrypt(args)
+	return texts(args)
 }
 
 // truncated returns args with each time truncated to precision, so the

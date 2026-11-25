@@ -365,15 +365,15 @@ func (q *Query) source(conn *DB) source {
 	return source{table: q.table, everyColumn: every}
 }
 
-// query runs the query on conn, and returns its rows and where they come
-// from.
-func (q *Query) query(ctx context.Context) (*rows, source, error) {
+// query runs the query on conn, holding a transaction's level as kind, and
+// returns its rows and where they come from.
+func (q *Query) query(ctx context.Context, kind holdKind) (*rows, source, error) {
 	conn := q.conn(ctx)
 	sql, args, err := q.compileSelect(conn)
 	if err != nil {
 		return nil, source{}, err
 	}
-	rows, err := conn.rows(ctx, conn.rebind(sql), args...)
+	rows, err := conn.rows(ctx, kind, conn.rebind(sql), args...)
 
 	return rows, q.source(conn), err
 }
@@ -381,7 +381,7 @@ func (q *Query) query(ctx context.Context) (*rows, source, error) {
 // Get scans every row into dst, which points to a slice of structs or of
 // single values.
 func (q *Query) Get(ctx context.Context, dst any) error {
-	rows, source, err := q.query(ctx)
+	rows, source, err := q.query(ctx, statementHold)
 	if err != nil {
 		return err
 	}
@@ -392,7 +392,7 @@ func (q *Query) Get(ctx context.Context, dst any) error {
 // First scans the first row into dst, which points to a struct or a single
 // value. No row is a [*NotFoundError], which responds with a 404.
 func (q *Query) First(ctx context.Context, dst any) error {
-	rows, source, err := q.Limit(1).query(ctx)
+	rows, source, err := q.Limit(1).query(ctx, statementHold)
 	if err != nil {
 		return err
 	}
@@ -453,16 +453,26 @@ func (q *Query) Sole(ctx context.Context, dst any) error {
 	return &MultipleRowsError{Table: q.table}
 }
 
-// Value scans one column of the first row into dst. No row is a
-// [*NotFoundError]. Pass a pointer to a pointer for a column that may be
-// null.
-func (q *Query) Value(ctx context.Context, column string, dst any) error {
-	return q.only(column).First(ctx, dst)
+// Value returns one column of the first row, as V. No row is a
+// [*NotFoundError]. For a column that may be null, V is a pointer, such as
+// *string, which is then nil:
+//
+//	email, err := db.Table("users").Where("name", "=", "Taylor").Value[string](ctx, "email")
+func (q *Query) Value[V any](ctx context.Context, column string) (V, error) {
+	var value V
+	err := q.only(column).First(ctx, &value)
+
+	return value, err
 }
 
-// Pluck scans one column of every row into dst, a pointer to a slice.
-func (q *Query) Pluck(ctx context.Context, column string, dst any) error {
-	return q.only(column).Get(ctx, dst)
+// Pluck returns one column of every row, as V:
+//
+//	titles, err := db.Table("posts").OrderBy("title").Pluck[string](ctx, "title")
+func (q *Query) Pluck[V any](ctx context.Context, column string) ([]V, error) {
+	values := []V{}
+	err := q.only(column).Get(ctx, &values)
+
+	return values, err
 }
 
 // only returns the query that reads column of q's rows. Each query of a
@@ -505,7 +515,7 @@ func (q *Query) Exists(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	rows, err := conn.rows(ctx, conn.rebind(sql), args...)
+	rows, err := conn.rows(ctx, statementHold, conn.rebind(sql), args...)
 	if err != nil {
 		return false, err
 	}
@@ -536,28 +546,40 @@ func (q *Query) CountDistinct(ctx context.Context, column string) (int, error) {
 	return count, err
 }
 
-// Sum scans the sum of the column into dst. With no matching rows the sum
-// is 0.
-func (q *Query) Sum(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "coalesce(sum(%s), 0)", column, dst)
+// Sum returns the sum of the column, as V, which is 0 when no row matches:
+//
+//	votes, err := db.Table("posts").Where("user_id", "=", 42).Sum[int64](ctx, "votes")
+//
+// Sum a decimal column into a numeric.Decimal, which keeps every digit.
+func (q *Query) Sum[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "coalesce(sum(%s), 0)", column)
 }
 
-// Avg scans the average of the column into dst. Pass a pointer to a pointer,
-// such as **float64, when no row may match, which averages to null.
-func (q *Query) Avg(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "avg(%s)", column, dst)
+// Avg returns the average of the column, as V. When no row may match, which
+// averages to null, V is a pointer, such as *float64, which is then nil.
+func (q *Query) Avg[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "avg(%s)", column)
 }
 
-// Min scans the column's smallest value into dst. Pass a pointer to a
-// pointer when no row may match.
-func (q *Query) Min(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "min(%s)", column, dst)
+// Min returns the column's smallest value, as V. When no row may match, V
+// is a pointer, which is then nil.
+func (q *Query) Min[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "min(%s)", column)
 }
 
-// Max scans the column's largest value into dst. Pass a pointer to a
-// pointer when no row may match.
-func (q *Query) Max(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "max(%s)", column, dst)
+// Max returns the column's largest value, as V. When no row may match, V
+// is a pointer, which is then nil:
+//
+//	highest, err := db.Table("posts").Max[*int64](ctx, "votes")
+func (q *Query) Max[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "max(%s)", column)
+}
+
+func aggregated[V any](ctx context.Context, q *Query, format, column string) (V, error) {
+	var value V
+	err := q.aggregate(ctx, format, column, &value)
+
+	return value, err
 }
 
 // aggregate runs the function that format writes, with column in place of
@@ -620,7 +642,7 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 		return err
 	}
 
-	rows, err := conn.rows(ctx, conn.rebind(sql), args...)
+	rows, err := conn.rows(ctx, statementHold, conn.rebind(sql), args...)
 	if err != nil {
 		return err
 	}
@@ -831,11 +853,11 @@ func (q *Query) ChunkFunc[T any](ctx context.Context, size int, get func(context
 //	}
 //
 // It holds a connection until the loop ends, so keep slow work out of the
-// loop. Inside a transaction, the loop can't run other queries, since the
-// rows hold the transaction's connection.
+// loop. Inside a transaction, a query inside the loop fails with
+// [ErrCursorOpen], since the rows hold the transaction's connection.
 func (q *Query) Cursor[T any](ctx context.Context) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		rows, source, err := q.query(ctx)
+		rows, source, err := q.query(ctx, cursorHold)
 		yieldRows(rows, source, err, yield)
 	}
 }

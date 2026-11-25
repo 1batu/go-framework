@@ -134,8 +134,8 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 		}
 		client := laraveltest.New(t, options)
 		audits := func() []string {
-			var notes []string
-			if err := db.Table("apptest_tx_audits").OrderBy("id").Pluck(client.Context(), "note", &notes); err != nil {
+			notes, err := db.Table("apptest_tx_audits").OrderBy("id").Pluck[string](client.Context(), "note")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return notes

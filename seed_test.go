@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,6 +13,11 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
 )
+
+// seeded replaces the time db:seed prints after each seeder with <time>.
+func seeded(stdout string) string {
+	return regexp.MustCompile(`  \d+\.\d+m?s\n`).ReplaceAllString(stdout, "  <time>\n")
+}
 
 func insertUser(name string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
@@ -49,8 +55,8 @@ func seedingApp(t *testing.T, dir string, env config.Environment, seeders []Seed
 func userNames(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 
-	var names []string
-	if err := db.Table("users").OrderBy("id").Pluck(ctx, "name", &names); err != nil {
+	names, err := db.Table("users").OrderBy("id").Pluck[string](ctx, "name")
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,7 +71,7 @@ func TestDBSeedRunsTheSeedersInOrder(t *testing.T) {
 	}
 
 	stdout, _, err := runCommand(t, app, "db:seed")
-	if want := "Seeding `admins`...\nSeeding `members`...\nDatabase seeded.\n"; err != nil || stdout != want {
+	if want := "admins  <time>\nmembers  <time>\nDatabase seeded.\n"; err != nil || seeded(stdout) != want {
 		t.Errorf("db:seed printed %q with error %v, want %q", stdout, err, want)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Taylor,Abigail" {
@@ -94,7 +100,7 @@ func TestMigrateSeederRunsOneSeederAfterMigrating(t *testing.T) {
 	}
 
 	stdout, _, err := runCommand(t, app, "migrate:fresh", "--seeder", "members")
-	if err != nil || !strings.HasSuffix(stdout, "Seeding `members`...\nDatabase seeded.\n") {
+	if err != nil || !strings.HasSuffix(seeded(stdout), "members  <time>\nDatabase seeded.\n") {
 		t.Errorf("migrate:fresh --seeder members printed %q (%v)", stdout, err)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Abigail" {
@@ -143,7 +149,7 @@ func TestASeederRunsInTheApplicationsContext(t *testing.T) {
 func TestMigrateSeedsAfterMigrating(t *testing.T) {
 	app := seedingApp(t, t.TempDir(), config.Local, []Seeder{{Name: "admins", Run: insertUser("Taylor")}})
 
-	if stdout, _, err := runCommand(t, app, "migrate", "--seed"); err != nil || !strings.HasSuffix(stdout, "1 migration ran.\nSeeding `admins`...\nDatabase seeded.\n") {
+	if stdout, _, err := runCommand(t, app, "migrate", "--seed"); err != nil || !strings.HasSuffix(seeded(stdout), "1 migration ran.\nadmins  <time>\nDatabase seeded.\n") {
 		t.Errorf("migrate --seed printed %q with error %v", stdout, err)
 	}
 	// migrate:fresh drops the seeded rows, and --seed writes them again.
@@ -199,7 +205,7 @@ func TestDBSeedRunsAPackagesSeedersFirstUnlessTheApplicationReplacesThem(t *test
 	}
 
 	stdout, _, err := runCommand(t, app, "db:seed")
-	if want := "Seeding `plans`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stdout != want {
+	if want := "plans  <time>\nadmins  <time>\nDatabase seeded.\n"; err != nil || seeded(stdout) != want {
 		t.Errorf("db:seed printed %q with error %v, want %q", stdout, err, want)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Plan seeder,Taylor" {
@@ -229,7 +235,8 @@ func TestACalledSeederRunsOnceInEachRun(t *testing.T) {
 	}
 
 	stdout, _, err := runCommand(t, app, "db:seed", "members")
-	if want := "Seeding `members`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stdout != want {
+	// members calls admins, which finishes first.
+	if want := "admins  <time>\nmembers  <time>\nDatabase seeded.\n"; err != nil || seeded(stdout) != want {
 		t.Errorf("db:seed members printed %q with error %v, want %q", stdout, err, want)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Taylor,Abigail" {
