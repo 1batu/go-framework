@@ -211,7 +211,7 @@ type QueuedMessage struct {
 }
 
 // QueueFunc pushes a job to the queue that publishes the message with
-// [Broadcaster.Publish], as [Broadcaster.Enqueue] does.
+// [Broadcaster.Publish], as the broadcaster's Enqueue option does.
 type QueueFunc func(ctx context.Context, message QueuedMessage) error
 
 // A QueueRecorder is a fake connection that records queued messages in
@@ -232,6 +232,18 @@ type Connection interface {
 // laravel package builds the application's from config.Broadcasting.
 // Its methods are safe for concurrent use.
 type Broadcaster struct {
+	def             string
+	connections     map[string]Connection
+	push            QueueFunc
+	queueConnection string
+	queue           string
+	// fake is shared by the broadcasters made from this one, so a fake
+	// that a test installs publishes for them all.
+	fake *fake.Slot[Connection]
+}
+
+// Options configure the broadcaster that [New] returns.
+type Options struct {
 	// Default names the connection that broadcasts publish through, unless
 	// an event's BroadcastVia or [Broadcaster.Connection] names another.
 	Default string
@@ -245,31 +257,27 @@ type Broadcaster struct {
 	// BROADCAST_QUEUE. Empty means the queue's defaults.
 	QueueConnection string
 	Queue           string
-
-	// fake is shared by the broadcasters made from this one, so a fake
-	// that a test installs publishes for them all. It's nil in a
-	// broadcaster that [New] didn't build.
-	fake *fake.Slot[Connection]
 }
 
-// New returns a broadcaster that publishes through connections, by name,
-// and through the one named def unless a broadcast names another. Set its
-// other fields before it publishes.
-func New(def string, connections map[string]Connection) *Broadcaster {
-	return &Broadcaster{Default: def, Connections: connections, fake: &fake.Slot[Connection]{}}
+// New returns a broadcaster that publishes through options.Connections.
+func New(options Options) *Broadcaster {
+	return &Broadcaster{
+		def:             options.Default,
+		connections:     options.Connections,
+		push:            options.Enqueue,
+		queueConnection: options.QueueConnection,
+		queue:           options.Queue,
+		fake:            &fake.Slot[Connection]{},
+	}
 }
 
 // Fake makes conn publish every broadcast in place of its connection, from
 // now on, as a test's fake does. A fake that is a [QueueRecorder] records
 // queued broadcasts in place of queueing them. Subscriptions are still
 // authorized with the connection's credentials. It reports false, and
-// changes nothing, when the broadcaster has a fake already, and panics for
-// a broadcaster that [New] didn't build. broadcasttest.New calls it.
+// changes nothing, when the broadcaster has a fake already.
+// broadcasttest.New calls it.
 func (b *Broadcaster) Fake(conn Connection) bool {
-	if b.fake == nil {
-		panic("broadcast: Fake needs a broadcaster that broadcast.New built")
-	}
-
 	return b.fake.Set(conn)
 }
 
@@ -277,7 +285,7 @@ func (b *Broadcaster) Fake(conn Connection) bool {
 // named name.
 func (b *Broadcaster) Connection(name string) *Broadcaster {
 	other := *b
-	other.Default = name
+	other.def = name
 
 	return &other
 }
@@ -286,7 +294,7 @@ func (b *Broadcaster) Connection(name string) *Broadcaster {
 // connection named name, unless an event's BroadcastQueue names another.
 func (b *Broadcaster) OnConnection(name string) *Broadcaster {
 	other := *b
-	other.QueueConnection = name
+	other.queueConnection = name
 
 	return &other
 }
@@ -295,7 +303,7 @@ func (b *Broadcaster) OnConnection(name string) *Broadcaster {
 // name, unless an event's BroadcastQueue names another.
 func (b *Broadcaster) OnQueue(name string) *Broadcaster {
 	other := *b
-	other.Queue = name
+	other.queue = name
 
 	return &other
 }
@@ -320,7 +328,7 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 	if shaped, ok := event.(interface{ BroadcastWith() any }); ok {
 		payload = shaped.BroadcastWith()
 	}
-	connection := b.Default
+	connection := b.def
 	if via, ok := event.(interface{ BroadcastVia() string }); ok {
 		connection = via.BroadcastVia()
 	}
@@ -336,7 +344,7 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 	if immediate, ok := event.(interface{ BroadcastNow() bool }); ok && immediate.BroadcastNow() {
 		return b.Publish(ctx, message)
 	}
-	queued := QueuedMessage{Message: message, QueueConnection: b.QueueConnection, Queue: b.Queue}
+	queued := QueuedMessage{Message: message, QueueConnection: b.queueConnection, Queue: b.queue}
 	if placed, ok := event.(interface{ BroadcastQueue() (string, string) }); ok {
 		connection, queue := placed.BroadcastQueue()
 		queued.QueueConnection = cmp.Or(connection, queued.QueueConnection)
@@ -354,18 +362,18 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 //
 // It fails as [Broadcaster.Event] does.
 func (b *Broadcaster) Send(ctx context.Context, channel Channel, name string, payload any) error {
-	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload, nil)
+	message, err := b.message(ctx, b.def, nil, name, []Channel{channel}, payload, nil)
 	if err != nil {
 		return err
 	}
 
-	return b.enqueue(ctx, QueuedMessage{Message: message, QueueConnection: b.QueueConnection, Queue: b.Queue})
+	return b.enqueue(ctx, QueuedMessage{Message: message, QueueConnection: b.queueConnection, Queue: b.queue})
 }
 
 // SendNow publishes a message as [Broadcaster.Send] does, but at once,
 // without the queue, and returns the connection's error.
 func (b *Broadcaster) SendNow(ctx context.Context, channel Channel, name string, payload any) error {
-	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload, nil)
+	message, err := b.message(ctx, b.def, nil, name, []Channel{channel}, payload, nil)
 	if err != nil {
 		return err
 	}
@@ -388,7 +396,7 @@ func (b *Broadcaster) Publish(ctx context.Context, message Message) error {
 }
 
 func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
-	if b.Enqueue == nil {
+	if b.push == nil {
 		return b.Publish(ctx, queued.Message)
 	}
 	fake, _ := b.fake.Get()
@@ -396,7 +404,7 @@ func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
 		return db.AfterCommit(ctx, func(ctx context.Context) error { return recorder.RecordQueued(ctx, queued) })
 	}
 
-	return b.Enqueue(ctx, queued)
+	return b.push(ctx, queued)
 }
 
 // message checks a broadcast and returns it as a message that leaves out
@@ -443,7 +451,7 @@ func (b *Broadcaster) message(ctx context.Context, connection string, event any,
 }
 
 func (b *Broadcaster) connection(name string) (Connection, error) {
-	conn, ok := b.Connections[name]
+	conn, ok := b.connections[name]
 	if !ok {
 		return nil, fmt.Errorf("broadcast: there's no connection named %q: add it to config.Broadcasting.Connections", name)
 	}
@@ -551,13 +559,13 @@ func (b *Broadcaster) Authorize(socket string, channel Channel, member *Member) 
 	if err := ValidateSocket(socket); err != nil {
 		return Grant{}, err
 	}
-	conn, err := b.connection(b.Default)
+	conn, err := b.connection(b.def)
 	if err != nil {
 		return Grant{}, err
 	}
 	reverb, ok := conn.(*Reverb)
 	if !ok {
-		return Grant{}, statusError{http.StatusForbidden, fmt.Sprintf("broadcast: the connection %q can't authorize subscriptions: only a Reverb connection can", b.Default)}
+		return Grant{}, statusError{http.StatusForbidden, fmt.Sprintf("broadcast: the connection %q can't authorize subscriptions: only a Reverb connection can", b.def)}
 	}
 
 	var channelData string

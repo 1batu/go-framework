@@ -47,12 +47,13 @@ func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App) (*broadca
 		}
 	}
 
-	b := broadcast.New(settings.Connection, connections)
-	b.Enqueue = app.queueBroadcast
-	b.QueueConnection = settings.QueueConnection
-	b.Queue = settings.Queue
-
-	return b, nil
+	return broadcast.New(broadcast.Options{
+		Default:         settings.Connection,
+		Connections:     connections,
+		Enqueue:         app.queueBroadcast,
+		QueueConnection: settings.QueueConnection,
+		Queue:           settings.Queue,
+	}), nil
 }
 
 // queueBroadcast dispatches a job that publishes the message.

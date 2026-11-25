@@ -99,7 +99,7 @@ func reverb(t *testing.T, status int) (*broadcast.Reverb, func() []published) {
 }
 
 func broadcaster(connection broadcast.Connection) *broadcast.Broadcaster {
-	return &broadcast.Broadcaster{Default: "reverb", Connections: map[string]broadcast.Connection{"reverb": connection}}
+	return broadcast.New(broadcast.Options{Default: "reverb", Connections: map[string]broadcast.Connection{"reverb": connection}})
 }
 
 func TestAnEventPublishesItsJSONToItsChannels(t *testing.T) {
@@ -136,7 +136,7 @@ func (e *ExportProgress) BroadcastVia() string {
 func TestAnEventsMethodsNameShapeSkipAndRouteItsBroadcast(t *testing.T) {
 	first, firstEvents := reverb(t, http.StatusOK)
 	second, secondEvents := reverb(t, http.StatusOK)
-	b := &broadcast.Broadcaster{Default: "first", Connections: map[string]broadcast.Connection{"first": first, "second": second}}
+	b := broadcast.New(broadcast.Options{Default: "first", Connections: map[string]broadcast.Connection{"first": first, "second": second}})
 
 	if err := b.Event(t.Context(), &ExportProgress{ExportID: 7, Percent: 75}); err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestToOthersLeavesOutTheRequestsSocket(t *testing.T) {
 
 func TestTheLogConnectionLogsWhatItWouldPublish(t *testing.T) {
 	var out strings.Builder
-	b := &broadcast.Broadcaster{Default: "log", Connections: map[string]broadcast.Connection{"log": broadcast.Log{Logger: slog.New(slog.NewTextHandler(&out, nil))}}}
+	b := broadcast.New(broadcast.Options{Default: "log", Connections: map[string]broadcast.Connection{"log": broadcast.Log{Logger: slog.New(slog.NewTextHandler(&out, nil))}}})
 
 	if err := b.Event(broadcast.ExceptSocket(t.Context(), "1.2"), OrderShipped{OrderID: 42}); err != nil {
 		t.Fatal(err)
