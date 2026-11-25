@@ -98,6 +98,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/laravel/go-framework/db"
@@ -152,8 +153,24 @@ func schemaOf[T any]() *schema {
 	return schemaFor(reflect.TypeFor[T]())
 }
 
-// schemaFor reads the fields of the model type t, as schemaOf does.
+// schemas holds each type's schema once it's read. A schema depends only
+// on its Go type, and nothing changes it once it's read, so every
+// application in the process shares it, as encoding/json shares its
+// encoders.
+var schemas sync.Map
+
+// schemaFor returns the schema of the model type t, as schemaOf does.
 func schemaFor(t reflect.Type) *schema {
+	if s, ok := schemas.Load(t); ok {
+		return s.(*schema)
+	}
+	s, _ := schemas.LoadOrStore(t, readSchema(t))
+
+	return s.(*schema)
+}
+
+// readSchema reads the fields of the model type t.
+func readSchema(t reflect.Type) *schema {
 	if t.Kind() != reflect.Struct {
 		panic(fmt.Sprintf("model: a model is a struct with an ID field, but %s is a %s", t, t.Kind()))
 	}
