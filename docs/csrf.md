@@ -4,10 +4,9 @@
 - [How Laravel protects your application](#how-laravel-protects-your-application)
 - [Sending the token](#sending-the-token)
     - [Forms](#forms)
-    - [JavaScript](#javascript)
+    - [JavaScript and Inertia](#javascript-and-inertia)
 - [Excluding URIs from protection](#excluding-uris-from-protection)
 - [Accepting requests from subdomains](#accepting-requests-from-subdomains)
-- [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
@@ -26,17 +25,17 @@ Cross-site request forgery (CSRF) is an attack in which another website makes a 
 
 The user's browser sends their session cookie along with the request. So if the attacker lures one of your users to that page, your application changes the user's email address to the attacker's.
 
-Laravel protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) includes a middleware that checks every request except `GET`, `HEAD`, and `OPTIONS` requests. Since those three methods are never checked, make sure your routes that answer them don't change any data. Routes in `routes/api.go` aren't checked, because they don't use the session cookie.
+Laravel protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) includes a middleware that checks every request except `GET`, `HEAD`, and `OPTIONS` requests. Since those three methods are never checked, make sure your routes that respond to them don't change any data.
 
 <a name="how-laravel-protects-your-application"></a>
 ## How Laravel protects your application
 
-The `middleware.ValidateCSRFToken` middleware in the `web` group checks each request in two steps:
+The `ValidateCSRFToken` middleware in the `web` group checks each request in two steps:
 
 1. If the browser's `Sec-Fetch-Site` header says the request comes from your application's own origin, the middleware lets the request through. Modern browsers send this header over HTTPS, so this step covers nearly every request from your own pages.
 2. Otherwise, the request must carry the CSRF token stored in the user's [session](session.md). If the token is missing or doesn't match, the middleware rejects the request with a `419` response.
 
-Another site can't read your user's token, so it can't forge a request that carries it. The token also changes each time you [regenerate the session](session.md#regenerating-the-session-id), which Laravel does when a user signs in or out.
+Another site can't read your user's token, so it can't forge a request that carries it. Laravel also changes the token each time the user signs in or out.
 
 If your application uses [Inertia](inertia.md), you may send users back to their form with a message instead of showing them the `419` page. To learn more, check out the Inertia guide's section on [expired pages](inertia.md#expired-pages).
 
@@ -48,7 +47,7 @@ Most requests from your own pages pass the `Sec-Fetch-Site` check, so `ValidateC
 <a name="forms"></a>
 ### Forms
 
-An HTML form sends the token in a hidden `_token` field. You don't need to write the field yourself. In a [view](views.md), call `csrfField` inside the form, and Laravel renders the hidden field with the current token:
+An HTML form sends the token in a hidden `_token` field. You don't need to write the field yourself. In a [view](templates.md#forms-and-csrf), call `csrfField` inside the form, and Laravel renders the hidden field with the current token:
 
 ```html
 <form method="POST" action="/profile">
@@ -58,12 +57,10 @@ An HTML form sends the token in a hidden `_token` field. You don't need to write
 </form>
 ```
 
-If you render HTML some other way, `r.Session().Token()` returns the token, and you may put it in the `_token` field yourself.
+<a name="javascript-and-inertia"></a>
+### JavaScript and Inertia
 
-<a name="javascript"></a>
-### JavaScript
-
-JavaScript requests usually need no extra work. On every response from a route in the `web` group, the `ValidateCSRFToken` middleware puts the CSRF token in an `XSRF-TOKEN` cookie. HTTP clients such as Axios, and the [Inertia](inertia.md) client, read that cookie and send its value back in an `X-XSRF-TOKEN` header.
+JavaScript requests usually need no extra work. On every response from a route in the `web` group, the `ValidateCSRFToken` middleware puts the CSRF token in an `XSRF-TOKEN` cookie. HTTP clients such as Axios, and the [Inertia](inertia.md) client, read that cookie and automatically send its value back in an `X-XSRF-TOKEN` header.
 
 Some clients, such as the browser's built-in `fetch`, don't read the cookie. For those, send the token in an `X-CSRF-TOKEN` header instead. First, render the token in a `<meta>` tag in your layout view with `csrfToken`:
 
@@ -83,8 +80,6 @@ fetch("/messages", {
 	body: JSON.stringify({ body: "Hello!" }),
 });
 ```
-
-A form that posts to a [standard handler](handlers.md#standard-handlers) must also send the token in a header. `ValidateCSRFToken` leaves that handler's body for the handler to read, so it never sees a `_token` field there.
 
 <a name="excluding-uris-from-protection"></a>
 ## Excluding URIs from protection
@@ -121,12 +116,13 @@ route.Post("/stripe/webhook", webhooks.Stripe).Without(middleware.ValidateCSRFTo
 Some applications span several subdomains that post to each other. For example, a page on `dashboard.example.com` might post a form to `example.com`. The browser marks that request as coming from the same site rather than the same origin, so `ValidateCSRFToken` checks it for a CSRF token. To let requests from your other subdomains through without a token, replace the middleware in `bootstrap/app.go` with one that sets `AllowSameSite`:
 
 ```go
+import (
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/middleware"
+)
+
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Replace(middleware.ValidateCSRFToken{AllowSameSite: true})
 },
 ```
-
-<a name="testing"></a>
-## Testing
-
-Your tests don't need CSRF tokens. Laravel's [test client](testing.md) marks each request as coming from your application's own origin, as a browser does for requests from your own pages, so every request passes the `Sec-Fetch-Site` check.

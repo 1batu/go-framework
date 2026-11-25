@@ -228,7 +228,15 @@ func (p *Package) Register(app *laravel.Registrar) {
 }
 ```
 
-If you'd rather choose the store in code, such as a [store you wrote](#writing-a-store), set `WorkflowStore` in your application's options.
+If you'd rather choose the store in code, such as a [store you wrote](#writing-a-store), set `WorkflowStore` in your application's options in `bootstrap/app.go`. It takes the place of the store that `WORKFLOW_STORE` names:
+
+```go
+return laravel.Options{
+	// ...
+	Workflows:     workflows.All,
+	WorkflowStore: dynamo.NewStore("workflows"),
+}
+```
 
 <a name="defining-workflows"></a>
 ## Defining workflows
@@ -321,11 +329,15 @@ A workflow may also have a `Failed` method, which Laravel calls once after the r
 
 ```go
 func (c Checkout) Failed(ctx context.Context, err error) error {
-	_, updateErr := db.Table("orders").Where("id", "=", c.OrderID).Update(ctx, db.Values{"status": "failed"})
+	_, updateErr := db.Table("orders").
+		Where("id", "=", c.OrderID).
+		Update(ctx, db.Values{"status": "failed"})
 
 	return updateErr
 }
 ```
+
+Laravel reports an error that `Failed` returns to your [error reporting](errors.md). To act on every run that fails, rather than one workflow's, listen for [`workflow.RunFailed`](#events).
 
 <a name="starting-runs"></a>
 ## Starting runs
@@ -1043,7 +1055,124 @@ Each advance of a run gets a [tracing](tracing.md) span named after the workflow
 <a name="writing-a-store"></a>
 ## Writing a store
 
-To keep runs in another backend, such as DynamoDB, write a type that implements `workflow.Store`. Laravel replays runs, retries steps, encodes values, and dispatches jobs, so a store only keeps runs and coordinates three operations that must be atomic: claiming a run's lease, numbering a token's values, and matching a wait with a resume for one token. The `workflow.Store` documentation describes each method's contract.
+To keep runs in another backend, such as DynamoDB, write a type that implements `workflow.Store`. Laravel replays runs, retries steps, encodes values, and dispatches jobs, so a store only keeps runs and coordinates three operations that must be atomic: claiming a run's lease, numbering a token's values, and matching a wait with a resume for one token. The `workflow.Store` documentation describes each method's contract in full, and the comments in this outline summarize it:
+
+```go
+package dynamo
+
+import (
+	"context"
+	"time"
+
+	"github.com/laravel/go-framework/workflow"
+)
+
+type Store struct {
+	table string
+	// DynamoDB client...
+}
+
+func NewStore(table string) *Store {
+	return &Store{table: table}
+}
+
+func (s *Store) Create(ctx context.Context, run workflow.NewRun) (workflow.RunID, error) {
+	// Save workflow.NewRecord(run), unless an unfinished run already holds
+	// run.Unique, and return the ID of the run that holds it...
+	return "", nil
+}
+
+func (s *Store) Claim(ctx context.Context, id workflow.RunID, lease time.Duration) (workflow.Claim, error) {
+	// Atomically take the lease when no one holds it or it has run out, and
+	// return the run with its entries...
+	return workflow.Claim{State: workflow.Ended}, nil
+}
+
+func (s *Store) Record(ctx context.Context, id workflow.RunID, entry workflow.Entry) (bool, error) {
+	// Save the step, sleep, or wait entry while the run is running...
+	return true, nil
+}
+
+func (s *Store) Wait(ctx context.Context, id workflow.RunID, token string, number int) (string, bool, error) {
+	// Note that the run waits for the token's value numbered number, and
+	// return the value when it has already arrived...
+	return "", false, nil
+}
+
+func (s *Store) StopWaiting(ctx context.Context, id workflow.RunID, token string) error {
+	// Clear the run's wait for the token after it timed out...
+	return nil
+}
+
+func (s *Store) Resume(ctx context.Context, token, value string) ([]workflow.RunID, error) {
+	// Atomically add the value with the token's next number, and return the
+	// runs that wait for that number...
+	return nil, nil
+}
+
+func (s *Store) Waiting(ctx context.Context, token string) ([]workflow.RunID, error) {
+	// Return the runs that wait for the token now...
+	return nil, nil
+}
+
+func (s *Store) SetAttributes(ctx context.Context, id workflow.RunID, attributes map[string]string) error {
+	// Replace the run's attributes...
+	return nil
+}
+
+func (s *Store) Renew(ctx context.Context, id workflow.RunID, lease time.Duration) (bool, error) {
+	// Extend the run's lease while an advance is still running...
+	return true, nil
+}
+
+func (s *Store) Release(ctx context.Context, id workflow.RunID, outcome workflow.Outcome, now time.Time) (bool, error) {
+	// Save the outcome as RunRecord.End applies it, and give up the lease...
+	return true, nil
+}
+
+func (s *Store) Find(ctx context.Context, id workflow.RunID) (workflow.RunRecord, bool, error) {
+	// Load the run with the ID...
+	return workflow.RunRecord{}, false, nil
+}
+
+func (s *Store) Entries(ctx context.Context, id workflow.RunID) ([]workflow.Entry, error) {
+	// Load the run's entries, in the order the run first reached them...
+	return nil, nil
+}
+
+func (s *Store) List(ctx context.Context, filter workflow.Filter) ([]workflow.RunRecord, error) {
+	// Return the runs that the filter selects, newest first...
+	return nil, nil
+}
+
+func (s *Store) Cancel(ctx context.Context, id workflow.RunID, reason string, now time.Time) (bool, error) {
+	// Mark an unfinished run cancelled as RunRecord.Cancel applies it, and
+	// give up its unique key...
+	return false, nil
+}
+
+func (s *Store) Retry(ctx context.Context, id workflow.RunID, now time.Time) (bool, error) {
+	// Mark a failed run pending again, without its failed entries...
+	return false, nil
+}
+
+func (s *Store) Overdue(ctx context.Context, now time.Time) ([]workflow.RunRecord, error) {
+	// Return the runs whose wake-up or lease has passed, or whose wait a
+	// resume has answered...
+	return nil, nil
+}
+
+func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
+	// Delete the runs that finished before the time, with their entries...
+	return 0, nil
+}
+
+func (s *Store) PruneResumes(ctx context.Context, before time.Time) (int64, error) {
+	// Delete the values that arrived before the time for tokens that no run
+	// remembers...
+	return 0, nil
+}
+```
 
 `workflowtest.StoreContract` checks a store against that contract. Run it in a test against an empty store:
 
@@ -1053,7 +1182,7 @@ func TestDynamoStore(t *testing.T) {
 }
 ```
 
-Then use the store, by setting `WorkflowStore` in your application's options, or by registering it from a package with `app.WorkflowStore` so `WORKFLOW_STORE` may name it.
+Then use the store. Set `WorkflowStore` in your application's options, or register it from a package with `app.WorkflowStore` so `WORKFLOW_STORE` may name it, as [choosing a store](#choosing-a-store) shows.
 
 <a name="testing"></a>
 ## Testing

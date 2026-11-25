@@ -5,11 +5,14 @@
 - [What goes on the server](#what-goes-on-the-server)
 - [Environment configuration](#environment-configuration)
 - [Running the server](#running-the-server)
+    - [Stopping gracefully](#stopping-gracefully)
     - [Behind a load balancer](#behind-a-load-balancer)
     - [Health checks](#health-checks)
     - [Limiting connections](#limiting-connections)
 - [Running migrations](#running-migrations)
 - [Maintenance mode](#maintenance-mode)
+    - [Bypassing maintenance mode](#bypassing-maintenance-mode)
+    - [The maintenance page](#the-maintenance-page)
 - [Queue workers and the scheduler](#queue-workers-and-the-scheduler)
 - [Deploying to Laravel Cloud](#deploying-to-laravel-cloud)
 
@@ -48,12 +51,12 @@ The binary holds your Go code and your views, but your application still reads a
 Start the binary from your application's directory, the one that contains `public/` and `storage/`. If your process manager starts it from somewhere else, set [`APP_BASE_PATH`](configuration.md#the-base-path) to your application's directory.
 
 > [!NOTE]
-> A local `storage/` directory belongs to one server, and many hosts erase it on every deploy. In production, keep uploads on an [S3-compatible disk](filesystem.md#s3-compatible-disks) instead.
+> A local `storage/` directory belongs to one server, and many hosts erase it on every deploy. In production, keep uploads in [Laravel Cloud Object Storage](filesystem.md#laravel-cloud-object-storage) or on an [S3-compatible disk](filesystem.md#s3-compatible-disks) instead.
 
 <a name="environment-configuration"></a>
 ## Environment configuration
 
-Your production environment needs its own settings, either in a `.env` file next to the binary or in your host's environment variables. When both set the same variable, Laravel uses the host's value. At a minimum, set these:
+Your production environment needs its own settings, either in a `.env` file in your application's directory or in your host's environment variables. When both set the same variable, Laravel uses the host's value. At a minimum, set these:
 
 ```ini
 APP_ENV=production
@@ -86,7 +89,18 @@ SERVER_PORT=8000
 
 Run the server under a process manager, such as systemd or your container platform, so it starts with the machine and restarts if it stops. To deploy a new version, replace the binary and restart the process.
 
-When your process manager stops the old server with `SIGTERM`, Laravel stops accepting new connections and gives the requests in progress up to 20 seconds to finish. To change that limit, set `SERVER_SHUTDOWN_TIMEOUT` to a number of seconds a little below the time your process manager waits before it kills the process. To learn what else happens while the server stops, check out the request lifecycle guide's section on [shutting down](lifecycle.md#shutting-down).
+<a name="stopping-gracefully"></a>
+### Stopping gracefully
+
+When your process manager stops the old server with `SIGTERM` (or when you press Ctrl+C), Laravel stops accepting new connections and gives the requests in progress time to finish. The server waits up to 20 seconds. To change that limit, set `SERVER_SHUTDOWN_TIMEOUT` to a number of seconds a little below the time your process manager waits before it kills the process, so the server exits on its own first:
+
+```ini
+SERVER_SHUTDOWN_TIMEOUT=30
+```
+
+If a request is still running when the limit runs out, Laravel cancels the request's context and answers with a `503`.
+
+While the server stops, it closes your [event streams](responses.md#event-streams) right away so browsers reconnect to the new server. Your [ticks](tasks.md#ticks) stop starting new runs, and any tick marked `RunOnShutdown` runs one last time after the requests and [background work](context.md#background-work) in progress finish.
 
 <a name="behind-a-load-balancer"></a>
 ### Behind a load balancer
@@ -112,13 +126,13 @@ Load balancers and uptime monitors often need a way to tell whether your applica
 
 By default, Laravel accepts up to 8,192 concurrent TCP connections (including idle keep-alive connections and open [event streams](responses.md#event-streams)) so a sudden traffic spike or flood of slow clients can't exhaust your server's memory. Once the server reaches that limit, new connections wait until an open one closes.
 
-Adjust the limit with `SERVER_MAX_CONNECTIONS`:
+The default works well for most applications, though you may adjust it with the `SERVER_MAX_CONNECTIONS` environment variable:
 
 ```ini
 SERVER_MAX_CONNECTIONS=2048
 ```
 
-Lower the limit on memory-constrained servers, such as a 512 MB container, or raise it if your application holds thousands of long-lived connections open at once. Set `SERVER_MAX_CONNECTIONS=0` to disable the limit.
+Lower the limit on memory-constrained servers, such as a 512 MB container, or raise it if your application holds thousands of long-lived connections open at once. You may also set `SERVER_MAX_CONNECTIONS=0` to disable the limit.
 
 <a name="running-migrations"></a>
 ## Running migrations
@@ -129,7 +143,7 @@ Run your [migrations](migrations.md) as part of each deploy, before the new vers
 ./app migrate --force
 ```
 
-If you deploy to several servers, run `migrate` from only one of them. On [Laravel Cloud](#deploying-to-laravel-cloud), you don't need to arrange this yourself: put `./app migrate --force` in your deploy commands, and Cloud runs them once for each deploy, however many instances you have.
+If you deploy to several servers, run `migrate` from one server or deploy step. Laravel holds a database lock while migrating, so each migration still runs once if two servers run it at the same time. On [Laravel Cloud](#deploying-to-laravel-cloud), put `./app migrate --force` in your deploy commands, and Cloud runs them once for each deploy, however many instances you have.
 
 <a name="maintenance-mode"></a>
 ## Maintenance mode
@@ -140,7 +154,7 @@ Some deploys can't run while visitors use your application, such as a migration 
 ./app down
 ```
 
-The `down` command writes the file `storage/framework/down`, and every server that shares the `storage` directory answers with the `503` until you run `up`:
+The `down` command writes the file `storage/framework/down`, and every server that shares the `storage` directory answers with the `503` until you bring your application back up. If your servers each have their own `storage` directory, run `down` on each one. When your deploy is done, run `up`:
 
 ```shell
 ./app up
@@ -148,7 +162,7 @@ The `down` command writes the file `storage/framework/down`, and every server th
 
 Your [health route](routing.md#the-health-route) keeps answering while your application is down, so your load balancer doesn't take the server out of service.
 
-You may tell browsers and crawlers when to try again. `--retry` sets the response's `Retry-After` header, and `--refresh` asks the browser to reload the page after that many seconds:
+You may tell browsers and crawlers when to try again. `--retry` sets the response's `Retry-After` header to a number of seconds, and `--refresh` asks the browser to reload the page after that many seconds:
 
 ```shell
 ./app down --retry=60 --refresh=15
@@ -157,7 +171,7 @@ You may tell browsers and crawlers when to try again. `--retry` sets the respons
 <a name="bypassing-maintenance-mode"></a>
 ### Bypassing maintenance mode
 
-While your application is down, you'll often want to check the new version yourself before your visitors see it. Give `down` a secret, or let it generate one with `--with-secret`:
+While your application is down, you'll often want to check the new version yourself before your visitors see it. Give `down` a secret of your own with `--secret`:
 
 ```shell
 ./app down --secret="1630542a-246b-4b66-afa1-dd72a4c43515"
@@ -165,9 +179,16 @@ While your application is down, you'll often want to check the new version yours
 
 Visit the secret's path, such as `https://example.com/1630542a-246b-4b66-afa1-dd72a4c43515`, and Laravel sets a cookie that lets your browser through for 12 hours, then redirects you to the home page. `down` prints the path for you.
 
-Some routes should keep working while your application is down, such as a payment provider's webhooks. List their paths in `PreventRequestsDuringMaintenance`'s `Except` field in `bootstrap/app.go`, where `*` stands for any text:
+If you'd rather not choose a secret yourself, use `--with-secret`, and `down` generates one and prints its path:
+
+```shell
+./app down --with-secret
+```
+
+Some routes should keep working while your application is down, such as a payment provider's webhooks. List their paths in `PreventRequestsDuringMaintenance`'s `Except` field, in the `Middleware` function in `bootstrap/app.go`. A `*` stands for any text, so `webhooks/*` matches `/webhooks/stripe` and `/webhooks/github`:
 
 ```go
+// bootstrap/app.go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Replace(middleware.PreventRequestsDuringMaintenance{Except: []string{"webhooks/*"}})
 },
@@ -182,13 +203,30 @@ By default, visitors see your application's [error page](errors.md) for a `503`.
 ./app down --render=maintenance --retry=60
 ```
 
-If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path. The page you redirect to is down too, so it answers with the maintenance page. To show the page itself, list its path in `PreventRequestsDuringMaintenance`'s `Except` field, as in `Except: []string{"status"}`. To answer with another status than `503`, pass `--status`:
+If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path:
 
 ```shell
 ./app down --redirect=/status
 ```
 
-To check whether your application is down from your own code, such as a [scheduled task](scheduling.md) that should wait until the deploy is done, call `laravel.IsDownForMaintenance` with the task's `ctx`.
+The page you redirect to is down too, so it answers with the maintenance page. To show the page itself, list its path in `PreventRequestsDuringMaintenance`'s `Except` field, as in `Except: []string{"status"}`.
+
+The maintenance page answers with a `503` by default, which tells browsers and crawlers that the outage is temporary. If you need another status, you may choose it with `--status`:
+
+```shell
+./app down --status=200
+```
+
+Sometimes your own code should wait while your application is down, such as a [scheduled task](scheduling.md) that sends emails while a deploy rewrites the table they come from. Call `laravel.IsDownForMaintenance` with the `ctx` your code receives. For example, this task skips its runs until you run `up`:
+
+```go
+// commands/schedule.go
+func Schedule(ctx context.Context, s *schedule.Schedule) {
+	s.Command("emails:send").Hourly().Skip(func(ctx context.Context) (bool, error) {
+		return laravel.IsDownForMaintenance(ctx), nil
+	})
+}
+```
 
 <a name="queue-workers-and-the-scheduler"></a>
 ## Queue workers and the scheduler

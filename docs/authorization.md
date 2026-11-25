@@ -1,24 +1,27 @@
 # Authorization
 
 - [Introduction](#introduction)
-- [Writing abilities](#writing-abilities)
-    - [Denying with a message](#denying-with-a-message)
+- [Writing policies](#writing-policies)
+    - [Policy responses](#denying-with-a-message)
     - [Abilities without a record](#abilities-without-a-record)
     - [Guests](#guests)
     - [Allowing administrators everything](#allowing-administrators-everything)
     - [Abilities that query the database](#abilities-that-query-the-database)
 - [Checking abilities](#checking-abilities)
+    - [Passing more arguments](#passing-more-arguments)
     - [Authorizing a form](#authorizing-a-form)
     - [Checking types other than users](#checking-types-other-than-users)
 - [Sharing abilities with the frontend](#sharing-abilities-with-the-frontend)
+    - [In views](#sharing-abilities-in-views)
+    - [With Inertia](#sharing-abilities-with-inertia)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-[Authentication](authentication.md) tells you who the user is, but being logged in doesn't let a user do everything. For example, in a blog, any user may read a published post, while only its author may edit or delete it. Authorization is how your application decides what each user may do.
+While [authentication](authentication.md) identifies who the current user is, authorization determines which actions they are permitted to perform. For example, in a blog application, any user may read a published post, while only its author may edit or delete it.
 
-Laravel keeps each of these rules in an ability. An ability is a function that takes the user and returns `nil` to allow the action, or a denial. You write a policy as plain functions that build abilities from the records they're about, and check them in your handlers:
+Laravel organizes authorization rules into policies. A policy is a set of functions, one for each ability (such as updating or deleting a post), and each function returns an `auth.Ability` that decides for a given user. Because you call the policy function itself when you check an ability, a misspelled name or a record of the wrong type is caught when your application compiles:
 
 ```go
 if err := auth.Authorize(r, policies.UpdatePost(&post)); err != nil {
@@ -26,12 +29,12 @@ if err := auth.Authorize(r, policies.UpdatePost(&post)); err != nil {
 }
 ```
 
-<a name="writing-abilities"></a>
-## Writing abilities
+<a name="writing-policies"></a>
+## Writing policies
 
-Put your policies in a `policies` package, one file per kind of record. Each function takes the records the decision needs and returns an `auth.Ability`, which receives the logged-in user.
+Put your policies in a `policies` package, and give each model a file of its own. Each function takes the records the decision needs and returns an `auth.Ability`. The ability is a function that receives the logged-in user and returns `nil` to allow the action, or a denial to refuse it.
 
-Say each `Post` model has the `UserID` of the user who wrote it. This policy, in `policies/post.go`, lets only the author update or delete a post:
+For example, suppose each `Post` model stores the `UserID` of its author. This policy, in `policies/post.go`, allows only the author to update or delete a post:
 
 ```go
 package policies
@@ -55,14 +58,34 @@ func DeletePost(post *models.Post) auth.Ability[models.User] {
 }
 ```
 
-`auth.Allow` returns `nil` when its argument is true, and otherwise a denial with a `403` and the message "This action is unauthorized." There's nothing to register: you import the `policies` package wherever you check an ability.
+`auth.Allow` returns `nil` when its argument is true, and otherwise a denial. There's nothing to register: you import the `policies` package wherever you check an ability.
 
-Name each function after the action and the record, such as `ViewPost`, `CreatePost`, `UpdatePost`, and `DeletePost`.
+Name each function after the action it allows and the model it's about. The usual names are `ViewAnyPost`, `ViewPost`, `CreatePost`, `UpdatePost`, `DeletePost`, `RestorePost`, and `ForceDeletePost`, but you may add any ability your application needs.
+
+Because a policy is a set of ordinary functions, abilities that make the same check may share an unexported helper in the same file:
+
+```go
+func UpdatePost(post *models.Post) auth.Ability[models.User] {
+	return func(user *models.User) error {
+		return auth.Allow(ownsPost(user, post))
+	}
+}
+
+func DeletePost(post *models.Post) auth.Ability[models.User] {
+	return func(user *models.User) error {
+		return auth.Allow(ownsPost(user, post))
+	}
+}
+
+func ownsPost(user *models.User, post *models.Post) bool {
+	return user.ID == post.UserID
+}
+```
 
 <a name="denying-with-a-message"></a>
-### Denying with a message
+### Policy responses
 
-A plain "This action is unauthorized." doesn't tell the user what went wrong. To tell them why they can't act, return a denial of your own with `auth.Deny`:
+When `auth.Allow` denies an action, the user gets a `403` status and the default message "This action is unauthorized." To return a custom denial message instead, return `auth.Deny` with the message, or `nil` to allow the action:
 
 ```go
 func UpdatePost(post *models.Post) auth.Ability[models.User] {
@@ -76,21 +99,30 @@ func UpdatePost(post *models.Post) auth.Ability[models.User] {
 }
 ```
 
-Each denial function gives the denied user a different response. Choose the function that fits what the user should see:
+When you want to hide whether a record exists from unauthorized users, such as another team's private project, return `auth.DenyAsNotFound()`, which responds with a `404` status instead of `403`:
 
-| Function | What a denied user gets |
-| --- | --- |
-| `auth.Allow(false)` | A `403` with "This action is unauthorized." |
-| `auth.Deny("...")` | A `403` with the message. |
-| `auth.DenyAsNotFound()` | A `404`, as if the record didn't exist. |
-| `auth.DenyWithStatus(401)` | The given status and its standard message, such as "Unauthorized". |
+```go
+func ViewProject(project *models.Project) auth.Ability[models.User] {
+	return func(user *models.User) error {
+		if user.TeamID != project.TeamID {
+			return auth.DenyAsNotFound()
+		}
 
-Use `DenyAsNotFound` to hide records from users who shouldn't know they exist, such as another team's projects.
+		return nil
+	}
+}
+```
+
+If you need a different HTTP status code altogether, call `auth.DenyWithStatus`, which responds with that status code and its standard text, such as "Unauthorized" for a `401`:
+
+```go
+return auth.DenyWithStatus(401)
+```
 
 <a name="abilities-without-a-record"></a>
 ### Abilities without a record
 
-Some abilities don't involve a record yet, such as creating a post. Their functions take no arguments. This one lets users create posts once they've verified their email:
+Some abilities don't involve a record yet, such as creating a post. Their functions take no arguments. This one lets users create posts once they've verified their email address:
 
 ```go
 func CreatePost() auth.Ability[models.User] {
@@ -100,9 +132,17 @@ func CreatePost() auth.Ability[models.User] {
 }
 ```
 
-An ability that doesn't involve any kind of record, such as viewing the admin dashboard, goes in a file of its own, such as `policies/admin.go`. Say your users have an `IsAdmin` field:
+Abilities that don't involve a specific model, such as viewing an admin dashboard, go in a file of their own, such as `policies/admin.go`. For example, suppose your users have an `IsAdmin` field:
 
 ```go
+package policies
+
+import (
+	"github.com/laravel/go-framework/auth"
+
+	"app/models"
+)
+
 func ViewAdminDashboard() auth.Ability[models.User] {
 	return func(user *models.User) error {
 		return auth.Allow(user.IsAdmin)
@@ -113,7 +153,7 @@ func ViewAdminDashboard() auth.Ability[models.User] {
 <a name="guests"></a>
 ### Guests
 
-An `auth.Ability` denies guests without running. To let guests through, return an `auth.GuestAbility` instead, which receives `nil` for a guest. Say posts also have a `Published` field. Anyone may view a published post, but only its author may view a draft:
+By default, Laravel denies guests an `auth.Ability` without running it, so the ability always receives a user. To decide for guests yourself, return an `auth.GuestAbility` instead, which receives `nil` for a visitor who isn't logged in. For example, suppose posts have a `Published` field, so anyone may view a published post while only its author may view a draft:
 
 ```go
 func ViewPost(post *models.Post) auth.GuestAbility[models.User] {
@@ -126,7 +166,7 @@ func ViewPost(post *models.Post) auth.GuestAbility[models.User] {
 <a name="allowing-administrators-everything"></a>
 ### Allowing administrators everything
 
-You'll often want administrators to perform every action a policy covers. Rather than repeat the check in every ability, write a function that wraps them, in the same file:
+Sometimes you may have administrators who are permitted to perform every action a policy covers. Rather than check `IsAdmin` in every ability, write a function in the same file that wraps an ability with the check, and wrap each ability that administrators may always perform:
 
 ```go
 func orAdmin(ability auth.Ability[models.User]) auth.Ability[models.User] {
@@ -139,21 +179,39 @@ func orAdmin(ability auth.Ability[models.User]) auth.Ability[models.User] {
 	}
 }
 
-func DeletePost(post *models.Post) auth.Ability[models.User] {
+func UpdatePost(post *models.Post) auth.Ability[models.User] {
 	return orAdmin(func(user *models.User) error {
 		return auth.Allow(user.ID == post.UserID)
 	})
 }
 ```
 
-The wrapper runs before the ability it wraps. It may return `nil` to allow the action, return a denial to refuse it, such as `auth.Deny("Your account is suspended.")` for a suspended user, or call the ability to let it decide. Laravel denies guests before an `auth.Ability` runs, so `orAdmin` never receives a `nil` user.
+The wrapper runs before the ability it wraps, and decides in one of three ways:
+
+- Returning `nil` immediately grants permission without running the wrapped ability.
+- Returning a denial, such as `auth.Deny("Your account is suspended.")` for a suspended user, immediately denies permission.
+- Calling the wrapped ability lets it decide for itself.
+
+Because Laravel denies guests before an `auth.Ability` runs, `orAdmin` never receives a `nil` user. An `auth.GuestAbility` needs a wrapper of its own that checks for `nil` first.
+
+If administrators may do everything except a few actions, such as permanently deleting posts, leave `orAdmin` off those abilities:
+
+```go
+func ForceDeletePost(post *models.Post) auth.Ability[models.User] {
+	return func(user *models.User) error {
+		return auth.Allow(user.ID == post.UserID)
+	}
+}
+```
 
 <a name="abilities-that-query-the-database"></a>
 ### Abilities that query the database
 
-Sometimes an ability needs to look something up before it decides. For example, you may want authors to delete a post only until someone comments on it. Take the context as the policy function's first argument, and run the query with it:
+When an authorization check needs to query the database, take a `context.Context` as the policy function's first argument and run the query with it. For example, this policy allows authors to delete a post only while it has no comments:
 
 ```go
+package policies
+
 import (
 	"context"
 
@@ -173,6 +231,7 @@ func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User
 		if err != nil {
 			return err
 		}
+
 		if commented {
 			return auth.Deny("You can't delete a post with comments.")
 		}
@@ -182,12 +241,14 @@ func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User
 }
 ```
 
-A handler passes `r`, as in `policies.DeletePost(r, &post)`. An error that isn't a denial, such as a database outage, fails the request with a server error rather than denying it.
+A handler passes `r` as the context, as in `policies.DeletePost(r, &post)`. If the ability returns an error that isn't a denial, such as from a failed database query, Laravel fails the request with a `500` server error rather than treating it as an authorization denial.
 
 <a name="checking-abilities"></a>
 ## Checking abilities
 
-Once you've written a policy, check its abilities in your handlers before they act. `auth.Authorize` returns `nil` when the logged-in user may act, and the denial otherwise. `auth.Can` returns a `bool` saying whether the user may act, so you can decide what happens next yourself. In this example, only a user who may update the post sees its edit page, and the post's page tells the frontend whether to show a **Delete** button:
+Once your policy is written, check its abilities in your handlers with `auth.Authorize` or `auth.Can`, passing the request and the ability your policy function returns.
+
+In this example, the handlers find the post with [`model.FromRoute`](models.md#finding-a-model-from-a-route). Only a user who may update the post sees its edit page, and the post's page tells the frontend whether to show a **Delete** button:
 
 ```go
 package posts
@@ -230,18 +291,62 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Pass `Authorize`'s error to `web.Fail`, which responds with the [denial's response](#denying-with-a-message). `Can` returns an error only for a failure, never for a denial.
+`auth.Authorize` returns `nil` when the user may act and the denial otherwise, so passing its error to `web.Fail` responds with the [denial's status and message](#denying-with-a-message). `auth.Can` returns a `bool` so you can branch on it yourself, and returns an error only for a failure, such as a failed query, never for a denial.
 
-Both read the user from the context, as [`auth.User`](authentication.md#retrieving-the-logged-in-user) does, so a function your handler calls may check an ability with the `ctx` it receives, as in `auth.Authorize(ctx, policies.UpdatePost(&post))`.
+For abilities that don't take a record, such as `CreatePost`, call the policy function without arguments:
 
-A guest gets a `403` from `Authorize`, and `false` from `Can`, unless the ability is a [`GuestAbility`](#guests).
+```go
+func Create(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.CreatePost()); err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Posts/Create", nil)
+}
+```
+
+Both functions read the user from the context, as [`auth.User`](authentication.md#retrieving-the-logged-in-user) does, so they work the same on routes that guests may visit. A guest gets a `403` from `auth.Authorize` and `false` from `auth.Can`, unless the ability is a [`GuestAbility`](#guests). A function your handler calls may also check an ability with the `ctx` it receives, as in `auth.Authorize(ctx, policies.UpdatePost(&post))`.
+
+<a name="passing-more-arguments"></a>
+### Passing more arguments
+
+A policy function may take as many records as a decision needs. For example, suppose an author may move a post into a `Category` only if that category is unlocked:
+
+```go
+func MovePost(post *models.Post, category *models.Category) auth.Ability[models.User] {
+	return func(user *models.User) error {
+		return auth.Allow(user.ID == post.UserID && !category.Locked)
+	}
+}
+```
+
+Pass the records in the function's order when you check the ability:
+
+```go
+if err := auth.Authorize(r, policies.MovePost(&post, &category)); err != nil {
+	return web.Fail(err)
+}
+```
 
 <a name="authorizing-a-form"></a>
 ### Authorizing a form
 
-A form type may decide who may submit it, so every handler that validates it checks the same ability. Give it an `Authorize` method, as [Validation](validation.md#authorizing-the-request) describes. `r.Validate` calls it before it validates the input:
+A [form type](validation.md#authorizing-the-request) can authorize the incoming request itself, so every handler that validates the form checks the same ability and doesn't need to call `auth.Authorize`. Give the form type an `Authorize` method. When the ability needs a model, such as the post on a `/posts/{post}` route, find the model from the route and return `auth.Authorize`'s result:
 
 ```go
+package posts
+
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+	"app/policies"
+)
+
 type UpdatePost struct {
 	Title string `json:"title"`
 }
@@ -258,14 +363,25 @@ func (UpdatePost) Authorize(r *web.Request) error {
 func (UpdatePost) Rules() validation.Rules {
 	return validation.Rules{"title": {rule.Required, rule.Max(255)}}
 }
+
+func Update(r *web.Request) *web.Response {
+	var form UpdatePost
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	// Only users who may update the post get here, with a valid title...
+
+	return web.Redirect("/posts/" + r.PathValue("post"))
+}
 ```
 
-A user who may not update the post gets the denial's response, not validation errors.
+`r.Validate` calls `Authorize` for the current user before it validates the input. A user who may not update the post gets the denial's response, not validation errors.
 
 <a name="checking-types-other-than-users"></a>
 ### Checking types other than users
 
-An ability may decide for a type other than your user, such as a team whose plan limits how many projects it has. Write it with the type in place of the user, and check it with `auth.Allows`, which takes the value to check:
+An ability may decide for a type other than your user, such as a team whose plan limits how many projects it has. Write the ability with the type in place of the user:
 
 ```go
 func CreateProject() auth.Ability[models.Team] {
@@ -275,11 +391,26 @@ func CreateProject() auth.Ability[models.Team] {
 }
 ```
 
+`auth.Authorize` and `auth.Can` only check the logged-in user, so to check the team, call the ability with it. The ability returns its denial, which responds with a `403` and its message, such as in a handler for the route `/teams/{team}/projects`:
+
 ```go
-allowed, err := auth.Allows(&team, policies.CreateProject())
+func Store(r *web.Request) *web.Response {
+	team, err := model.FromRoute[models.Team](r, "team")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := policies.CreateProject()(&team); err != nil {
+		return web.Fail(err)
+	}
+
+	// ...
+}
 ```
 
-`Allows` also checks a user other than the logged-in one, such as each member of a team. Since an ability is a function, you may also call it yourself, as in `policies.CreateProject()(&team)`, and get its denial, which responds with a `403` and its message. Your [business logic](structure.md#business-logic) checks the user it receives as an argument this way, so the check works the same in a job or a command as in a handler:
+You may also call `auth.AuthorizeFor(&team, policies.CreateProject())` to get the same denial error (handling a `nil` subject as a guest), or `auth.Allows(&team, policies.CreateProject())` if you'd rather get a `bool`. Both also check a user other than the logged-in one, such as each member of a team.
+
+Code outside a handler checks the user it receives as an argument by calling the ability with that user, as the handler above calls it with the team. The check then works in a job or a command as well as in a handler:
 
 ```go
 func Publish(ctx context.Context, author *models.User, post *models.Post) error {
@@ -294,39 +425,71 @@ func Publish(ctx context.Context, author *models.User, post *models.Post) error 
 <a name="sharing-abilities-with-the-frontend"></a>
 ## Sharing abilities with the frontend
 
-Your pages often need to know what the user may do, so they can hide an **Edit** button from someone who can't edit. Check the abilities on the server, and send the results to the page. With [Inertia](inertia.md), pass them as props, as the `Show` handler [above](#checking-abilities) does.
+Your pages often need to know what the user may do, so they can hide an **Edit** button from someone who can't edit. Check the abilities on the server and pass the results to your views or Inertia pages.
 
-In a [view](templates.md), check the ability where the button is, with `can`. `cannot` does the opposite. Give your views the policy as a function in `ViewFuncs`, as [Users and abilities](templates.md#users-and-abilities) shows:
+<a name="sharing-abilities-in-views"></a>
+### In views
+
+In a server-rendered [view](templates.md), pass the ability to the `can` function where the button is. `cannot` does the opposite. A view can only call the functions you give it, so add your policy functions to `ViewFuncs` in `bootstrap/app.go`, as the templates guide's section on [users and abilities](templates.md#users-and-abilities) shows. Then branch on the ability in your template:
 
 ```html
-{{if can (updatePost .Post)}}<a href="{{route "posts.edit" "post" .Post.ID}}">Edit</a>{{end}}
+{{if can (updatePost .Post)}}
+    <a href="{{route "posts.edit" "post" .Post.ID}}">Edit</a>
+{{end}}
 ```
 
-For abilities that every page needs, such as whether the user may create posts, return them from your Inertia middleware's `Share` function, in `bootstrap/app.go`:
+<a name="sharing-abilities-with-inertia"></a>
+### With Inertia
+
+With [Inertia](inertia.md), check the abilities in your handler and pass the results as props:
+
+```go
+func Show(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	canUpdate, err := auth.Can(r, policies.UpdatePost(&post))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	canDelete, err := auth.Can(r, policies.DeletePost(&post))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Posts/Show", inertia.Props{
+		"post": post,
+		"can":  map[string]bool{"update": canUpdate, "delete": canDelete},
+	})
+}
+```
+
+For abilities that every page needs, such as whether the user may create posts, return them from the [`share`](inertia.md#shared-data) function of your Inertia middleware, in `bootstrap/app.go`. A key with dots adds to the shared `auth` prop, next to `auth.user`:
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {
-	user := r.User[models.User]()
-	canCreate, err := auth.Can(r, policies.CreatePost())
+	canCreatePosts, err := auth.Can(r, policies.CreatePost())
 	if err != nil {
 		return nil, err
 	}
 
 	return inertia.Props{
-		"auth": map[string]any{
-			"user":        user,
-			"permissions": map[string]any{"post": map[string]bool{"create": canCreate}},
-		},
+		"name":                         config.From(r).App.Name,
+		"auth.user":                    models.CurrentUser(r),
+		"auth.permissions.post.create": canCreatePosts,
 	}, nil
 }
 ```
 
-A hidden button doesn't protect anything, so the handler for the action must still call `Authorize`.
+A hidden button doesn't protect an endpoint, so the handler for the action must still call `auth.Authorize`.
 
 <a name="testing"></a>
 ## Testing
 
-To test a handler's authorization, send requests as different users with [`ActingAs`](authentication.md#testing), and check each response. This test expects the `UpdatePost` ability from [Denying with a message](#denying-with-a-message):
+To test a handler's authorization, send requests as different users with [`ActingAs`](authentication.md#testing), and check each response. This test expects the `UpdatePost` ability from [policy responses](#denying-with-a-message):
 
 ```go
 package feature_test
@@ -346,18 +509,21 @@ func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
 	client := tests.New(t)
 	author := client.Create(factories.User)
 	other := client.Create(factories.User)
-	post := models.Post{UserID: author.ID, Title: "Hello"}
+
+	post := models.Post{UserID: author.ID, Title: "Hello", Published: true}
 	if err := model.Create(client.Context(), &post); err != nil {
 		t.Fatal(err)
 	}
+
 	path := "/posts/" + strconv.FormatInt(post.ID, 10)
 
 	client.ActingAs(&other).PutJSON(path, map[string]string{"title": "Goodbye"}).
 		AssertForbidden().
 		AssertJSONPath("message", "You do not own this post.")
 
-	client.ActingAs(&author).PutJSON(path, map[string]string{"title": "Goodbye"}).AssertRedirect(path)
+	client.ActingAs(&author).PutJSON(path, map[string]string{"title": "Goodbye"}).
+		AssertRedirect(path)
 }
 ```
 
-An ability is an ordinary function, so a unit test may also call it with records you build in the test, as in `policies.UpdatePost(&post)(&user)`.
+An ability is an ordinary function, so a unit test may also call it directly with records you build in the test, as in `policies.UpdatePost(&post)(&user)`. A wrapper such as `orAdmin` runs in a direct call too.

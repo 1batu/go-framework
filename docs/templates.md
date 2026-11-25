@@ -3,40 +3,49 @@
 - [Introduction](#introduction)
 - [Displaying data](#displaying-data)
     - [Escaping](#escaping)
+    - [Missing data](#missing-data)
     - [Passing data to scripts](#passing-data-to-scripts)
+    - [Literal braces](#literal-braces)
     - [Comments](#comments)
+- [Expressions](#expressions)
+    - [Values, fields, and items](#values-fields-and-items)
+    - [Operators](#operators)
 - [Control structures](#control-structures)
     - [If statements](#if-statements)
+    - [Checking values](#checking-values)
     - [Loops](#loops)
+    - [The loop index](#the-loop-index)
     - [Setting variables](#setting-variables)
 - [Layouts](#layouts)
-    - [Named slots](#named-slots)
     - [Including views](#including-views)
 - [Components](#components)
     - [Component attributes](#component-attributes)
 - [Laravel's helpers](#laravels-helpers)
     - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
+    - [Head metadata](#head-metadata)
     - [Forms and CSRF](#forms-and-csrf)
     - [Validation errors and old input](#validation-errors-and-old-input)
     - [Users and abilities](#users-and-abilities)
     - [Session data](#session-data)
 - [Formatting values](#formatting-values)
     - [Working with lists](#working-with-lists)
-    - [More formatting functions](#more-formatting-functions)
-- [Functions of your own](#functions-of-your-own)
-- [Catching mistakes](#catching-mistakes)
-    - [Dumping values](#dumping-values)
-- [What isn't supported](#what-isnt-supported)
+    - [Functions of your own](#functions-of-your-own)
+- [Whitespace control](#whitespace-control)
+- [Debugging templates](#debugging-templates)
 
 <a name="introduction"></a>
 ## Introduction
 
-Most pages need more than fixed HTML. For example, an orders page lists the logged-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel's [views](views.md) are written with Go's own [`html/template`](https://pkg.go.dev/html/template) package, which escapes every value for the place it appears. The package gives you layouts, named blocks, conditions, and loops, and Laravel adds functions for the work most pages share, such as links, forms, and assets.
+Most pages need more than fixed HTML. For example, an orders page lists the logged-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel's [views](views.md) are written with Go's [`html/template`](https://pkg.go.dev/html/template) package, which gives you conditions, loops, layouts, and components, and escapes every value for the place it appears. Laravel adds functions for the work most pages share, such as linking to routes, protecting forms, and loading assets.
 
-This page covers what you'll use day to day. For the rest of the syntax, check out the documentation of the [`text/template`](https://pkg.go.dev/text/template) package, whose syntax `html/template` shares.
+> [!NOTE]
+> To learn where view files live and how handlers pass data to them, check out the [views guide](views.md). For the full template language reference, check out the documentation of the [`text/template`](https://pkg.go.dev/text/template) package, whose syntax `html/template` shares.
 
-A view is an `.html` file in `resources/views`. Its name is its path without the extension, with dots for slashes, so `resources/views/posts/show.html` is `posts.show`. The handler gives it one value, which the view calls `.`:
+<a name="displaying-data"></a>
+## Displaying data
+
+To display data passed to a view, wrap it in double curly braces. A view receives one value from its handler, which the view calls `.`, and `.Title` reads that value's `Title` field. For example, if a handler returns `web.View("posts.show", post)`, your template may display the post like this:
 
 ```html
 <!-- resources/views/posts/show.html -->
@@ -47,21 +56,11 @@ A view is an `.html` file in `resources/views`. Its name is its path without the
 </article>
 ```
 
-```go
-return web.View("posts.show", post)
-```
-
-<a name="displaying-data"></a>
-## Displaying data
-
-To display a value, write it between double braces. `.` is the data the handler passed, and `.Name` reads a field or calls a method without arguments:
+Any [expression](#expressions) works inside the braces, including a value passed to a [formatting function](#formatting-values):
 
 ```html
-<h1>Hello, {{.User.Name}}</h1>
-<p>You have {{len .Orders}} orders, placed since {{.User.CreatedAt.Format "January 2, 2006"}}.</p>
+Hello, {{.User.Name | upper}}. You have {{len .Orders}} orders.
 ```
-
-A function takes its arguments after its name, separated by spaces, and parentheses group a call inside another call, as in `{{len (index .Orders 0).Items}}`. If a method returns a value and an error, the render fails when the error isn't nil.
 
 You may also display values inside HTML attributes, such as an image's URL or its alt text. Quote the attribute's value as you would in plain HTML:
 
@@ -69,12 +68,35 @@ You may also display values inside HTML attributes, such as an image's URL or it
 <img src="{{.User.AvatarURL}}" alt="{{.User.Name}}">
 ```
 
+Every view may also read your application's name, URL, and other settings with `config`, as in `{{config.App.Name}}`.
+
 <a name="escaping"></a>
 ### Escaping
 
-Every value is escaped for the place it appears. For example, a comment that contains a `<script>` tag shows as text and never runs. A `javascript:` link that a user typed renders as `#ZgotmplZ`, which goes nowhere, and a value in a `style` attribute can't add a background image of the user's choosing.
+Every value is escaped for the place it appears, so user input that contains a `<script>` tag shows as text and never runs. A `javascript:` link that a user typed renders as `#ZgotmplZ`, which goes nowhere, and a value in a `style` attribute can't add a background image of the user's choosing. Booleans display as `true` or `false`, as in `aria-expanded="{{.Open}}"`.
 
-To display HTML that you trust as it is, such as the output of your own Markdown renderer, check out the views guide's section on [passing markup](views.md#passing-markup).
+A slice displays in Go's own format, such as `[go web]`. To show a list as readable text, join its items with `join`: `{{.Tags | join ", "}}`.
+
+To display HTML that you trust as it is, such as the output of your own Markdown renderer, pass it from your handler as a `template.HTML`. To learn more, check out the views guide's section on [passing markup](views.md#passing-markup).
+
+<a name="missing-data"></a>
+### Missing data
+
+A view fails to render when it reads a field that its data doesn't have, such as a misspelled `{{.Titel}}`. It also fails when it reads a field through a nil pointer, such as `{{.User.Name}}` on a page for a guest whose `User` is nil. To show something only when a value is there, use `with`. It skips its body when the value is empty or nil, and inside the body, `.` is the value:
+
+```html
+{{with .User}}
+    Hello, {{.Name}}
+{{else}}
+    Hello, guest
+{{end}}
+```
+
+A map is more forgiving, and a key it doesn't have renders nothing. A nil pointer that you display on its own renders as `<nil>`, so give a nullable column a fallback with `default`:
+
+```html
+<p>{{.Bio | default "No bio yet."}}</p>
+```
 
 <a name="passing-data-to-scripts"></a>
 ### Passing data to scripts
@@ -87,10 +109,22 @@ Sometimes a script on the page needs your handler's data, such as the points of 
 </script>
 ```
 
-For an attribute that holds JavaScript, such as Alpine's `x-data`, encode the value as JSON with `json`:
+For an attribute that holds JavaScript, such as Alpine's `x-data`, encode the value as JSON with `json`. Always quote the attribute:
 
 ```html
 <div x-data="{{json .Chart}}"></div>
+```
+
+> [!WARNING]
+> Don't use `json` inside a `<script>` element. The view already writes values there as JavaScript, so `json`'s output would arrive as a quoted string rather than an object.
+
+<a name="literal-braces"></a>
+### Literal braces
+
+Some frontend libraries, such as Vue, also use `{{ ... }}` in markup. To write those braces into the page rather than have the view read them, output them as a string. A string in backticks keeps everything inside it as it is, so you may write longer markup in it without escaping each brace:
+
+```html
+<div id="app">{{`{{ message }} from {{ sender }}`}}</div>
 ```
 
 <a name="comments"></a>
@@ -105,25 +139,69 @@ For an attribute that holds JavaScript, such as Alpine's `x-data`, encode the va
 
 If a mail view needs Outlook's conditional comments, write them with the [`mso`](mail.md#outlook) function.
 
+<a name="expressions"></a>
+## Expressions
+
+<a name="values-fields-and-items"></a>
+### Values, fields, and items
+
+Strings use double quotes, or backticks for a raw string that keeps backslashes as they are. Numbers and the booleans `true` and `false` are written as in Go. Templates have no syntax for lists and maps, so build them with `list` and `dict`:
+
+```html
+{{"Hello"}} {{`C:\Reports`}} {{42}} {{3.14}} {{true}}
+
+{{$zones := list "UTC" "America/Chicago"}}
+{{$sizes := dict "small" 12 "large" 18}}
+```
+
+Read a field, or a map's key, with a dot. When a key isn't a valid name, such as `first-name`, or when you want a list's item by its position, use `index`. Positions start at 0, and `last` returns a list's last item. `slice` takes part of a list, and `len` counts its items:
+
+```html
+{{.User.Name}}
+{{.Settings.theme}}
+{{index .Settings "first-name"}}
+{{(index .Orders 0).Number}}
+{{(last .Orders).Number}}
+{{slice .Items 1 3 | join ", "}}
+{{len .Orders}}
+```
+
+A field may also be a method. A method without arguments reads like a field, and a method with arguments takes them after its name, separated by spaces, as in `{{.CreatedAt.Format "January 2, 2006"}}`. If a method returns a value and an error, the render fails when the error isn't nil.
+
+<a name="operators"></a>
+### Operators
+
+Templates have no operators such as `==` or `+`. Comparisons and logic are functions, and like every function, they take their arguments after their name:
+
+| Functions | Meaning |
+| --- | --- |
+| `eq` `ne` `lt` `le` `gt` `ge` | Comparison: `eq .Status "paid"`. `eq` also takes several values, and passes when the first matches any of the others: `eq .Status "paid" "refunded"`. |
+| `and` `or` `not` | Boolean logic. `and` stops at the first empty value, so `and .User .User.Verified` is safe for a guest. |
+| `print`, `printf` | Joins values into text: `print "Order #" .ID`, or formats them as `fmt.Sprintf` does: `printf "%.2f" .Average`. |
+| `x \| function` | A pipeline, which passes `x` as the function's last argument: `.Name \| upper`. |
+| `(...)` | Groups a call inside another call: `len (index .Orders 0).Items`. |
+
+Comparing values of different types, such as the number `1` with the text `"1"`, fails the render with "incompatible types for comparison". Templates have no arithmetic, so add up values with `sum` from the [list functions](#working-with-lists), or work them out in your handler. For an inline choice between two values, write a short `if`, as in `{{if .Active}}Active{{else}}Inactive{{end}}`.
+
 <a name="control-structures"></a>
 ## Control structures
 
 <a name="if-statements"></a>
 ### If statements
 
-Most pages show something different depending on their data, such as a message for a customer who hasn't ordered anything yet. Use `if`, `else if`, and `else` to choose what to render. Comparisons are functions, so write `eq`, `ne`, `lt`, `le`, `gt`, or `ge` before the two values, and combine conditions with `and`, `or`, and `not`:
+Most pages show something different depending on their data, such as a message for a customer who hasn't ordered anything yet. Use `if`, `else if`, and `else` to choose what to render:
 
 ```html
 {{if eq (len .Orders) 1}}
     <p>You have one order.</p>
-{{else if gt (len .Orders) 1}}
+{{else if .Orders}}
     <p>You have {{len .Orders}} orders.</p>
 {{else}}
     <p>You haven't ordered anything yet.</p>
 {{end}}
 ```
 
-An empty value counts as false, so `{{if .Orders}}` checks whether there are any orders, and `{{if .Notes}}` checks whether the notes aren't empty.
+Use `not` to negate a condition, as in `{{if not .User.Verified}}`.
 
 To render something only in one environment, such as an analytics script in production, compare the application's [environment](configuration.md) from `config`:
 
@@ -133,39 +211,102 @@ To render something only in one environment, such as an analytics script in prod
 {{end}}
 ```
 
+<a name="checking-values"></a>
+### Checking values
+
+A condition passes when its value isn't empty, so `{{if .Orders}}` checks whether there are any orders, and `{{if .Coupon}}` checks whether a `*Coupon` was set. These values count as empty:
+
+| Value | Empty when it's |
+| --- | --- |
+| A boolean | `false`. |
+| A number | `0`. |
+| A string | `""`. |
+| A slice or map | Without items, or nil. |
+| A pointer or interface | nil. |
+
+A struct is never empty, not even a zero `time.Time`. To check whether a time is set, call its `IsZero` method, as in `{{if not .ShippedAt.IsZero}}`, or store a nullable column as a `*time.Time`, which is nil when the column is `NULL`.
+
 <a name="loops"></a>
 ### Loops
 
-To render a list, loop over a slice, a map, or a number with `range`. Inside the loop, `.` is the current item, and `$` is still the view's data. You may name the index and the item, as in `$i, $user`, and add an `else` that renders when there's nothing to loop over:
+To render a list, loop over a slice, a map, or a number with `range`. Inside the loop, `.` is the current item, and `$` is still the view's data. You may name the item, as in `$user`, and add an `else` that renders when there's nothing to loop over:
 
 ```html
 <ul>
-    {{range $i, $user := .Users}}
-        <li class="{{if eq $i 0}}first{{end}}">{{$user.Name}} of {{$.Team.Name}}</li>
+    {{range $user := .Users}}
+        <li>{{$user.Name}} of {{$.Team.Name}}</li>
     {{else}}
         <li>No users yet.</li>
     {{end}}
 </ul>
 ```
 
+To loop over a map's keys and values together, name both. A map loops in the order of its keys, so the list comes out the same on every render:
+
+```html
+{{range $name, $score := .Scores}}
+    {{$name}}: {{$score}}
+{{end}}
+```
+
+You may skip an item with `{{continue}}`, or stop the loop early with `{{break}}`:
+
+```html
+{{range .Users}}
+    {{if not .Active}}{{continue}}{{end}}
+    {{if gt .Rank 10}}{{break}}{{end}}
+
+    <li>{{.Name}}</li>
+{{end}}
+```
+
+<a name="the-loop-index"></a>
+### The loop index
+
+When you name two variables for a slice, the first is the item's index, starting at 0. The index is empty only for the first item, so `{{if $i}}` writes a separator before every item except the first:
+
+```html
+{{range $i, $tag := .Tags}}{{if $i}}, {{end}}{{$tag}}{{end}}
+```
+
+To mark the first item, compare its index with `0`, as in `<li class="{{if eq $i 0}}first{{end}}">`.
+
 <a name="setting-variables"></a>
 ### Setting variables
 
-When you use a value more than once, such as an order total, assign it to a variable with `:=`. `with` sets `.` to one value for its body instead, and skips the body when that value is empty:
+When you use a value more than once, such as an order total, assign it to a variable with `:=`:
 
 ```html
-{{$total := orderTotal .Orders}}
+{{$total := sum "Total" .Orders}}
 <p>Total: {{$total}}</p>
+```
 
+To change a variable later, assign it with `=`. A variable you change inside a loop keeps its new value on the next item and after the loop, so a loop may remember the previous item. For example, this list of orders, sorted by status, shows a heading each time the status changes:
+
+```html
+{{$status := ""}}
+{{range .Orders}}
+    {{if ne .Status $status}}
+        <h2>{{title .Status}}</h2>
+        {{$status = .Status}}
+    {{end}}
+
+    <p>#{{.Number}}</p>
+{{end}}
+```
+
+`with` sets `.` to one value for its body instead, and skips the body when that value is empty:
+
+```html
 {{with .Coupon}}<p>Coupon {{.Code}} applied.</p>{{end}}
 ```
 
-`orderTotal` is a [function of your own](#functions-of-your-own). For more than a little logic, write a function, or work the value out in the handler and pass it in.
+For more than a little logic, write a [function of your own](#functions-of-your-own), or work the value out in the handler and pass it in.
 
 <a name="layouts"></a>
 ## Layouts
 
-Most pages share the same structure, such as a header, a navigation bar, and a footer. Repeating that markup in every view would mean editing every view to change it. Instead, write the structure once as a layout, and mark where each page's content goes with a `block`:
+Most pages in an application share the same outer structure, such as a header, a navigation bar, and a footer. Define that shared structure once in a layout, and mark each place a page fills with a `block`. The markup inside a block is its default content:
 
 ```html
 <!-- resources/views/layout.html -->
@@ -178,7 +319,10 @@ Most pages share the same structure, such as a header, a navigation bar, and a f
         {{vite "resources/css/app.css"}}
     </head>
     <body>
-        <nav><a href="/users">Users</a></nav>
+        {{block "sidebar" .}}
+            <nav><a href="/users">Users</a></nav>
+        {{end}}
+
         <main>
             {{block "content" .}}{{end}}
         </main>
@@ -186,7 +330,7 @@ Most pages share the same structure, such as a header, a navigation bar, and a f
 </html>
 ```
 
-Each page then renders the layout with `template`, and fills the layout's `content` block with `define`:
+Each page then renders the layout with `template`, and fills the blocks it needs with `define`:
 
 ```html
 <!-- resources/views/users/index.html -->
@@ -202,11 +346,15 @@ Each page then renders the layout with `template`, and fills the layout's `conte
 {{end}}
 ```
 
-Laravel parses each view together with the files it includes, so the `content` that `users.index` defines never shows up in another page. If a page doesn't define a block, the page keeps the layout's default content for that block.
+Any block a page doesn't define keeps the layout's default content, such as the sidebar above. Laravel parses each view together with the files it includes, so the `content` that `users.index` defines never shows up in another page. To replace the sidebar on one page, define that block too:
 
-`head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. The handler sets the title with `head.Merge(r, head.Head{Title: "Users"})`.
+```html
+{{define "sidebar"}}<p>Filter users by role.</p>{{end}}
+```
 
-A page may also set its own title by passing one to `head`, as in `{{head "Users"}}`. `head` writes its tags where you call it, so a call inside the page's `content` block would put the tags in the `<body>`. To let pages set the title, wrap the layout's `head` call in a block of its own:
+A page's block replaces the layout's default content entirely. To keep the default navigation and add to it, move the navigation into a view of its own and [include it](#including-views) from both the layout and the page.
+
+`head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. A page may also set its own title by passing one to `head`, as in `{{head "Users"}}`. `head` writes its tags where you call it, so a call inside the page's `content` block would put the tags in the `<body>`. To let pages set the title, wrap the layout's `head` call in a block of its own:
 
 ```html
 {{block "head" .}}{{head}}{{end}}
@@ -218,31 +366,7 @@ Then a page defines the `head` block, and may build the title from its data:
 {{define "head"}}{{head (print "Orders for " .Customer.Name)}}{{end}}
 ```
 
-A layout may extend another layout. For example, `resources/views/admin/layout.html` might render `layout` and define `content` as the admin menu followed by `{{block "admin" .}}{{end}}`. Each admin page then renders `admin.layout` and fills the `admin` block.
-
-<a name="named-slots"></a>
-### Named slots
-
-Sometimes you'll want a page to fill more than one place in a layout, such as a sidebar beside the content. Give each place its own `block`, and put the default content inside the block:
-
-```html
-<aside>
-    {{block "sidebar" .}}<nav><a href="/users">Users</a></nav>{{end}}
-</aside>
-<main>
-    {{block "content" .}}{{end}}
-</main>
-```
-
-A page defines only the blocks it needs to change, and the layout's defaults fill the others:
-
-```html
-{{template "layout" .}}
-
-{{define "sidebar"}}<p>Filter users by role.</p>{{end}}
-
-{{define "content"}}...{{end}}
-```
+A layout may extend another layout. For example, `resources/views/admin/layout.html` might render `layout` and define `content` as the admin menu followed by `{{block "admin" .}}{{end}}`. Each admin page then renders `admin.layout` and fills the `admin` block. Any block may also be rendered on its own as a [fragment](views.md#rendering-fragments), such as a form that htmx swaps in place.
 
 <a name="including-views"></a>
 ### Including views
@@ -260,6 +384,8 @@ Some markup repeats within a page, such as a card for each post in a list. To in
 ```html
 {{template "posts.card" (dict "Post" . "Compact" true)}}
 ```
+
+`template` takes the view's name as written in the view, not a value from your data. To choose a view at run time, such as a page of its own for some plans, choose the name in your handler. To learn how, check out the views guide's section on [determining if a view exists](views.md#determining-if-a-view-exists).
 
 <a name="components"></a>
 ## Components
@@ -290,7 +416,7 @@ A view can't write the card's content inside the `template` call. Instead, the p
 <a name="component-attributes"></a>
 ### Component attributes
 
-A component often needs to accept extra HTML attributes, such as a class or a `data-` attribute. Take the attributes as a map, and write them on the component's element with `merge`, which adds the component's defaults. A `class` or `style` that the page passes adds to the default, and any other attribute the page passes replaces the default:
+Reusable components often need to accept extra HTML attributes, such as a class or a `data-` attribute. Take the attributes as a map, and write them on the component's element with `merge`, which adds the component's defaults. A `class` or `style` that the page passes adds to the default, and any other attribute the page passes replaces the default:
 
 ```html
 <!-- resources/views/components/button.html -->
@@ -299,56 +425,29 @@ A component often needs to accept extra HTML attributes, such as a class or a `d
 ```
 
 ```html
-{{template "components.button" (dict "Label" "Ship order" "Attrs" (dict "type" "submit" "class" "mr-2" "data-order" .ID "disabled" (not .CanShip)))}}
+{{template "components.button" (dict
+    "Label" "Ship order"
+    "Attrs" (dict "type" "submit" "class" "mr-2" "data-order" .ID "disabled" (not .CanShip))
+)}}
 ```
 
 ```html
 <button class="btn mr-2" data-order="42" disabled type="submit">Ship order</button>
 ```
 
-A value of `true` writes the bare name, as in `disabled`, and `false` leaves the attribute out. `merge` escapes each attribute's value, as `{{...}}` does.
+`merge` escapes each attribute's value, as `{{...}}` does. A value of `true` writes the bare name, as in `disabled`, and `false` leaves the attribute out.
 
 <a name="laravels-helpers"></a>
 ## Laravel's helpers
 
-Laravel gives every view functions for the work most pages share, such as loading assets, linking to routes, and protecting forms. Each helper reads what it needs, such as the current request, from the render, so you don't pass the request along yourself:
+Laravel gives every view functions for the work most pages share, such as loading assets, generating URLs, rendering head metadata, protecting forms, and reading session data. Each helper reads what it needs, such as the current request, from the render, so you don't pass the request along yourself.
 
-| Helper | What it returns |
-| --- | --- |
-| `{{route "posts.show" "post" 7}}` | The URL to a named route, with its parameters as names and values |
-| `{{url "/about"}}` | The URL to a path |
-| `{{config.App.Name}}` | A value from the application's [configuration](configuration.md) |
-| `{{vendorAsset "inspire" "inspire.css"}}` | The URL of a [package's asset](packages.md#assets) |
-| `{{csrfField}}` | The hidden `_token` field for a form |
-| `{{csrfToken}}` | The CSRF token itself |
-| `{{methodField "PUT"}}` | The hidden `_method` field that makes a form's POST act as `PUT` |
-| `{{old "title"}}`, `{{old "title" .Post.Title}}` | The value the user submitted before a failed validation, or a default |
-| `{{selected "rating" 3 .Book.Rating}}` | Whether an option is the field's choice, from old input or the current value |
-| `{{checked "tags" "go" .Post.Tags}}` | Whether a checkbox or radio button is checked, from old input or the current value |
-| `{{error "title"}}` | The field's first validation error, or `""` |
-| `{{errors}}` | Every field's validation errors, in the order the form declares its fields |
-| `{{session "status"}}` | A value from the session, or nothing |
-| `{{shared "team"}}` | A value that a middleware [shared with every view](views.md#sharing-data-with-all-views), or nothing |
-| `{{user}}` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nothing for a guest |
-| `{{if auth}}`, `{{if guest}}` | Whether there's a logged-in user, or a guest |
-| `{{if can (updatePost .)}}`, `{{if cannot ...}}` | Whether the user may, or may not, do what an [ability](authorization.md) decides |
-| `{{template "pagination::links" .Posts}}` | A paginator's [page links](pagination.md#rendering-links-in-views) |
-| `{{head}}` | The page's title, description, and social tags, from its [head metadata](head.md) |
-| `{{vite "resources/js/app.tsx"}}` | The tags that load Vite entry points |
-| `{{viteReactRefresh}}` | React Fast Refresh, while Vite's development server runs |
-| `{{viteAsset "resources/images/logo.png"}}` | The URL of a file that [Vite](vite.md#in-views) versioned |
-| `{{cspNonce}}` | The request's [Content Security Policy nonce](vite.md#content-security-policy), for a script of your own |
-| `{{dict "Title" "Orders"}}`, `{{render "orders" .}}`, `{{merge ...}}` | A map, a block's HTML, and a component's attributes, for [components](#components) |
-| `{{json .Chart}}` | The value as JSON |
-
-Every helper works in views that `web.View` renders, and in views that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job or a command renders, has no request. There, these helpers fail the render: `csrfField`, `csrfToken`, `old`, `selected`, `checked`, `error`, `errors`, `session`, `auth`, `guest`, `can`, `cannot`, and `head`.
-
-The other helpers still work without a request. `user` returns nothing, `cspNonce` returns `""`, `route` and `url` build URLs that start with `APP_URL`, and `vite`, `viteAsset`, and `vendorAsset` need only the application.
+Every helper works in views that `web.View` renders, and in views that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job or a command renders, has no request. There, the helpers that read the request fail the render: `csrfField`, `csrfToken`, `old`, `selected`, `checked`, `error`, `errors`, `session`, `auth`, `guest`, `can`, `cannot`, and `head`. The other helpers still work: `user` returns nothing, `route` and `url` build URLs that start with `APP_URL`, and `vite`, `viteAsset`, and `vendorAsset` need only the application.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
 
-Your layout loads its scripts and styles through [Vite](vite.md). `vite` writes the `<script>` and `<link>` tags for your entry points, and `viteAsset` returns the URL of an image or font that Vite versioned:
+Your layout loads its scripts and styles through [Vite](vite.md). `vite` writes the `<script>` and `<link>` tags for your entry points, pointing to Vite's development server while it runs and to your production build otherwise. For React entry points, call `viteReactRefresh` before `vite`. `viteAsset` returns the URL of an image or font that Vite versioned:
 
 ```html
 <head>
@@ -358,7 +457,7 @@ Your layout loads its scripts and styles through [Vite](vite.md). `vite` writes 
 <img src="{{viteAsset "resources/images/logo.png"}}" alt="Acme">
 ```
 
-To learn how to run Vite, list your entry points, and choose the files `viteAsset` can find, check out the [asset bundling guide](vite.md).
+To learn how to run Vite, list your entry points, and give a script of your own the request's `cspNonce`, check out the [asset bundling guide](vite.md).
 
 <a name="urls"></a>
 ### URLs
@@ -370,27 +469,44 @@ Writing URLs by hand means editing every view when a route's path changes. Inste
 <a href="{{route "posts.index" "page" 2}}">Next page</a>
 ```
 
-If the route doesn't exist or a parameter is missing, the render fails, so a broken link shows up as an error in your tests rather than as a dead link on your site.
+If the route doesn't exist or a parameter is missing, the render fails, so a broken link shows up as an error in your tests rather than as a dead link on your site. To learn how to write those tests, check out the views guide's section on [testing views](views.md#testing-views).
 
-For a path that has no route name, such as a page that `route.View` registers, `url` builds the full URL, as in `{{url "/about"}}`.
+For a path that has no route name, such as a page that `route.View` registers, `url` builds the full URL, as in `{{url "/about"}}`. To link to an asset shipped by a [package](packages.md#assets), call `vendorAsset`, as in `{{vendorAsset "inspire" "inspire.css"}}`. To render a paginator's page links, include Laravel's `pagination::links` view, as in `{{template "pagination::links" .Posts}}`. To learn more, check out the pagination guide's section on [rendering links in views](pagination.md#rendering-links-in-views).
+
+<a name="head-metadata"></a>
+### Head metadata
+
+The `head` function renders the page's title, description, and social tags from its [head metadata](head.md). Call it inside your layout's `<head>` element:
+
+```html
+<head>
+    <meta charset="utf-8">
+    {{head}}
+</head>
+```
+
+Handlers customize a page's metadata with `head.Merge` before returning the view, as in `head.Merge(r, head.Head{Title: "Users"})`. To let a page set its title from inside a layout, check out the section on [layouts](#layouts).
 
 <a name="forms-and-csrf"></a>
 ### Forms and CSRF
 
-Each form that posts to your application must include the [CSRF](csrf.md) token, and `csrfField` writes the hidden field that holds it. HTML forms can only send `GET` and `POST`, so a form that updates or deletes a record also adds `methodField` with the method the route expects:
+Each form that posts to your application must include the [CSRF](csrf.md) token, and `csrfField` writes the hidden `_token` field that holds it. HTML forms can only send `GET` and `POST`, so a form that updates or deletes a record also adds `methodField` with the method the route expects:
 
 ```html
 <form method="POST" action="{{route "posts.update" "post" .ID}}">
     {{csrfField}}
     {{methodField "PUT"}}
-    ...
+
+    <!-- ... -->
 </form>
 ```
+
+`csrfToken` returns the CSRF token itself, for JavaScript that sends it in an `X-CSRF-TOKEN` header. To learn more about sending the CSRF token from JavaScript, check out the CSRF protection guide's section on [JavaScript and Inertia](csrf.md#javascript-and-inertia).
 
 <a name="validation-errors-and-old-input"></a>
 ### Validation errors and old input
 
-After a form fails [validation](validation.md), Laravel redirects the user back to the form. `error` returns a field's first message, and `old` returns what the user typed, so the page can show both:
+After a form fails [validation](validation.md), Laravel redirects the user back to the form. `error` returns a field's first message, or `""` when the field has none, and `old` returns what the user typed, so the page can show both:
 
 ```html
 <label for="title">Title</label>
@@ -413,7 +529,7 @@ Select menus and checkboxes need a little more, because each option decides on i
 
 ```html
 <select name="rating">
-    {{range $rating := 6}}
+    {{range $rating := seq 5}}
         <option value="{{$rating}}"{{if selected "rating" $rating $.Book.Rating}} selected{{end}}>{{$rating}}</option>
     {{end}}
 </select>
@@ -486,12 +602,14 @@ After a form saves, you'll often show a status message that the redirect [flashe
 {{with session "status"}}<div class="alert">{{.}}</div>{{end}}
 ```
 
-`csrfField`, `old`, `selected`, `checked`, `error`, and `session` need a session. On routes outside the `web` middleware group, they render or return nothing.
+`shared` reads a value that a middleware shared with every view, such as the team the user works in, as in `{{with shared "team"}}{{.Name}}{{end}}`. To learn how to share one, check out the views guide's section on [sharing data with all views](views.md#sharing-data-with-all-views).
+
+`csrfField`, `csrfToken`, `old`, `selected`, `checked`, `error`, and `session` need a session. On routes outside the `web` middleware group, they render or return nothing.
 
 <a name="formatting-values"></a>
 ## Formatting values
 
-Values often need formatting before they reach the page, such as a date in your customer's format or a name in title case. Laravel gives every view the formatting functions most pages need. A function that takes options takes the value last, so you may also pass the value through a pipeline with `|`, as in `{{.Price | round 2}}`:
+Values often need formatting before they reach the page, such as a date in your customer's format or a name in title case. Laravel gives every view the formatting functions most pages need. A function that takes options takes the value last, so you may also pass the value through a pipeline with `|`, and chain pipelines from left to right:
 
 ```html
 <tr>
@@ -500,6 +618,7 @@ Values often need formatting before they reach the page, such as a date in your 
     <td>{{date "Jan 2, 15:04" .PlacedAt}}</td>
     <td>{{forHumans .CreatedAt}}</td>
     <td>{{.Notes | default "No notes"}}</td>
+    <td>{{pluck "Email" .Users | join ", "}}</td>
 </tr>
 ```
 
@@ -518,7 +637,7 @@ Values often need formatting before they reach the page, such as a date in your 
 <a name="working-with-lists"></a>
 ### Working with lists
 
-A page often needs a list in a different shape than your handler loaded it, such as orders grouped by their status. `len`, `index`, and `slice` come with `html/template`, and Laravel adds these list functions to every view:
+A page often needs a list in a different shape than your handler loaded it, such as orders grouped by their status. Laravel adds these list functions to every view:
 
 | Function | Result |
 | --- | --- |
@@ -547,33 +666,10 @@ For example, this orders page groups the orders by their status and shows each g
 {{end}}
 ```
 
-<a name="more-formatting-functions"></a>
-### More formatting functions
-
-The `str`, `number`, and `date` packages have more functions than every view gets, such as `str.Limit` for shortening a description and `number.Cents` for showing an amount of money. To use one in your views, add it to `ViewFuncs` in `bootstrap/app.go`. A generic function needs its type in brackets, as in `number.Cents[int64]`:
-
-```go
-ViewFuncs: func(ctx context.Context) template.FuncMap {
-	return template.FuncMap{
-		"limit":  str.Limit,
-		"plural": str.Plural,
-		"cents":  number.Cents[int64],
-	}
-},
-```
-
-```html
-<td>{{limit .Description 60}}</td>
-<td>{{len .Items}} {{plural "item" (len .Items)}}</td>
-<td>{{cents .TotalCents "USD"}}</td>
-```
-
-To find the other functions you may add, such as `str.Excerpt`, `number.FileSize`, and `date.ForHumans`, check out the [strings and numbers guide](strings.md) and the [dates and time guide](time.md).
-
 <a name="functions-of-your-own"></a>
-## Functions of your own
+### Functions of your own
 
-Sometimes your views need a helper that only your application has, such as one that names an order's status for your customers. A helper is an ordinary Go function that you add to the `ViewFuncs` option in `bootstrap/app.go`. `ViewFuncs` receives `ctx`, the context of each render, so a function that needs the request or the application reads it from `ctx`, as Laravel's helpers do:
+When the built-in functions don't cover what you need, such as naming an order's status for your customers, add a function of your own to the `ViewFuncs` option in `bootstrap/app.go`. Each function is an ordinary Go function. `ViewFuncs` receives `ctx`, the context of each render, so a function that needs the request or the application reads it from `ctx`, as Laravel's helpers do:
 
 ```go
 // bootstrap/app.go
@@ -594,25 +690,53 @@ ViewFuncs: func(ctx context.Context) template.FuncMap {
 
 `daysLeft` reads the time from the application's clock with `date.Now(ctx)`, so [time travel](testing.md#time-travel) in a test moves it too.
 
-For a value rather than a function, such as the team the user works in, a middleware may share the value with every view instead. To learn how, check out the views guide's section on [sharing data with all views](views.md#sharing-data-with-all-views).
-
-If your function has the same name as one of Laravel's helpers, your views use your function instead.
-
-A view passes each value to a function as it is, without converting it. So a function that takes a `string` fails on a named string type, such as `type Status string`, with the error "wrong type for value; expected string". To accept such values, take `any` and format the value with `fmt.Sprint`, or take your own type:
+The `str`, `number`, and `date` packages have more functions than every view gets, such as `str.Limit` for shortening a description and `number.Cents` for showing an amount of money. You may add any of them to `ViewFuncs` as well. A generic function needs its type in brackets, as in `number.Cents[int64]`:
 
 ```go
-"title": func(value any) string { return str.Headline(fmt.Sprint(value)) },
+ViewFuncs: func(ctx context.Context) template.FuncMap {
+	return template.FuncMap{
+		"limit":  str.Limit,
+		"plural": str.Plural,
+		"cents":  number.Cents[int64],
+	}
+},
 ```
 
-<a name="catching-mistakes"></a>
-## Catching mistakes
+```html
+<td>{{limit .Description 60}}</td>
+<td>{{len .Items}} {{plural "item" (len .Items)}}</td>
+<td>{{cents .TotalCents "USD"}}</td>
+```
+
+To find the other functions you may add, such as `str.Excerpt`, `number.FileSize`, and `date.ForHumans`, check out the [strings and numbers guide](strings.md) and the [dates and time guide](time.md).
+
+A view passes each value to a function as it is, without converting it. So a function that takes a `string` fails on a named string type, such as `type Status string`, and the render stops with the error "wrong type for value; expected string". To accept such values, take `any` and format the value with `fmt.Sprint`, or take your own type:
+
+```go
+"headline": func(value any) string { return str.Headline(fmt.Sprint(value)) },
+```
+
+If your function has the same name as one of Laravel's helpers, your views use your function instead. A package may add functions for every view with `app.ViewFuncs`. To learn more, check out the package guide's section on [views](packages.md#views).
+
+<a name="whitespace-control"></a>
+## Whitespace control
+
+Adding `-` inside a tag's braces removes the whitespace, including newlines, on that side of the tag. Put a space between the `-` and the rest of the tag, because `{{-3}}` is the number -3:
+
+```html
+<ul>
+    {{- range .Items}}
+    <li>{{.}}</li>
+    {{- end}}
+</ul>
+```
+
+<a name="debugging-templates"></a>
+## Debugging templates
 
 Laravel parses every view when the application starts. A view that doesn't parse, or that calls a function no one defined, stops the application with an error that names the file.
 
-A misspelled field or view name, such as `{{.Titel}}`, parses fine and fails only when that line renders, with a `500` that names the view and the line. A mistake in a branch that rarely runs, such as inside `{{if .Refunded}}`, can wait a long time to show up. To catch it early, give each view a [test](views.md#testing-views) that renders each of its branches.
-
-<a name="dumping-values"></a>
-### Dumping values
+A misspelled field or view name, such as `{{.Titel}}`, parses fine and fails only when that line renders. The request then gets a `500` response, and the error names the view and the line. A mistake in a branch that rarely runs, such as inside `{{if .Refunded}}`, can wait a long time to show up. To catch it early, give each view a [test](views.md#testing-views) that renders each of its branches.
 
 When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax inside a `<pre>` element, and puts each field on a line of its own. For a pointer, `dump` shows the value it points to, so a nullable column reads `&"Pays by ACH"`, and `{{dump user}}` shows the logged-in user's fields:
 
@@ -632,13 +756,3 @@ When a view doesn't show what you expect, look at the data it has. `dump` render
 ```
 
 `dump` renders only in [debug mode](errors.md#debug-mode), so a `dump` call that you forget in a view never shows in production.
-
-<a name="what-isnt-supported"></a>
-## What isn't supported
-
-A few features that you might look for in a template language aren't available in views:
-
-- **Inline content for components.** A component can't wrap markup written in place. Write the content as a block, and pass it with `render`, as [Components](#components) shows.
-- **Views chosen at run time.** `template` takes a name written in the view, not a value, so a view can't pick a component from its data.
-- **Stacks and rendering once.** A view can't push content into a stack that a layout displays elsewhere, or render a script only the first time a component appears. Give the layout a [named slot](#named-slots) instead.
-- **Translations.** Laravel has no translation helper for views.

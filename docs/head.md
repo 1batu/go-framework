@@ -18,9 +18,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-When someone finds your blog post in a search result or shares it in a chat, the title, description, and image they see come from the page's `<head>`. Each page needs its own tags, and crawlers read only the first HTML response, so the tags must be there before any JavaScript runs. The `head` package builds these tags on the server, for [views](views.md) and [Inertia](inertia.md) pages alike.
+When someone finds one of your blog posts in a search result or shares a link to it in a chat, the title, description, and preview image they see come from the page's `<head>`. Because search crawlers and link previews read the first HTML response before any JavaScript runs, those tags need to be rendered on the server. The `head` package builds a page's head metadata on the server for both [views](views.md) and [Inertia](inertia.md) pages.
 
-You describe metadata with a `head.Head`. Your application sets defaults for every page, a route may add its own metadata, and a handler adds the metadata that depends on the request. For example, this handler gives each post's page the post's title, and tells social sites that the page is an article:
+You describe metadata with a `head.Head`. Your application sets defaults for every page, routes may add metadata that never changes, and handlers merge the metadata that depends on the request before returning a response. For example, this handler sets a post's title and description from its model's fields:
 
 ```go
 package posts
@@ -39,7 +39,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	head.Merge(r, head.Head{Title: post.Title, Type: "article"})
+	head.Merge(r, head.Head{Title: post.Title, Description: post.Summary})
 
 	return web.View("posts.show", post)
 }
@@ -48,36 +48,32 @@ func Show(r *web.Request) *web.Response {
 <a name="rendering-the-head"></a>
 ## Rendering the head
 
-In new applications, the Inertia root view already renders the head. If you write a layout for your own views, render the head there too.
+New applications already render head metadata in Inertia's root view. If you create a layout for your own views, render the head there as well.
 
 <a name="in-views"></a>
 ### In views
 
-Call `head` inside your layout's `<head>` element, after the tags that are the same on every page, such as `charset` and `viewport`:
+Call `head` inside your layout's `<head>` element, right after the tags that are the same on every page, such as `charset` and `viewport`:
 
 ```html
 <!-- resources/views/layout.html -->
 
-<!DOCTYPE html>
-<html lang="en">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        {{head}}
-        {{vite "resources/css/app.css"}}
-    </head>
-    <body>
-        {{block "content" .}}{{end}}
-    </body>
-</html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {{head}}
+    {{vite "resources/css/app.css"}}
+</head>
 ```
 
-The head renders with the view, so call `head.Merge` before your handler returns. A view may also pass a title to `head`, as in `{{head "Users"}}`. The title renders through the [title template](#titles), and Laravel uses it in place of any title your handler merged. To learn how a page sets that title from inside a layout, check out the templates guide's section on [layouts](templates.md#layouts).
+Because the head renders along with the view, call `head.Merge` before your handler returns. Load your stylesheets and scripts after `{{head}}` with [`vite`](templates.md#assets-with-vite).
+
+A view may also set its own title by passing one to `head`, as in `{{head "Users"}}`. Laravel renders that title through the [title template](#titles) and uses it in place of any title your handler merged. To learn how a page sets its title from inside a layout, check out the templates guide's section on [layouts](templates.md#layouts).
 
 <a name="in-inertia-pages"></a>
 ### In Inertia pages
 
-Inertia's [root view](inertia.md#the-root-view) renders the head with `{{.Head}}`. Each page also carries its tags in a `head` prop, so Inertia's client can update the document's head as the visitor navigates. New applications turn this on with the client's `serverHead` option in `resources/js/app.tsx`:
+Inertia's [root view](inertia.md#the-root-view) renders the head with `{{.Head}}` instead of `head`. Laravel also includes the page's tags in a `head` prop, so Inertia's client updates the document's head as users navigate between pages. New applications enable this with the `serverHead` option in `resources/js/app.tsx`:
 
 ```ts
 createInertiaApp({
@@ -86,16 +82,14 @@ createInertiaApp({
 });
 ```
 
-Leave out the client's `title` callback, because the server already renders your title through the [title template](#titles). Set the title, description, and social tags with `head.Merge`, and keep Inertia's `<Head>` component for tags the server doesn't render. If both set a `<title>`, the client's title replaces the server's once the page hydrates, while crawlers still read the server's title, so the two can disagree.
+Leave out Inertia's client-side `title` callback, because Laravel already applies your [title template](#titles) on the server. Set titles, descriptions, and social tags with `head.Merge`, and keep Inertia's `<Head>` component for tags the server doesn't render. If both set a `<title>`, the client replaces the server's title once the page hydrates, while crawlers still read the server's title.
 
-For the same reason, don't render React's own `<title>` element in a page component.
-
-A [partial reload](inertia.md#lazy-deferred-and-other-props), such as `router.reload({ only: ['reviews'] })`, leaves out the `head` prop, so the page keeps its head while some of its props change. Because Laravel sends the head as the `head` prop, a page prop or shared prop of your own named `head` fails the request with a `500`, so give yours another name.
+A [partial reload](inertia.md#lazy-deferred-and-other-props), such as `router.reload({ only: ['reviews'] })`, leaves out the `head` prop, so the page keeps its existing head tags while its other props refresh.
 
 <a name="setting-defaults"></a>
 ## Setting defaults
 
-Without any configuration, each page's title ends with your application's name, such as `About · Laravel`. Most sites also want a description, a canonical link, and social tags on every page. To set those defaults, give the `Head` option in `bootstrap/app.go` a `head.Config`:
+Out of the box, Laravel adds your application's name to every page title, such as `About · Laravel`. Most applications also want a default description, a canonical link, and social tags on every page. To set those defaults, give the `Head` option in `bootstrap/app.go` a `head.Config`:
 
 ```go
 package bootstrap
@@ -121,14 +115,14 @@ func Options() laravel.Options {
 }
 ```
 
-`head.CurrentURL()` links to the current page's URL without its query string, so `/posts?utm_source=news` and `/posts` share one canonical URL. To keep some query parameters, such as the page number of a list, name them, as in `head.CurrentURL("page")`. To link elsewhere, use `head.CanonicalURL("/posts/1")`.
+`head.CurrentURL()` renders a `<link rel="canonical">` tag for the current URL without its query string, so `/posts?utm_source=news` and `/posts` share one canonical URL. To keep specific query parameters, such as the page number of a list, name them, as in `head.CurrentURL("page")`. To point at a different URL altogether, use `head.CanonicalURL("/posts/1")`.
 
 <a name="titles"></a>
 ### Titles
 
-A page's title renders through the title template, where `%s` stands for the title. The template defaults to `%s · ` followed by your application's name, so a page titled `About` renders `About · Laravel`. A page without a title uses your application's name alone. A title in the defaults renders as written, without the template, and replaces the application's name on pages that set no title of their own.
+Page titles render through a title template, where `%s` is replaced by the page's title. By default, the template is `%s · ` followed by your application's name, so a page titled `About` renders `About · Laravel`. Pages without a title render your application's name alone, and a `Title` set in the defaults renders as written, without the template.
 
-To change the template for every page, set `TitleTemplate` in the defaults. A [route group](#metadata-for-routes) may set its own template, such as `"%s · Admin"` for an admin area, and a template of `"%s"` renders titles as written:
+To customize the template for every page or for a [route group](#metadata-for-routes), such as an admin area, set `TitleTemplate`. To render a single page's title as written, merge a template of `"%s"` along with the title:
 
 ```go
 Defaults: head.Head{
@@ -136,50 +130,71 @@ Defaults: head.Head{
 },
 ```
 
+```go
+head.Merge(r, head.Head{Title: "Laravel News: Every update in one place", TitleTemplate: "%s"})
+```
+
 <a name="error-pages"></a>
 ### Error pages
 
-Every error page gets its status's text as its title, such as `Not Found · Laravel`. Search engines shouldn't index error pages, and a missing page deserves a friendlier description. To set metadata for error pages, give `head.Config` an `Errors` function, which receives the response's status and returns the error page's metadata:
+By default, every error page uses its status's text as its title, such as `Not Found · Laravel`. Since search engines shouldn't index error pages, and a `404` page benefits from a clearer description, give `head.Config` an `Errors` function. Laravel calls it with the response's status, and it returns the error page's metadata:
 
 ```go
 Head: head.Config{
 	Errors: func(status int) head.Head {
 		if status == http.StatusNotFound {
-			return head.Head{Robots: "noindex", Description: "The page you're looking for could not be found."}
+			return head.Head{
+				Robots:      "noindex, follow",
+				Description: "The page you are looking for could not be found.",
+			}
 		}
 
-		return head.Head{Robots: "noindex"}
+		return head.Head{Robots: "noindex, follow"}
 	},
 },
 ```
 
-On an error page, Laravel uses the error metadata in place of the route's and the handler's. The error metadata applies to your [error views](views.md#error-pages) and to the [Inertia error page](inertia.md#error-pages). Error pages leave out the canonical link, unless the error metadata sets one.
+Error metadata overrides any route or handler metadata and applies to [error views](errors.md#error-pages) and the [Inertia error page](inertia.md#error-pages). If your [`Render` function](errors.md#rendering-errors) builds an error page of its own, call `head.ErrorPage(r, status)` before returning the response so that page gets the same metadata. Error pages leave out the canonical link unless your error metadata sets one.
 
 <a name="metadata-for-routes"></a>
 ## Metadata for routes
 
-Sometimes you know a page's metadata ahead of time, such as a contact page's title, or a robots rule for a whole admin area. Rather than set that metadata in a handler, attach a `head.Head` to the route or route group with `WithHead` in `routes/web.go`:
+When a page's metadata never changes, such as a contact page's title or a robots rule for an entire admin area, attach a `head.Head` directly to a route or route group with `WithHead` in `routes/web.go`:
 
 ```go
-route.View("/contact", "contact", nil).WithHead(head.Head{Title: "Contact Us", Description: "Get in touch."})
+package routes
 
-admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow", TitleTemplate: "%s · Admin"})
-admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
+import (
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/dashboard"
+)
+
+func Web(route *routing.Router, cfg *config.Config) {
+	route.View("/contact", "contact", nil).
+		WithHead(head.Head{Title: "Contact Us", Description: "Get in touch."})
+
+	admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow"})
+
+	admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
+}
 ```
 
-When a route and its group both set the same tag, such as the title, Laravel uses the route's value. When an inner group and an outer group set the same tag, Laravel uses the inner group's value. A handler can still change any tag for its own page by calling `head.Merge`.
+When nested groups or a route set the same tag, Laravel uses the most specific value: the route's metadata overrides its group's, and an inner group's metadata overrides an outer group's.
 
 <a name="metadata-for-a-page"></a>
 ## Metadata for a page
 
-Most metadata depends on the request, such as the title of the post being viewed. `head.Merge` adds metadata to the current request's page. Call `head.Merge` before the response renders, with `r` in a handler or a middleware, or with the `ctx` that a handler passes to a function of your own. You may call it more than once, and a later call's values replace an earlier call's. For example, this handler gives a post its social image, and hides unpublished posts from search engines:
+Most metadata depends on the current request, such as the title and image of a specific post. Call `head.Merge` in a handler or middleware before the response renders, passing `r`. A function your handler calls may also merge metadata by passing on the `ctx` it receives from the handler. You may call `head.Merge` multiple times during a request, and later calls override earlier ones.
+
+For example, this handler sets a post's Open Graph image from its `image_url` and `image_alt` columns, and hides unpublished drafts from search engines:
 
 ```go
 package posts
 
 import (
-	"fmt"
-
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
@@ -194,9 +209,11 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	head.Merge(r, head.Head{
-		Title:  post.Title,
-		Type:   "article",
-		Images: []head.Image{{URL: fmt.Sprintf("/images/posts/%d.jpg", post.ID), Alt: post.Title, Width: 1200, Height: 630}},
+		Title: post.Title,
+		Type:  "article",
+		Images: []head.Image{
+			{URL: post.ImageURL, Alt: post.ImageAlt, Width: 1200, Height: 630},
+		},
 	})
 
 	if post.PublishedAt == nil {
@@ -207,11 +224,11 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-When several handlers describe the same model, you may give the model a method that returns its `head.Head`, and pass the method's result to `head.Merge`:
+If several handlers describe the same model, you may give the model a method that returns its `head.Head`, next to the model's fields, and pass the method's result to `head.Merge` in your handler:
 
 ```go
 func (p Post) Head() head.Head {
-	return head.Head{Title: p.Title, Description: p.Summary, Type: "article"}
+	return head.Head{Title: p.Title, Description: p.Summary}
 }
 ```
 
@@ -222,21 +239,21 @@ head.Merge(r, post.Head())
 <a name="how-layers-combine"></a>
 ### How layers combine
 
-Laravel combines a page's metadata from these layers, from lowest priority to highest:
+Laravel merges metadata from six layers, from lowest priority to highest:
 
-1. Your application's name, used as the title when nothing else sets one.
-2. The defaults in `head.Config`.
-3. The metadata on the route's groups, followed by the metadata on the route itself.
-4. Each `head.Merge` call during the request, in the order you made them.
-5. The title that a view passes to `head`, as in `{{head "Users"}}`.
-6. On an error page, the status's text as the title, followed by the metadata from the `Errors` function.
+1. Your application's name, used as the fallback title.
+2. The defaults in `head.Config`, set in `bootstrap/app.go`.
+3. Metadata attached to route groups, followed by metadata attached directly to the route.
+4. Each `head.Merge` call made during the request, in the order called.
+5. The title a view passes to `head`, as in `{{head "Users"}}`.
+6. On error pages, the status's text as the title, followed by the metadata from the `Errors` function.
 
-For each field, Laravel uses the value from the highest layer that sets it, and keeps the lower layers' other fields. So a route's description stays in place when a handler sets only the title. A layer's `Images` replace the lower layers' images, so a post's hero image doesn't appear next to your site's default image. A `Meta` entry replaces a lower layer's entry with the same name, and a link replaces a lower layer's link with the same `Rel` and `Hreflang`. Other entries and links add to the ones below.
+For each field, such as `Title` or `Description`, the highest layer that sets it takes precedence, while lower layers keep their other fields. So a route's description stays in place when a handler only sets the title. `Meta` entries and `Links` are combined, unless a higher layer sets the same `Meta` name, or a link with the same `Rel` and `Hreflang`. A page's `Images` replace those from the lower layers, so a post's photo isn't rendered alongside your site's default social image.
 
 <a name="open-graph-and-twitter"></a>
 ## Open Graph and Twitter
 
-When someone shares a link, the site that shows the preview reads the page's Open Graph and Twitter tags. For example, with the [defaults set earlier](#setting-defaults), suppose the handler for `/posts/1` makes this call:
+When someone shares a link on social media or in a chat app, the link preview reads the page's Open Graph and Twitter Card tags. With the [defaults set earlier](#setting-defaults), calling `head.Merge` in the `/posts/1` handler:
 
 ```go
 head.Merge(r, head.Head{
@@ -246,7 +263,7 @@ head.Merge(r, head.Head{
 })
 ```
 
-The page's head then has these tags:
+produces the following tags in the document's `<head>`:
 
 ```html
 <title>Introducing head metadata · Laravel</title>
@@ -265,18 +282,20 @@ The page's head then has these tags:
 <meta name="twitter:image:alt" content="Introducing head metadata">
 ```
 
-Once a page has an Open Graph field, such as `Type`, `og:title` and `og:description` come from the page's title and description. Once the page has a `TwitterCard`, the Twitter tags come from the Open Graph tags, so you rarely set a value twice. To give social sites different text, set the tag in `Meta`, and the Twitter tags follow it:
+Once a page has any Open Graph field, such as `Type`, `og:title` and `og:description` fall back to the page's title and description. Similarly, once a page has a `TwitterCard`, the Twitter tags fall back to the Open Graph values. To give social sites different text, set the tag in `Meta`. A `Meta` entry always takes precedence over these fallbacks, and the Twitter tags follow an `og:title` or `og:description` you set:
 
 ```go
 head.Merge(r, head.Head{Meta: map[string]string{"og:title": "Read this first"}})
 ```
 
-Laravel turns an image path, such as `/images/social.jpg`, into a full URL, because crawlers need one.
+Relative image paths such as `/images/social.jpg` are expanded to absolute URLs, since social crawlers require full URLs.
 
 <a name="other-tags"></a>
 ## Other tags
 
-If a page needs another `<meta>` tag that changes from page to page, such as an article's author, add the tag to `Meta` by name. Open Graph names, such as `og:locale` and `article:author`, render with a `property` attribute, and other names render with a `name` attribute:
+Browsers also read `<head>` for favicons, theme colors, resource preloads, and feeds. Because those tags are usually the same on every page, write them as plain HTML in your layout or Inertia root view, as `resources/views/app.html` does for its favicon in new applications.
+
+For any other `<meta>` tag that changes from page to page, such as an article's author, add the tag to `Meta` by name. Open Graph names, such as `og:locale` and `article:author`, render with a `property` attribute, and other names render with a `name` attribute:
 
 ```go
 head.Merge(r, head.Head{Meta: map[string]string{
@@ -285,24 +304,53 @@ head.Merge(r, head.Head{Meta: map[string]string{
 }})
 ```
 
-`Links` adds `<link>` tags, such as links to the page in other languages, or to the previous and next pages of a list. On a list, also use `head.CurrentURL("page")`, so each page of the list keeps its `?page=` parameter in its canonical URL:
+`Links` adds `<link>` tags, such as a link to the page in another language:
 
 ```go
-head.Merge(r, head.Head{
-	Canonical: head.CurrentURL("page"),
-	Links: []head.Link{
-		{Rel: "alternate", Href: "/fr/posts", Hreflang: "fr"},
-		{Rel: "next", Href: "/posts?page=3"},
-	},
-})
+head.Merge(r, head.Head{Links: []head.Link{
+	{Rel: "alternate", Href: "/fr/posts", Hreflang: "fr"},
+}})
 ```
 
-Tags that are the same on every page, such as your icons, theme color, and font preloads, belong in your layout or root view as plain HTML, as `resources/views/app.html` does for its favicon in new applications.
+On paginated pages, you may add `<link rel="prev">` and `<link rel="next">` tags from the paginator's `PreviousPageURL` and `NextPageURL`, paired with `head.CurrentURL("page")` so each page keeps its `?page=` parameter in its canonical URL:
+
+```go
+package posts
+
+import (
+	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Index(r *web.Request) *web.Response {
+	posts, err := model.Query[models.Post]().Latest("published_at").Paginate(r, r.Page(15))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	page := head.Head{Canonical: head.CurrentURL("page")}
+
+	if prev := posts.PreviousPageURL(); prev != "" {
+		page.Links = append(page.Links, head.Link{Rel: "prev", Href: prev})
+	}
+
+	if next := posts.NextPageURL(); next != "" {
+		page.Links = append(page.Links, head.Link{Rel: "next", Href: next})
+	}
+
+	head.Merge(r, page)
+
+	return web.View("posts.index", posts)
+}
+```
 
 <a name="structured-data"></a>
 ## Structured data
 
-Search engines read JSON-LD structured data to show rich results, such as a product's price and stock next to its search listing, or a page's breadcrumbs in place of its URL. Add the data to a page's `Schemas`, and each schema renders as a `<script type="application/ld+json">` tag in the head. The `head/jsonld` package has types for `Article`, `BlogPosting`, `Product`, `Offer`, `Brand`, `Breadcrumbs`, `FAQ`, `Organization`, `Person`, `WebPage`, and `WebSite`:
+Search engines read JSON-LD structured data to display rich results, such as a product's price and stock status next to its search listing. Add the data to a page's `Schemas`, and each schema renders as a `<script type="application/ld+json">` tag. The `head/jsonld` package includes types for `Article`, `BlogPosting`, `Product`, `Offer`, `Brand`, `Breadcrumbs`, `FAQ`, `Organization`, `Person`, `WebPage`, and `WebSite`:
 
 ```go
 package products
@@ -326,8 +374,12 @@ func Show(r *web.Request) *web.Response {
 		Title: product.Name,
 		Schemas: []head.Schema{
 			jsonld.Product{
-				Name:   product.Name,
-				Offers: &jsonld.Offer{Price: product.Price.String(), Currency: "USD", Availability: jsonld.InStock},
+				Name: product.Name,
+				Offers: &jsonld.Offer{
+					Price:        product.Price,
+					Currency:     "USD",
+					Availability: jsonld.InStock,
+				},
 			},
 			jsonld.Breadcrumbs{
 				{Name: "Home", URL: "https://example.com"},
@@ -340,9 +392,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A layer's schemas add to the lower layers' schemas, so you may describe your site once with a `jsonld.WebSite` in the [defaults](#setting-defaults), and each page adds its own.
+Unlike other fields, a layer's schemas add to the lower layers' schemas, so you may describe your site once with a `jsonld.WebSite` in the [defaults](#setting-defaults) while each page adds its own.
 
-For another schema.org type, use a `jsonld.Thing` with the type under `@type`, such as `jsonld.Thing{"@type": "Recipe", "name": "Pancakes"}`. If you use a type in several places, give a struct of your own a `SchemaType` method instead:
+For any other schema.org type, use a `jsonld.Thing` with the type under `@type`, such as `jsonld.Thing{"@type": "Recipe", "name": "Pancakes"}`. If you reuse a custom schema type across your application, give a struct of your own a `SchemaType` method:
 
 ```go
 type JobPosting struct {
@@ -353,12 +405,12 @@ type JobPosting struct {
 func (JobPosting) SchemaType() string { return "JobPosting" }
 ```
 
-Leave empty fields out with `omitzero`, as `Location` does, rather than sending an empty string. A schema with an empty or null value fails the page with a `500` that names the value's path, so a product without a price doesn't reach search engines as a broken listing.
+Omit empty fields with `omitzero`, as `Location` does, rather than sending empty strings or `nil`. A schema containing an empty value fails the page with a `500`, and in [debug mode](errors.md#debug-mode) the error page names the empty value's path.
 
 <a name="testing-the-head"></a>
 ## Testing the head
 
-In your [HTTP tests](testing.md), you may check a page's title, tags, and links. The head assertions read the `<head>` of an HTML response, or the `head` prop of an Inertia visit, so one test works for views and Inertia pages alike:
+In your [HTTP tests](testing.md), the head assertions inspect either the `<head>` of an HTML response or the `head` prop of an Inertia page, so the same assertions work for views and Inertia pages:
 
 ```go
 package feature_test
@@ -382,7 +434,19 @@ func TestPostPagesHaveSocialTags(t *testing.T) {
 
 | Assertion | What it checks |
 | --- | --- |
-| `AssertTitle(text)` | That the head has one `<title>`, with this text. |
-| `AssertMeta(name, content)` | That the `<meta>` tag with this `name` or `property` has this content. |
-| `AssertMetaMissing(name)` | That the head has no `<meta>` tag with this `name` or `property`. |
-| `AssertLink(rel, href)` | That a `<link>` tag has this `rel` and URL. |
+| `AssertTitle(text)` | That the head contains a single `<title>` with the given text. |
+| `AssertMeta(name, content)` | That a `<meta>` tag with the given `name` or `property` has the expected content. |
+| `AssertMetaMissing(name)` | That the head has no `<meta>` tag with the given `name` or `property`, such as `robots`. |
+| `AssertLink(rel, href)` | That a `<link>` tag has the given `rel` and URL. |
+| `AssertLinkMissing(rel)` | That the head has no `<link>` tag with the given `rel`, such as `canonical` on an error page. |
+| `AssertSchema(type)` | That a JSON-LD schema has the given `@type`, such as `Product`. |
+
+To verify that a [partial reload](inertia.md#testing-partial-reloads) leaves out the `head` prop, reload the page and assert `AssertPropMissing("head")`:
+
+```go
+func TestReviewsReloadWithoutTheHead(t *testing.T) {
+	client := tests.New(t)
+
+	client.Get("/products/1").ReloadOnly("reviews").AssertPropMissing("head")
+}
+```

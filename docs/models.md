@@ -4,17 +4,21 @@
 - [Declaring models](#declaring-models)
     - [Table and column names](#table-and-column-names)
     - [Primary keys](#primary-keys)
-    - [Timestamps](#timestamps)
+    - [Defining fields](#defining-fields)
     - [Database defaults](#database-defaults)
+    - [Timestamps](#timestamps)
+    - [Enum columns](#enum-columns)
     - [JSON columns](#json-columns)
     - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
-    - [Subqueries](#subqueries)
-    - [Column names are checked](#column-names-are-checked)
-    - [Comparing models](#comparing-models)
-    - [Ordering results](#ordering-results)
+    - [Filtering models](#filtering-models)
+    - [Aggregates](#aggregates)
+    - [Comparing with subqueries](#comparing-with-subqueries)
+    - [Paginating results](#paginating-results)
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
+    - [Ordering results](#ordering-results)
+    - [Comparing models](#comparing-models)
 - [Finding a model from a route](#finding-a-model-from-a-route)
     - [Customizing the key](#customizing-the-key)
     - [Nested models](#nested-models)
@@ -25,8 +29,10 @@
     - [Upserts](#upserts)
     - [Replicating models](#replicating-models)
 - [Updating models](#updating-models)
+    - [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends)
     - [Saving every column](#saving-every-column)
     - [Incrementing a column](#incrementing-a-column)
+    - [Updating many rows](#updating-many-rows)
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Models in transactions](#models-in-transactions)
@@ -34,7 +40,7 @@
 - [Hooks](#hooks)
 - [Events](#events)
     - [Muting events](#muting-events)
-    - [Which writes run hooks and events](#which-writes-run-hooks)
+    - [Which writes run hooks and events](#which-writes-run-hooks-and-events)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -95,9 +101,9 @@ func Index(r *web.Request) *web.Response {
 <a name="declaring-models"></a>
 ## Declaring models
 
-Each column of a model's table becomes a field whose type is one you already use in Go. A field may be any type that `database/sql` reads and writes: integers, floats, `bool`, `string`, `[]byte`, `time.Time`, a pointer to one of them for a nullable column, and [a type of your own](database.md#json-columns-and-types-of-your-own) that implements `sql.Scanner` and `driver.Valuer`. A [`db.JSON`](database.md#json-columns-and-types-of-your-own) field, such as `db.JSON[[]string]`, holds a `json` column's value as the Go type you name. A field may also be a [`crypt.Encrypted`](encryption.md#encrypting-model-columns), such as `crypt.Encrypted[string]`, for a column that the database stores encrypted. An embedded struct adds its fields as columns, so several models can share a set of columns.
+A model is a struct with an `ID` field and a field for each [column](#defining-fields). Each field's Go type decides how its column is read and written, and a nullable column's field is a pointer, which is `nil` for NULL.
 
-A model encodes every field when you return it as JSON. Tag a field that must stay on the server `json:"-"`, such as a password hash or an encrypted token. An `Encrypted` field without the tag makes the model fail to encode, so the secret doesn't reach the browser.
+A model encodes every field under its `json` tag when you return it as JSON. To control which fields appear in JSON and Inertia responses, check out [Serializing models](#serializing-models).
 
 <a name="table-and-column-names"></a>
 ### Table and column names
@@ -129,12 +135,59 @@ func (Person) TableName() string {
 
 A model's key is its `ID` field, which is usually an `int64` that the database assigns, such as from an auto-incrementing column. When you [create a model](#creating-models) with a zero ID, the database assigns one and `Create` sets the field.
 
-The key may be a `string` instead, or a type of your own, such as a UUID type. Then set the ID before you create the model. A key type that implements `encoding.TextUnmarshaler` lets [`model.FromRoute`](#finding-a-model-from-a-route) parse it from a route parameter.
+The key may be a `string` instead, or a type of your own, such as a `uuid.UUID`. Then set the ID before you create the model, such as with `uuid.NewV7()`. A key type that implements `encoding.TextUnmarshaler` lets [`model.FromRoute`](#finding-a-model-from-a-route) parse it from a route parameter.
 
-<a name="timestamps"></a>
-### Timestamps
+<a name="defining-fields"></a>
+### Defining fields
 
-When a model has `CreatedAt` and `UpdatedAt` fields, `model.Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`. If you set a timestamp before you create the model, Laravel keeps your value, so an import can keep each row's original times.
+Each field of a model struct holds one column of its table. For example, an `Invoice` model might combine text, exact decimals, a calendar date, an IP address, and timestamps:
+
+```go
+// models/invoice.go
+package models
+
+import (
+	"net/netip"
+	"time"
+	"uuid"
+
+	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/numeric"
+)
+
+type Invoice struct {
+	ID         uuid.UUID       `json:"id"`
+	Number     string          `json:"number"`
+	Subtotal   numeric.Decimal `json:"subtotal"`
+	Paid       bool            `json:"paid" db:",default"`
+	DueOn      *date.Date      `json:"due_on"`
+	BilledFrom *netip.Addr     `json:"billed_from"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+}
+```
+
+Laravel reads and writes the following field types, and a pointer to any of them for a nullable column:
+
+| Go type | Import | Column kind |
+| --- | --- | --- |
+| `int64`, `int32`, and the other integer types | Built in | Integers |
+| `float32`, `float64` | Built in | Floating-point numbers |
+| `numeric.Decimal` | `github.com/laravel/go-framework/numeric` | Exact [decimals](database.md#dates-times-and-decimals), such as money |
+| `bool` | Built in | Booleans |
+| `string`, or a string type of your own | Built in | Text, and [enums](#enum-columns) |
+| `[]byte` | Built in | Binary |
+| `time.Time` | `time` | Timestamps |
+| `date.Date` | `github.com/laravel/go-framework/date` | Calendar dates |
+| `uuid.UUID` | `uuid` | [UUIDs](database.md#enums-uuids-and-ip-addresses) |
+| `netip.Addr` | `net/netip` | [IP addresses](database.md#enums-uuids-and-ip-addresses) |
+| `db.JSON[T]` | `github.com/laravel/go-framework/db` | [JSON columns](#json-columns) |
+| `db.Vector` | `github.com/laravel/go-framework/db` | Vector embeddings, for [similarity search](queries.md#vector-similarity) |
+| `crypt.Encrypted[T]` | `github.com/laravel/go-framework/crypt` | [Encrypted columns](encryption.md#encrypting-model-columns) |
+
+A field may also be [a type of your own](database.md#json-columns-and-types-of-your-own) with `Value` and `Scan` methods, which are the standard library's `driver.Valuer` and `sql.Scanner` interfaces.
+
+When several models share columns, such as `CreatedAt` and `UpdatedAt`, you may declare those fields in a struct of their own and embed the struct in each model. The embedded struct's fields map to columns as if the model declared them.
 
 <a name="database-defaults"></a>
 ### Database defaults
@@ -155,6 +208,38 @@ type Order struct {
 When you set the field, such as `Order{Status: "paid"}`, `model.Create` writes your value. The tag may follow a column name, as in `db:"state,default"`.
 
 `model.Create` can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When you need to write the zero value, such as an inactive account when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
+
+<a name="timestamps"></a>
+### Timestamps
+
+When a model has `CreatedAt` and `UpdatedAt` fields, `model.Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`, to match the columns of [`table.Timestamps()`](schema.md#column-types). If you set a timestamp before you create the model, Laravel keeps your value, which is useful when you import rows that should keep their original times.
+
+Model writes and the `Update`, `Increment`, and `Decrement` methods of a model query maintain `updated_at` too. Raw [`db.Table`](queries.md) queries don't set timestamps, so set them yourself when you need them.
+
+<a name="enum-columns"></a>
+### Enum columns
+
+Many columns hold one of a few fixed values, such as a customer's plan. Declare a string type with a constant for each value, and give the model a field of that type. A string type reads and writes as the text it holds, so it needs no methods of its own:
+
+```go
+// models/customer.go
+package models
+
+type Plan string
+
+const (
+	Free Plan = "free"
+	Pro  Plan = "pro"
+)
+
+type Customer struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+	Plan  Plan   `json:"plan"`
+}
+```
+
+You compare and write the field with its constants, such as `Where("plan", "=", models.Pro)` and `db.Values{"plan": models.Pro}`. To store a value that carries data of its own, such as a plan with a seat count, use a [JSON column](#json-columns) instead.
 
 <a name="json-columns"></a>
 ### JSON columns
@@ -229,93 +314,122 @@ A model returned as JSON holds the value as an object, such as `"total": {"amoun
 <a name="retrieving-models"></a>
 ## Retrieving models
 
-Once you've declared a model and created its table, you may retrieve its rows. Start a query with `model.Query`, whose type argument is the model. The [query builder's](queries.md) clauses that filter or order rows, such as `Where`, `WhereIn`, and `Join`, work on a model query as they do on a `db.Table` query. The query doesn't touch the database until you call one of these methods, which run the query and return its rows in different shapes:
-
-| Method | Returns |
-| --- | --- |
-| `Get(ctx)` | `[]Post` |
-| `First(ctx)` | `Post`, or a `*db.NotFoundError` when no post matches |
-| `Find(ctx, key)` | `Post` whose ID is `key`, or a `*db.NotFoundError` |
-| `Sole(ctx)` | `Post`, or an error unless exactly one post matches |
-| `Count(ctx)` | `int` |
-| `CountDistinct(ctx, column)` | `int`, the number of different values in the column |
-| `Exists(ctx)` | `bool` |
-| `Pluck[V](ctx, column)` | `[]V`, one column of each post |
-| `Value[V](ctx, column)` | `V`, one column of the first post, or a `*db.NotFoundError` |
-| `Sum[V](ctx, column)` | `V`, the column's total, which is 0 when no post matches |
-| `Avg[V](ctx, column)`, `Min[V]`, `Max[V]` | `V`, the column's average, smallest, or largest value |
-
-A `*db.NotFoundError` responds with a 404. A handler passes the error to `web.Fail` like any other error and needs no check of its own:
+Once you've declared a model and created its table, you may retrieve its rows. Start a query with `model.Query`, whose type argument is the model, and finish it with `Get`, which returns every row as a `[]models.Post`:
 
 ```go
-post, err := model.Query[models.Post]().Where("title", "=", "Hello").First(r)
-if err != nil {
-	return web.Fail(err) // a 404 when no post has the title
+posts, err := model.Query[models.Post]().Get(r)
+```
+
+To filter, order, or limit the rows, add clauses before `Get`. A model query takes the [query builder's](queries.md) clauses, such as `Where`, `WhereNotNull`, `Latest`, and `Limit`, and doesn't touch the database until you call a method like `Get`:
+
+```go
+posts, err := model.Query[models.Post]().
+	WhereNotNull("published_at").
+	Latest("published_at").
+	Limit(10).
+	Get(r)
+```
+
+To retrieve a single model by its ID, pass the ID to `model.Find`. When no row has the ID, `Find` returns a `*db.NotFoundError`, which responds with a 404. A handler passes that error to `web.Fail`, as it does every other error, and needs no check of its own:
+
+```go
+package posts
+
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	// Responds with a 404 if no post has this ID...
+	post, err := model.Find[models.Post](r, r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(post)
 }
 ```
 
-To handle a missing row yourself, such as in code that skips a post someone deleted, check `errors.Is(err, sql.ErrNoRows)`, which matches a `*db.NotFoundError`.
+When a model's ID comes from a route parameter like this, you'll usually let [`model.FromRoute`](#finding-a-model-from-a-route) find the model, which also responds with a 404 for a parameter that doesn't parse, such as `/posts/hello`. To handle a missing row yourself, such as in code that skips a post someone deleted, check `errors.Is(err, sql.ErrNoRows)`, which matches a `*db.NotFoundError`.
 
-To read several models by their IDs in one query, such as the posts a user picked in a form, pass the IDs to `FindMany`. It returns the models it finds, in the query's order, and skips an ID with no row:
+To retrieve several models by their IDs in one query, such as the posts a user picked in a form, pass the IDs to `FindMany`. It returns the models it finds, in the query's order, and skips an ID with no row:
 
 ```go
 posts, err := model.Query[models.Post]().OrderBy("title").FindMany(r, form.PostIDs)
+```
+
+To retrieve the first model that matches a query, call `First`. Like `Find`, `First` returns a `*db.NotFoundError` when no row matches. When the query should match exactly one row, such as a user's single active subscription, call `Sole` instead, which also returns a `*db.MultipleRowsError` when more than one row matches:
+
+```go
+post, err := model.Query[models.Post]().
+	Where("votes", ">", 100).
+	Latest("published_at").
+	First(r)
+
+post, err = model.Query[models.Post]().Where("slug", "=", slug).Sole(r)
 ```
 
 When you already hold some models and need their IDs, such as to find the posts of a page of users, pass the models to `model.Keys`, which returns the IDs in order:
 
 ```go
 users, err := model.Query[models.User]().OrderBy("name").Limit(10).Get(r)
-// ...
+if err != nil {
+	return web.Fail(err)
+}
+
 posts, err := model.Query[models.Post]().WhereIn("user_id", model.Keys(users)).Get(r)
 ```
 
-`Pluck`, `Value`, and the aggregates take the type of the column's values as a type argument, because Go can't infer the type from the column's name:
+To retrieve one column's values without reading whole models, call `Pluck`, which returns a slice, or `Value`, which returns the first row's value. Both take the column's Go type as a type argument, because Go can't infer the type from the column's name:
 
 ```go
 titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r, "title")
-votes, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Sum[int64](r, "votes")
+
+title, err := model.Query[models.Post]().Where("id", "=", 1).Value[string](r, "title")
 ```
 
-When no post matches, the database returns NULL for an average, a smallest value, or a largest value. If no post may match, ask for a pointer, such as `Avg[*float64]`, which is then `nil`.
+> [!NOTE]
+> A model query reads every column, so its rows fill the whole struct. To include values computed from related rows, such as each post's number of comments, use [`WithCount` and the other relationship aggregates](model-relationships.md#counting-related-models). To read only some of the columns into another struct, start with [`db.Table`](queries.md#retrieving-rows) instead.
 
-A model query reads every column, so its rows fill the whole struct. To read only some of the columns, total rows by group, or map rows into another type, start with [`db.Table`](queries.md) instead. To filter by another model's rows, use that model's query as a [subquery](#subqueries).
+<a name="filtering-models"></a>
+### Filtering models
 
-Sometimes one list combines two sets of posts, such as the popular posts and the drafts. `Union` adds a second model query's rows to the first. Call `Latest` or `OrderBy` after the union, so the order applies to all of the posts together:
+`Where` takes a column, an operator, and a value, and keeps the models where the comparison is true. Each clause you add narrows the results further:
 
 ```go
 posts, err := model.Query[models.Post]().
-	Where("votes", ">", 100).
-	Union(model.Query[models.Post]().WhereNull("published_at")).
-	Latest("id").
+	Where("user_id", "=", user.ID).
+	Where("votes", ">=", 10).
+	WhereNotNull("published_at").
 	Get(r)
 ```
 
-A model query is a value, like a `db.Table` query. Each clause returns a new query and leaves the one you call it on unchanged, so you may keep a query in a variable and build several queries from it.
+A model query has the query builder's other conditions too. Here are the ones you'll use most often:
 
-<a name="subqueries"></a>
-### Subqueries
+| Method | Keeps the models whose column |
+| --- | --- |
+| `Where(column, operator, value)` | Compares true with `value`, using `=`, `<>`, `<`, `<=`, `>`, `>=`, `like`, or `not like` |
+| `WhereIn(column, values)`, `WhereNotIn` | Is, or isn't, in a slice or a [subquery](#comparing-with-subqueries). An empty slice matches no models |
+| `WhereBetween(column, low, high)` | Is between the two values |
+| `WhereNull(column)`, `WhereNotNull` | Is, or isn't, NULL |
+| `WhereLike(column, pattern, caseSensitive)` | Matches a `like` pattern, ignoring case or not on every database |
+| `WhereColumn(first, operator, second)` | Compares true with another column of the same row |
+| `WherePast(column)`, `WhereFuture` | Is before, or after, the current time |
+| `WhereToday(column)`, `WhereBeforeToday`, `WhereAfterToday` | Has a date that's today, before today, or after today, in UTC |
 
-A filter sometimes depends on another model's rows, such as the posts by users who are banned. `Select` turns a model query into a subquery that reads the columns you name, which `WhereIn`, `WhereExists`, and the other [subquery clauses](queries.md#subqueries-and-exists) of a model query or a `db.Table` query take:
-
-```go
-banned := model.Query[models.User]().Where("banned", "=", true).Select("id")
-
-posts, err := model.Query[models.Post]().WhereIn("user_id", banned).Get(r)
-```
-
-The subquery runs inside the outer query as part of one statement, so the users never load into your application. `Select` [checks its columns](#column-names-are-checked) against the model's fields, as every other clause does.
-
-A comparison takes a subquery too, when the subquery reads one value. For example, to list the posts with more votes than the site's average, pass `Where` a `db.Table` query that selects the average:
+`OrWhere` joins a condition to the ones before it with `or`. To put conditions in parentheses, pass a function to `WhereGroup`. For example, this query keeps the published posts that are popular or that the current user wrote:
 
 ```go
-average := db.Table("posts").SelectRaw("avg(votes)")
-
-popular, err := model.Query[models.Post]().Where("votes", ">", average).Get(r)
+posts, err := model.Query[models.Post]().
+	WhereNotNull("published_at").
+	WhereGroup(func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.Where("votes", ">", 100).OrWhere("user_id", "=", user.ID)
+	}).
+	Get(r)
 ```
-
-<a name="column-names-are-checked"></a>
-### Column names are checked
 
 A clause names its columns as strings, such as `"votes"`, so a typo would otherwise reach the database. A model query checks each column against the model's fields when you add the clause, and panics when the model has no such column:
 
@@ -334,56 +448,64 @@ posts, err := model.Query[models.Post]().
 	Get(r)
 ```
 
-The check skips raw SQL, such as `WhereRaw("extract(dow from created_at) = 1")`.
-
-<a name="comparing-models"></a>
-### Comparing models
-
-Sometimes you hold two models and need to know whether they're the same row, such as whether a comment's author also wrote the post. `model.Is` takes two pointers to models. A loaded `belongs_to` or `has_one` [relationship](model-relationships.md) field is already a pointer, so you may pass the field directly:
-
-```go
-post, err := model.Query[models.Post]().With("user", "comments.user").Find(r, r.PathValue("post"))
-if err != nil {
-	return web.Fail(err)
-}
-
-for _, comment := range post.Comments {
-	fromAuthor := model.Is(comment.User, post.User)
-	// ...
-}
-```
-
-`Is` compares the models' IDs and ignores their other fields, so a model you changed in memory still matches the row you read. `Is` returns false when either pointer is nil or either model has a zero ID. To check a model's values, as a test does, compare the structs with `==` or `cmp.Diff` instead.
-
-<a name="ordering-results"></a>
-### Ordering results
-
-A list page usually shows its rows in a set order, such as the most popular posts first. `OrderBy` sorts by a column, smallest first, and `OrderByDesc` sorts largest first. Each later order sorts the rows that the earlier ones leave tied:
+When you need a condition that the clauses don't have, write it in SQL with `WhereRaw`. The column check skips raw SQL:
 
 ```go
 posts, err := model.Query[models.Post]().
-	OrderByDesc("votes").
-	OrderBy("title").
+	Where("votes", ">", 100).
+	WhereRaw("extract(dow from created_at) = ?", 1).
 	Get(r)
 ```
 
-To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sorts the other way:
+A model query is a value, like a `db.Table` query. Each clause returns a new query and leaves the one you call it on unchanged, so you may keep a query in a variable and build several queries from it.
+
+<a name="aggregates"></a>
+### Aggregates
+
+Model queries have the same aggregate methods as [`db.Table` queries](queries.md#aggregates): `Count`, `CountDistinct`, `Exists`, `Sum`, `Avg`, `Min`, and `Max`. `Sum`, `Avg`, `Min`, and `Max` take the type of the value they return as a type argument:
 
 ```go
-posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r)
+published, err := model.Query[models.Post]().WhereNotNull("published_at").Count(r)
+
+hasDrafts, err := model.Query[models.Post]().WhereNull("published_at").Exists(r)
+
+totalVotes, err := model.Query[models.Post]().Sum[int64](r, "votes")
+averageVotes, err := model.Query[models.Post]().Avg[*float64](r, "votes")
+topVotes, err := model.Query[models.Post]().Max[*int64](r, "votes")
 ```
 
-Sometimes the order depends on another table's rows, such as listing users by when they last logged in. Pass `OrderBySub` a [`db.Table` query](queries.md) that reads one value for each model, and compare the subquery's column with the model's table to tie the two together. `OrderBySubDesc` sorts largest first:
+`Sum` returns 0 when no post matches. The database returns NULL for an average, a smallest value, or a largest value of no rows, so if no post may match, ask for a pointer, as the example does, which is then `nil`.
+
+<a name="comparing-with-subqueries"></a>
+### Comparing with subqueries
+
+Sometimes the value you want to compare with lives in another table or needs an aggregate across rows. For example, you might list the posts by users who are banned, or the posts with more votes than the site's average. Rather than loading those values first, call `Select` on a model query to read only the column you name, and pass that query to `WhereIn` or `Where` so the database runs it as a subquery:
 
 ```go
-lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+banned := model.Query[models.User]().Where("banned", "=", true).Select("id")
 
-users, err := model.Query[models.User]().OrderBySubDesc(lastLogin).Get(r)
+posts, err := model.Query[models.Post]().WhereIn("user_id", banned).Get(r)
+
+average := db.Table("posts").SelectRaw("avg(votes)")
+
+popular, err := model.Query[models.Post]().Where("votes", ">", average).Get(r)
 ```
 
-To sort by how many related models each model has, such as the users with the most posts, check out [ordering by a relationship count](model-relationships.md#filtering-by-the-number-of-related-models).
+The subquery runs inside the outer query as part of one statement, so the users never load into your application. `Select` checks its columns against the model's fields, as every other clause does. A comparison takes any query that reads one column, such as the `db.Table` query of an average here.
 
-To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query with `Paginate` in place of `Get`.
+<a name="paginating-results"></a>
+### Paginating results
+
+When a page shows a long list of models, call `Paginate` in place of `Get` to read one page of them, along with the links and totals the page needs. `r.Page` reads the page number from the request:
+
+```go
+posts, err := model.Query[models.Post]().
+	WhereNotNull("published_at").
+	Latest("published_at").
+	Paginate(r, r.Page(15))
+```
+
+You may also call `SimplePaginate` for previous and next links without counting every row, or `CursorPaginate` for large tables that a reader scrolls through. To learn more about rendering the links, infinite scroll, and customizing the page's URLs, check out the [pagination guide](pagination.md).
 
 <a name="scopes"></a>
 ### Scopes
@@ -460,6 +582,88 @@ func DeleteUnvotedPosts(ctx context.Context) error {
 `Chunk` reads pages in the query's own order, such as the most popular posts first. Each page skips as many posts as the pages before it held. If the loop deletes posts, or changes the columns that the query filters or orders by, later pages would skip some rows, so use `ChunkByID` for that work. `Chunk`, `ChunkByID`, and `LazyByID` load the query's [relationships](model-relationships.md#eager-loading) into every page.
 
 `Cursor` runs one query and yields each model as the database returns it, so your application holds only one model at a time. `Cursor` loads no relationships, and the query stays open until the loop ends, so keep the loop's work short.
+
+<a name="ordering-results"></a>
+### Ordering results
+
+A list page usually shows its rows in a set order, such as the most popular posts first. `OrderBy` sorts by a column, smallest first, and `OrderByDesc` sorts largest first. Each later order sorts the rows that the earlier ones leave tied:
+
+```go
+posts, err := model.Query[models.Post]().
+	OrderByDesc("votes").
+	OrderBy("title").
+	Get(r)
+```
+
+To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sorts the other way:
+
+```go
+posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r)
+```
+
+Sometimes the order depends on another table's rows, such as listing users by when they last logged in. Pass `OrderBySub` a [`db.Table` query](queries.md) that reads one value for each model, and compare the subquery's column with the model's table to tie the two together. `OrderBySubDesc` sorts largest first:
+
+```go
+lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+
+users, err := model.Query[models.User]().OrderBySubDesc(lastLogin).Get(r)
+```
+
+To sort by how many related models each model has, such as the users with the most posts, check out [ordering by a relationship count](model-relationships.md#filtering-by-the-number-of-related-models).
+
+Sometimes you need to sort rows in an order of your own rather than alphabetically or numerically. For example, a support queue should show urgent tickets before high-priority tickets, even though `"urgent"` sorts after `"high"` alphabetically:
+
+```go
+// models/ticket.go
+package models
+
+import "time"
+
+type Priority string
+
+const (
+	Low    Priority = "low"
+	Medium Priority = "medium"
+	High   Priority = "high"
+	Urgent Priority = "urgent"
+)
+
+type Ticket struct {
+	ID        int64     `json:"id"`
+	Priority  Priority  `json:"priority"`
+	CreatedAt time.Time `json:"created_at"`
+}
+```
+
+Use `InOrderOf` to sort the rows by the position of their column's value in a list. Rows whose value isn't in the list come last:
+
+```go
+tickets, err := model.Query[models.Ticket]().
+	InOrderOf("priority", models.Urgent, models.High).
+	OrderBy("created_at").
+	Get(r)
+```
+
+This query returns the urgent tickets first, then the high-priority tickets, and then the low and medium tickets together. Within each group, the oldest ticket comes first.
+
+<a name="comparing-models"></a>
+### Comparing models
+
+Sometimes you hold two models and need to know whether they're the same row, such as whether a comment's author also wrote the post. `model.Is` takes two pointers to models. A loaded `belongs_to` or `has_one` [relationship](model-relationships.md) field is already a pointer, so you may pass the field directly:
+
+```go
+post, err := model.Query[models.Post]().With("user", "comments.user").Find(r, r.PathValue("post"))
+if err != nil {
+	return web.Fail(err)
+}
+
+for _, comment := range post.Comments {
+	fromAuthor := model.Is(comment.User, post.User)
+	// ...
+}
+```
+
+`Is` compares the models' IDs and ignores their other fields, so a model you changed in memory still matches the row you read. `Is` returns false when either pointer is nil or either model has a zero ID. To check a model's values, as a test does, compare the structs with `==` or `cmp.Diff` instead.
 
 <a name="finding-a-model-from-a-route"></a>
 ## Finding a model from a route
@@ -804,13 +1008,66 @@ func Update(r *web.Request) *web.Response {
 
 `Update` compares each value with the model's field and writes only the columns whose values differ. When the author saves the form without changing the title, `Update` runs no query, no [`Updating` hook](#hooks), and no [`Updated` event](#events), and `updated_at` keeps its value. The model's other fields keep their current values, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`.
 
-Sometimes you need to change many rows at once, such as publishing every draft. Loading each post only to update it would run a query per post, so call `Update` on a query instead. The query's `Update` sets `updated_at` too, and returns how many rows it changed:
+To update many rows in a single query, check out [Updating many rows](#updating-many-rows).
+
+<a name="updating-only-the-fields-a-request-sends"></a>
+### Updating only the fields a request sends
+
+An HTML form sends every field, so an update from a form may write each of its fields. A JSON `PATCH` request, or an Inertia form that sends only the fields the user changed, leaves out the fields the user didn't touch. Writing a pointer field for each of those would clear the columns the request left out.
+
+To tell a field the request left out from one it sent as `null`, declare the field as a [`validation.Sometimes`](validation.md#fields-a-request-may-leave-out). Its `Get` method reports whether the request sent the field, so the handler adds only those fields to `db.Values`. For example, assuming `users` has a nullable `bio` column:
 
 ```go
-published, err := model.Query[models.Post]().
-	WhereNull("published_at").
-	Update(r, db.Values{"published_at": date.Now(r)})
+package profile
+
+import (
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type EditProfile struct {
+	Name validation.Sometimes[string]  `json:"name"`
+	Bio  validation.Sometimes[*string] `json:"bio"`
+}
+
+func (EditProfile) Rules() validation.Rules {
+	return validation.Rules{
+		"name": {rule.Required, rule.Max(255)},
+		"bio":  {rule.Max(1000)},
+	}
+}
+
+func Update(r *web.Request) *web.Response {
+	var form EditProfile
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	values := db.Values{}
+	if name, ok := form.Name.Get(); ok {
+		values["name"] = name
+	}
+	if bio, ok := form.Bio.Get(); ok {
+		values["bio"] = bio
+	}
+
+	user := r.User[models.User]()
+	if err := model.Update(r, user, values); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
 ```
+
+With this form, sending `{"name": "Taylor"}` updates `name` without touching `bio`, whereas sending `{"bio": null}` clears `bio` without touching `name`. When the request sends neither field, `values` is empty and `model.Update` runs no query.
+
+Validation skips any `Sometimes` field the request leaves out, so `rule.Required` on `name` means the value can't be empty when the request sends it. To learn more, check out the validation guide's section on [fields a request may leave out](validation.md#fields-a-request-may-leave-out).
 
 <a name="saving-every-column"></a>
 ### Saving every column
@@ -837,13 +1094,49 @@ err := model.Increment(r, &post, "votes", 1)
 err = model.Decrement(r, &post, "votes", 1)
 ```
 
-`Increment` and `Decrement` write `updated_at` too, and run [hooks](#hooks) and [events](#events) as `model.Update` does. To change every matching row, call `Increment` or `Decrement` on a query, which returns how many rows changed:
+`Increment` and `Decrement` write `updated_at` too, and run [hooks](#hooks) and [events](#events) as `model.Update` does. They add whole numbers. For another change that SQL computes, such as raising a rating by 10%, set the column with `db.Raw`, as in `db.Values{"rating": db.Raw("rating * ?", 1.1)}`.
+
+<a name="updating-many-rows"></a>
+### Updating many rows
+
+When you need to apply the same change to every row that matches a query, such as publishing all of a user's drafts, loading each post only to update it would run a query per post. Call `Update` on the query instead, which runs one `UPDATE` statement without loading the rows, sets `updated_at` unless you set it yourself, and returns how many rows it changed:
 
 ```go
-changed, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Increment(r, "votes", 1)
+package posts
+
+import (
+	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func PublishDrafts(r *web.Request) *web.Response {
+	user := r.User[models.User]()
+
+	_, err := model.Query[models.Post]().
+		Where("user_id", "=", user.ID).
+		WhereNull("published_at").
+		Update(r, db.Values{"published_at": date.Now(r)})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
 ```
 
-`Increment` and `Decrement` add whole numbers. For another change that SQL computes, such as raising a rating by 10%, set the column with `db.Raw`, as in `db.Values{"rating": db.Raw("rating * ?", 1.1)}`.
+A query has `Increment` and `Decrement` methods too, which change the column of every matching row in the database:
+
+```go
+changed, err := model.Query[models.Post]().WhereNotNull("published_at").Increment(r, "votes", 1)
+```
+
+The query's `Update` checks its columns against the model's fields, as every clause does, and accepts [JSON keys](#json-columns) such as `"preferences->theme"` and `db.Raw` values. Because a query update never reads the rows as models, it runs no [hooks](#hooks) and dispatches no [events](#events). When listeners must hear about each changed row, load the models and update them one at a time.
+
+An update on a query can't have joins, an order, or a limit, and returns an error if it does. To learn more, check out the query builder's section on [updates](queries.md#updates).
 
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database
@@ -888,7 +1181,7 @@ Sometimes you know the IDs of the posts to delete, such as the posts a user chec
 deleted, err := model.Destroy[models.Post](r, form.PostIDs...)
 ```
 
-To delete many rows without loading them, such as every draft, call `Delete` on a query. The query's `Delete` returns how many rows it deleted:
+To delete many rows without loading them, such as every draft, call `Delete` on a query. The query's `Delete` returns how many rows it deleted and, like a [query update](#updating-many-rows), runs no hooks and dispatches no events:
 
 ```go
 deleted, err := model.Query[models.Post]().WhereNull("published_at").Delete(r)
@@ -927,7 +1220,7 @@ A write that receives `r` instead of `ctx` runs outside the transaction and does
 <a name="serializing-models"></a>
 ## Serializing models
 
-You may return a model from a handler with `web.JSON`, or pass it to an [Inertia](inertia.md) page, and every field encodes under its `json` tag. A [relationship](model-relationships.md#relationships-in-json) encodes only when you load it, as long as its tag has `omitzero`.
+You may return a model from a handler with `web.JSON`, or pass it to an [Inertia](inertia.md) page, and every field encodes under its `json` tag. A [relationship](model-relationships.md#serializing-relationships) encodes only when you load it, as long as its tag has `omitzero`.
 
 To keep a column on the server, such as a password hash, a remember token, or an internal note, tag its field `json:"-"`. A [`crypt.Encrypted`](encryption.md#encrypting-model-columns) field without that tag makes the model fail to encode, so an encrypted secret can't reach the browser by accident:
 
@@ -1035,7 +1328,7 @@ When a handler passes a hook's error to `web.Fail`, Laravel responds with a `500
 
 The hook and the write run in one transaction, and the hook's `ctx` carries that transaction. Run the hook's own queries with `ctx`, such as an insert into an audit table, so those queries roll back when the write fails.
 
-Query writes, `model.Upsert`, and `model.InsertMany` change rows without reading them as models, so they skip hooks, as the [table of writes](#which-writes-run-hooks) shows.
+Query writes, `model.Upsert`, and `model.InsertMany` change rows without reading them as models, so they skip hooks, as the [table of writes](#which-writes-run-hooks-and-events) shows.
 
 <a name="events"></a>
 ## Events
@@ -1118,7 +1411,7 @@ func users(ctx context.Context) error {
 
 Then list the seeder in `seeders.All` as `{Name: "users", Run: users}`, as the [seeding guide](seeding.md) describes.
 
-<a name="which-writes-run-hooks"></a>
+<a name="which-writes-run-hooks-and-events"></a>
 ### Which writes run hooks and events
 
 Hooks and events run for the writes of one model. Query writes, `model.Upsert`, and `model.InsertMany` change rows without loading them, so they run neither. This table lists each write and the hook and event it runs:

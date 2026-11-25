@@ -15,7 +15,6 @@
     - [Waiting for output](#waiting-for-output)
     - [Signals and stopping](#signals-and-stopping)
 - [Concurrent processes](#concurrent-processes)
-- [Logging](#logging)
 - [Testing](#testing)
     - [Faking results](#faking-results)
     - [Faking failures](#faking-failures)
@@ -25,9 +24,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes your application needs another program to do part of its work. For example, you may run `ffmpeg` to make a thumbnail of an uploaded video, or `git` to pull the latest code during a deploy. Laravel's `process` package runs the program and gives you its output and exit code. It stops a program that runs too long, and it stops the program when the request that started it goes away. In your tests, you may fake processes instead of running them.
+Sometimes your application needs another program to do part of its work. For example, you may run `ffmpeg` to make a thumbnail of an uploaded video, or `git` to pull the latest code during a deploy. Laravel's `process` package runs the program and gives you its output and exit code. It stops a program that runs too long or whose request has ended, and it lets you fake processes in your tests, so your test suite never depends on the programs installed on your machine.
 
-The package is built on `os/exec`. Every process takes a context, which carries your application's process runner. A handler passes `r`, and a job, listener, or command passes the `ctx` it received. Because each process goes through your application's runner, your tests' [fakes](#testing) can answer every process.
+Every process takes a context, which carries your application. A handler passes `r`, and a job, listener, or command passes the `ctx` it received. Because each process runs through your application, your tests' [fakes](#testing) can answer every one of them.
 
 <a name="running-processes"></a>
 ## Running processes
@@ -64,55 +63,29 @@ func Show(r *web.Request) *web.Response {
 | `Failed()` | Whether the process exited with another code, or was killed |
 | `EnsureSuccessful()` | A `*process.ExitError` unless the process succeeded |
 
-`Output` and `ErrorOutput` are strings, and a Go string may hold binary data as well as text, so you may also run a program that writes an image. To save the image, convert the output with `[]byte(res.Output)`.
+`Output` and `ErrorOutput` are strings, and a Go string may hold binary data as well as text. For a program that writes an image, convert the output with `[]byte(res.Output)`.
 
 <a name="failed-processes"></a>
 ### Failed processes
 
-A non-zero exit code isn't an error by itself. For example, `grep` exits with `1` when nothing matches, and your code may treat no matches as an answer. When a failure should stop your code, start with `EnsureSuccessful`. `Run` then returns a `*process.ExitError` when the process doesn't exit with `0`. For example, this command pulls the latest code and fails if `git pull` fails:
+A non-zero exit code isn't an error by itself, because some programs use one during normal operation, such as `grep` exiting with `1` when no lines match. When a non-zero exit code should count as a failure, start with `EnsureSuccessful`, and `Run` returns a `*process.ExitError` instead of the `*process.Result`:
 
 ```go
-package commands
-
-import (
-	"context"
-
-	"github.com/laravel/go-framework/console"
-	"github.com/laravel/go-framework/process"
-)
-
-// Deploy pulls the latest code.
-type Deploy struct{}
-
-func (*Deploy) Name() string        { return "deploy" }
-func (*Deploy) Description() string { return "Pull the latest code" }
-
-func (*Deploy) Run(ctx context.Context, c *console.Console) error {
-	_, err := process.EnsureSuccessful().Run(ctx, "git", "pull")
-
-	return err
-}
+_, err := process.EnsureSuccessful().Run(ctx, "git", "pull")
 ```
 
-You may also call `res.EnsureSuccessful()` on a result you already have. The error's message names the command and its exit code, followed by the end of the command's output, so your logs show why the process failed:
-
-```text
-process: `git pull` failed with exit code 1
-
-Error output:
-fatal: not a git repository (or any of the parent directories): .git
-```
+You may also call `res.EnsureSuccessful()` on a result you already have. The error's message names the command and its exit code, followed by the end of the command's output, so your logs show why the process failed. Returning the error from a handler with `web.Fail` gives the user a `500` response.
 
 `Run` returns these errors:
 
 | Error | When |
 | --- | --- |
-| `*process.StartError` | The program couldn't start, such as when it isn't installed. It wraps the error from `os/exec`, so `errors.Is(err, exec.ErrNotFound)` reports a missing program |
+| `*process.StartError` | The program couldn't start, such as when it isn't installed. `errors.Is(err, exec.ErrNotFound)` reports a missing program |
 | `*process.ExitError` | The process failed, with `EnsureSuccessful`. Its `Result` field holds the `*process.Result` |
 | `*process.TimeoutError` | The process ran past its [timeout](#timeouts) and was killed |
 | An error that wraps the context's error | The context ended first, such as when the client disconnected, and the process was killed. `errors.Is(err, context.Canceled)` reports it |
 
-To handle particular failures, such as a missing program or a file the program can't read, match the error with `errors.Is` and `errors.As`:
+To handle particular failures, such as a missing program or an image the program can't read, match the error with `errors.Is` and `errors.As`:
 
 ```go
 res, err := process.EnsureSuccessful().Run(r, "convert", path, "thumbnail.png")
@@ -143,7 +116,7 @@ res, err := process.Shell(r, "cat storage/logs/*.log | grep -c ERROR")
 <a name="process-options"></a>
 ## Process options
 
-To change how a process runs, such as its directory or its time limit, chain options before you call `Run`. Each option returns a new runner and leaves the runner you called it on unchanged. That means a runner with the options for one script is a template you may keep and run again. For example, this importer runs the same script for users and then for posts:
+To change how a process runs, such as its working directory, its time limit, its environment variables, or its standard input, chain options before you call `Run`. Each option returns a new runner and leaves the runner you called it on unchanged, so you may keep a runner as a template and run it again. For example, this importer runs the same script for users and then for posts:
 
 ```go
 importer := process.Dir("scripts").
@@ -181,7 +154,7 @@ The error's `Result` holds what the process wrote before Laravel killed it, and 
 <a name="environment-variables"></a>
 ### Environment variables
 
-Processes inherit your application's environment, including the values from your `.env` file. A script may need a variable of its own, such as the directory to import from. `Env` sets a variable, and `UnsetEnv` removes an inherited variable:
+Processes inherit your application's environment, including the values from your `.env` file. A script may need a variable of its own, such as the directory to import from. `Env` sets a variable, replacing an inherited variable with the same name, and `UnsetEnv` removes an inherited variable:
 
 ```go
 res, err := process.Env("IMPORT_PATH", "storage/imports").
@@ -236,7 +209,11 @@ if err != nil {
 }
 defer dump.Close()
 
-_, err = process.Stdout(dump).Quietly().Timeout(0).EnsureSuccessful().Run(ctx, "pg_dump", "forge")
+_, err = process.Stdout(dump).
+	Quietly().
+	Timeout(0).
+	EnsureSuccessful().
+	Run(ctx, "pg_dump", "forge")
 ```
 
 <a name="starting-processes"></a>
@@ -275,12 +252,12 @@ for chunk := range importing.Chunks(ctx) {
 res, err := importing.Wait()
 ```
 
-`Chunks` yields what the process wrote to standard output and standard error since it started. If you break out of the loop and range over `Chunks` again, the second loop picks up where the first one stopped. A chunk is whatever the process wrote at once, and may hold part of a line or several lines, so split the text on line breaks yourself when you need whole lines.
+`Chunks` yields what the process wrote to standard output and standard error since it started, and a second loop picks up where the first one stopped. A chunk is whatever the process wrote at once, and may hold part of a line or several lines, so split the text on line breaks yourself when you need whole lines.
 
 <a name="waiting-for-output"></a>
 ### Waiting for output
 
-Some programs keep running once they're ready, such as a server, and you need to know when the program is ready before you use it. `WaitUntil` passes each chunk of output to your function until the function returns `true`, such as for the chunk where the server says it's listening. `WaitUntil` returns `true` when a chunk matches. It returns `false` when the context ends first, or when the output ends first because the program exited before it was ready:
+Some programs keep running once they're ready, such as a server, and you need to know when the server is ready before you use it. `WaitUntil` passes each chunk of output to your function until the function returns `true`, such as for the chunk where the server says it's listening. `WaitUntil` returns `true` when a chunk matches, and `false` when the context ends first or the program exits before it's ready:
 
 ```go
 server, err := process.Timeout(0).Start(ctx, "node", "bootstrap/ssr/app.js")
@@ -291,14 +268,18 @@ if err != nil {
 ready, cancel := context.WithTimeout(ctx, 10*time.Second)
 defer cancel()
 
-if !server.WaitUntil(ready, func(chunk string) bool { return strings.Contains(chunk, "Listening") }) {
+listening := func(chunk string) bool {
+	return strings.Contains(chunk, "Listening")
+}
+
+if !server.WaitUntil(ready, listening) {
 	_, err := server.Stop(time.Second)
 
 	return errors.Join(errors.New("the SSR server didn't start"), err)
 }
 ```
 
-`WaitUntil` reads the same chunks as [`Chunks`](#reading-output-as-it-arrives), from the moment the process started, so a server that says it's listening before you call `WaitUntil` still matches. A chunk is whatever the process wrote at once, and may hold part of a line or several lines. Match on short text, because text split across two chunks doesn't match.
+`WaitUntil` reads the same chunks as [`Chunks`](#reading-output-as-it-arrives), from the moment the process started, so a server that says it's listening before you call `WaitUntil` still matches. Keep the text you match short, since longer text may be split across two chunks.
 
 <a name="signals-and-stopping"></a>
 ### Signals and stopping
@@ -341,11 +322,6 @@ if err != nil {
 
 When one process fails, `task.Run` ends the other function's context, so Laravel kills the other process rather than letting it run for nothing. `task.Run` then returns the failed process's error.
 
-<a name="logging"></a>
-## Logging
-
-Each process logs a `debug` line once it finishes. The line shows the program, `exit_code`, and `duration_ms`, and leaves out the arguments, where passwords and tokens often appear. To see these lines, set `LOG_LEVEL=debug`.
-
 <a name="testing"></a>
 ## Testing
 
@@ -372,7 +348,7 @@ func TestImportingRunsTheScript(t *testing.T) {
 }
 ```
 
-Each test's application gets its own fake, so tests that run in parallel never share a fake. The fake also answers processes that your test runs itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
+Each test's application gets its own fake, so tests that run in parallel never share one. The fake also answers processes that your test runs with `client.Context()`, such as when it calls a job's `Handle` directly.
 
 > [!NOTE]
 > The [scheduler](scheduling.md) runs its `Exec` and `Shell` tasks without the `process` package, so a process fake doesn't cover them.
@@ -391,14 +367,23 @@ This fake uses all three:
 ```go
 processes := processtest.New(client).
 	Respond("git rev-parse *", processtest.Result{Output: "a1b2c3\n"}).
-	Respond("bash import.sh", processtest.Result{Output: "Importing...\n", ErrorOutput: "No such file\n", ExitCode: 1}).
-	Respond("ls *", processtest.NewSequence(processtest.Result{Output: "first\n"}, processtest.Result{Output: "second\n"})).
+	Respond("bash import.sh", processtest.Result{
+		Output:      "Importing...\n",
+		ErrorOutput: "No such file\n",
+		ExitCode:    1,
+	}).
+	Respond("ls *", processtest.NewSequence(
+		processtest.Result{Output: "first\n"},
+		processtest.Result{Output: "second\n"},
+	)).
 	Respond("wc -l", processtest.AnswerFunc(func(cmd *process.Command) processtest.Answer {
-		return processtest.Result{Output: fmt.Sprintf("%d\n", strings.Count(cmd.Input, "\n"))}
+		lines := strings.Count(cmd.Input, "\n")
+
+		return processtest.Result{Output: fmt.Sprintf("%d\n", lines)}
 	}))
 ```
 
-A faked failure behaves like a real failure. The faked result's `Failed()` is `true`, and `EnsureSuccessful` returns a `*process.ExitError`. Once a sequence runs out, the next run fails with `process.ErrNotFaked`, unless you give the sequence an answer with `WhenEmpty`. Faked output reaches the `Stdout` and `Stderr` writers, `Chunks`, and `WaitUntil` one line at a time, so your tests see the same chunks every time.
+A faked failure behaves like a real one, so `EnsureSuccessful` returns a `*process.ExitError` for the `bash import.sh` result above. Once a sequence runs out, the next run fails with `process.ErrNotFaked`, unless you give the sequence a final answer with `WhenEmpty`. When your code reads output with the `Stdout` and `Stderr` writers, `Chunks`, or `WaitUntil`, Laravel delivers faked output one line at a time.
 
 <a name="faking-failures"></a>
 ### Faking failures
@@ -409,10 +394,13 @@ Your code should also handle a process that never finishes or never starts. `pro
 processes := processtest.New(client).
 	Respond("ffmpeg *", processtest.TimedOut(processtest.Result{Output: "frame=120\n"})).
 	Respond("convert *", processtest.FailedToStart(exec.ErrNotFound)).
-	Respond("rsync *", processtest.NewSequence(processtest.TimedOut(processtest.Result{}), processtest.Result{}))
+	Respond("rsync *", processtest.NewSequence(
+		processtest.TimedOut(processtest.Result{}),
+		processtest.Result{},
+	))
 ```
 
-To test code that retries, put the failure in a sequence before a success, as the `rsync` pattern above does.
+Putting a failure before a success in a sequence, as the `rsync` pattern does, lets you test code that retries.
 
 <a name="preventing-stray-processes"></a>
 ### Preventing stray processes
@@ -450,7 +438,8 @@ A command line quotes an argument that contains spaces, as in `convert 'my photo
 
 ```go
 processes.AssertRanWhere(func(cmd *process.Command) bool {
-	return cmd.Program == "convert" && slices.Equal(cmd.Args, []string{"my photo.png", "thumbnail.png"})
+	return cmd.Program == "convert" &&
+		slices.Equal(cmd.Args, []string{"my photo.png", "thumbnail.png"})
 })
 ```
 

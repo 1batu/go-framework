@@ -8,20 +8,19 @@
     - [Amazon SES](#amazon-ses)
     - [SMTP](#smtp)
     - [Failing over](#failing-over)
-    - [Adding mailers](#adding-mailers)
+    - [Defining your own mailers](#defining-your-own-mailers)
 - [Writing mailables](#writing-mailables)
     - [The message](#the-message)
 - [Mail views](#mail-views)
     - [Mail components](#mail-components)
-    - [Outlook](#outlook)
     - [Plain text versions](#plain-text-versions)
-    - [Customizing the layout and components](#customizing-the-layout)
+    - [Customizing the layout](#customizing-the-layout)
+    - [Customizing the components](#customizing-the-components)
     - [Previewing mail](#previewing-mail)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
     - [Queueing mail](#queueing-mail)
     - [Sending in the background](#sending-in-the-background)
-    - [Sending after a commit](#sending-after-a-commit)
 - [Attachments](#attachments)
     - [Inline images](#inline-images)
 - [Tracing and logging](#tracing-and-logging)
@@ -31,44 +30,36 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most applications email their users, such as a confirmation when an order ships or a link that resets a forgotten password. With the `mail` package, you describe each kind of email as a mailable. A mailable is a type whose `Build` method returns the message to send, and the message's body is a [view](views.md). You then send the mailable through Resend, Amazon SES, an SMTP server, or a transport you write yourself.
-
-For example, when an order ships, your handler might send the customer an `OrderShipped` email. Laravel renders the mailable's view, generates a plain text version of it, and hands the email to your mailer. You name the recipients with `mail.To`, and pass `Send` the `ctx` you have, which is `r` in a handler:
-
-```go
-err := mail.To(customer).Send(r, mails.OrderShipped{Order: order})
-```
+Most applications email their users, such as a confirmation when an order ships or a link that resets a forgotten password. With the `mail` package, you represent each kind of email as a mailable, a type whose `Build` method returns the message to send with an email [view](views.md) as its body. You then deliver it through Resend, Amazon SES, an SMTP server, or a [transport you write yourself](#writing-a-transport).
 
 <a name="configuration"></a>
 ## Configuration
 
-Your application sends email differently on your machine and in production, so Laravel reads its mail settings from environment variables. Most applications only set these variables in `.env`:
+The mail configuration names the default mailer, the sender, and the mailers themselves. To get started, set these variables in `.env`:
 
 | Variable | Sets | Default |
 | --- | --- | --- |
-| `MAIL_MAILER` | The mailer that email goes through | `log` |
+| `MAIL_MAILER` | The default mailer | `log` |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | The sender of every email that doesn't name its own | `hello@example.com`, named after `APP_NAME` |
-| `MAIL_LOGO_URL` | The image in the [email header](#mail-views) | None, so the header shows `APP_NAME` |
 | `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE` | Where [queued email](#queueing-mail) goes | The queue's default connection, and that connection's default queue |
-
-Laravel reads these variables into `cfg.Mail`, which also holds each mailer's settings.
+| `MAIL_LOGO_URL` | The image in the [email header](#mail-views) | None, so the header shows `APP_NAME` |
 
 <a name="mailers"></a>
 ### Mailers
 
 A mailer is a named way to send email, such as through Resend or an SMTP server. `MAIL_MAILER` chooses the mailer that every email goes through unless the code that sends it names another. Laravel includes these mailers:
 
-| Mailer | Sends email |
+| Mailer | Description |
 | --- | --- |
-| `log` | Nowhere. It writes each email to the log. |
-| `resend` | Through [Resend's API](#resend). |
-| `ses` | Through [Amazon SES](#amazon-ses). |
-| `smtp` | Through an [SMTP server](#smtp), such as Mailpit on your machine. |
-| `failover` | Through the first of several other mailers that accepts the email, as [Failing over](#failing-over) describes. |
+| `resend` | Sends through [Resend's API](#resend). |
+| `ses` | Sends through [Amazon SES](#amazon-ses). |
+| `smtp` | Sends to an [SMTP server](#smtp), such as Mailpit on your machine. |
+| `log` | Writes each email to the application log instead of sending. |
+| `failover` | Tries mailers in order until one succeeds when [failing over](#failing-over). |
 
 The `log` mailer is the default, so a new application sends nothing until you choose a provider. Keep it for local development. It logs each email's sender, recipients, and subject at the `info` level, and the bodies at `debug`, so you can read what your application would have sent.
 
-Sometimes one kind of email should go through a different provider, such as receipts through SES while the rest of your email goes through Resend. To send one email through a mailer other than the default, start with `mail.Use` and the mailer's name:
+Sometimes one kind of email should go through a different provider, such as receipts through SES while the rest of your email goes through Resend. To send one email through a mailer other than the default, start with `mail.Use` and the mailer's name instead of `mail.To`:
 
 ```go
 err := mail.Use("ses").To(customer).Send(r, mails.OrderShipped{Order: order})
@@ -87,7 +78,7 @@ RESEND_KEY=re_123
 <a name="transport-options"></a>
 #### Templates and topics
 
-Resend can store an email's design as a hosted template, and lets recipients unsubscribe by topic. The `mail/resend` package holds both as options, which you list in a message's `Options`:
+Resend can store an email's design as a hosted template, and lets recipients unsubscribe by topic. The `mail/resend` package holds both as options that only the `resend` transport reads. List them in a message's `Options`:
 
 ```go
 import (
@@ -98,7 +89,10 @@ import (
 welcome := mail.Message{
 	Subject: "Welcome to Acme",
 	Options: []mail.TransportOption{
-		resend.Template{ID: "welcome", Variables: map[string]any{"CTA_LINK": "https://acme.test/start"}},
+		resend.Template{
+			ID:        "welcome",
+			Variables: map[string]any{"CTA_LINK": "https://acme.test/start"},
+		},
 	},
 }
 
@@ -110,12 +104,12 @@ changelog := mail.Message{
 }
 ```
 
-A Resend template supplies the body, so the first message has no `View` or `Text`. Other transports ignore Resend's options, so a template email fails on SES, which has no body to send.
+A Resend template supplies the body, so the first message has no `View`, `HTML`, or `Text`. Other transports ignore Resend's options, so a template email fails on SES, which has no body to send.
 
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-The `ses` mailer sends through Amazon SES's API, in the region that `AWS_DEFAULT_REGION` names:
+To send through Amazon SES, select the `ses` mailer and name your region with `AWS_DEFAULT_REGION`. `SES_CONFIGURATION_SET` is optional, and sends every email with that configuration set:
 
 ```ini
 MAIL_MAILER=ses
@@ -123,9 +117,7 @@ AWS_DEFAULT_REGION=us-east-1
 SES_CONFIGURATION_SET=transactional
 ```
 
-On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, the mailer needs nothing more, because Laravel finds the role's credentials as an [S3 disk](filesystem.md#aws-credentials) does. Anywhere else, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`.
-
-`SES_CONFIGURATION_SET` is optional, and sends every email with that configuration set. SES sends only from addresses and domains that you've verified with it.
+The `ses` mailer reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. Without them, it finds credentials as an [S3 disk](filesystem.md#aws-credentials) does, such as the profile that `AWS_PROFILE` names, or a server's IAM role on an EC2 instance, an ECS task, or an EKS pod. SES sends only from addresses and domains that you've verified with it.
 
 <a name="smtp"></a>
 ### SMTP
@@ -143,13 +135,13 @@ For a provider's SMTP relay, also set `MAIL_USERNAME` and `MAIL_PASSWORD`. The m
 <a name="failing-over"></a>
 ### Failing over
 
-When your provider has an outage, a failover mailer sends through a backup. The `failover` mailer tries `resend`, then `ses`, and logs a warning each time a mailer fails before it moves on to the next. To use it, select it as your mailer:
+When your provider has an outage, a failover mailer sends through a backup. The built-in `failover` mailer tries `resend`, then `ses`, and logs a warning when one fails before moving on to the next. To use it, select it as your default mailer:
 
 ```ini
 MAIL_MAILER=failover
 ```
 
-To fail over in a different order, or between other mailers, list the mailers it tries, in order, in the [`Configure` function](configuration.md#changing-laravels-configuration) of your options in `bootstrap/app.go`:
+To fail over in a different order, or between other mailers, list the mailers it tries, in order, in the [`configure` function](configuration.md#changing-laravels-configuration) of your options in `bootstrap/app.go`:
 
 ```go
 // bootstrap/app.go
@@ -158,12 +150,10 @@ func configure(cfg *config.Config, env *config.Env) {
 }
 ```
 
-When every mailer fails, `Send` returns all of their errors together.
+<a name="defining-your-own-mailers"></a>
+### Defining your own mailers
 
-<a name="adding-mailers"></a>
-### Adding mailers
-
-Sometimes one provider account isn't enough, such as when marketing email goes through a second Resend account so that its complaints don't affect your receipts. Add a mailer for the second account to your options' `Mailers` in `bootstrap/app.go`, under the name you'll send through. This example reads the second account's API key from a `RESEND_MARKETING_KEY` variable:
+When you need another mailer beyond the defaults, such as a second Resend account for marketing email, add it to your options' `Mailers` in `bootstrap/app.go`, under the name you'll send through. This example reads the second account's API key from a `RESEND_MARKETING_KEY` variable:
 
 ```go
 // bootstrap/app.go
@@ -179,12 +169,12 @@ func Options() laravel.Options {
 }
 ```
 
-Then send through the mailer by its name, as in `mail.Use("marketing").To(user).Queue(r, mails.Changelog{})`. To add a mailer for a provider that Laravel doesn't include, write a [transport](#writing-a-transport) of your own.
+You may then send through the mailer by name, as in `mail.Use("marketing").To(user).Queue(r, mails.Changelog{})`. To add a mailer for a provider that Laravel doesn't include, [write a transport](#writing-a-transport) of your own.
 
 <a name="writing-mailables"></a>
 ## Writing mailables
 
-A mailable is a type that describes one kind of email. You may keep your mailables in a package such as `app/mails`, and the views they render in `resources/views/mails`. For example, suppose your application has an `Order` [model](models.md). This mailable is the email a customer gets when their order ships:
+A mailable is a type representing one kind of email, typically placed in your application's `mails` package. Its `Build` method returns the `mail.Message` to send. For example, suppose your application has an `Order` [model](models.md):
 
 ```go
 // mails/order_shipped.go
@@ -206,38 +196,62 @@ func (m OrderShipped) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Order #%d has shipped", m.Order.ID),
 		View:    "mails.order-shipped",
-		Data:    m.Order,
+		Data:    m,
 	}
 }
 ```
 
-`View` names the email's view, `resources/views/mails/order-shipped.html`, which you'll write in [Mail views](#mail-views). `Data` is what the view displays, here the order.
+`View` names the email's view, so `mails.order-shipped` renders `resources/views/mails/order-shipped.html`. `Data` is what the view displays. Passing the mailable itself lets the view read each field by its name, as in `{{.Order.ID}}`.
 
-The code that sends the email fills in the mailable's fields. Laravel calls `Build` when you send, so the email shows the order as it is at that moment, even when you [queue the email](#queueing-mail).
+Laravel renders that view as the email's HTML body, and automatically generates a matching [plain text version](#plain-text-versions) from it, so mail clients and spam filters receive both formats without you maintaining two templates.
+
+The code that sends the email fills in the mailable's fields, and Laravel calls `Build` when that code calls `Send` or `Queue`. `Build` takes no `ctx`, so build URLs in the view instead, where `route` and `url` work as in your other views.
+
+A mailable may also name its own recipients and attachments in its message, such as an invoice email that always goes to the user it's about. `To`, `CC`, `BCC`, and `ReplyTo` take [addresses](#recipients), and `Attachments` takes [attachments](#attachments):
+
+```go
+type InvoicePaid struct {
+	User   models.User
+	Number int
+	PDF    []byte
+}
+
+func (m InvoicePaid) Build() mail.Message {
+	return mail.Message{
+		To:      []mail.Address{m.User.MailAddress()},
+		Subject: fmt.Sprintf("Invoice #%d", m.Number),
+		View:    "mails.invoice-paid",
+		Data:    m,
+		Attachments: []mail.Attachment{
+			mail.AttachData(m.PDF, fmt.Sprintf("Invoice-%d.pdf", m.Number)),
+		},
+	}
+}
+```
 
 <a name="the-message"></a>
 ### The message
 
-`mail.Message` holds everything about an email except where it goes. Set the fields your email needs:
+`mail.Message` holds everything about an email, and a mailable sets only the fields its email needs:
 
 | Field | Sets |
 | --- | --- |
-| `From` | The sender, in place of `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME`. |
+| `From` | The sender, instead of `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME`. |
 | `ReplyTo` | Addresses that replies go to. |
-| `To`, `CC`, `BCC` | Recipients, added to those that the code that sends names. |
+| `To`, `CC`, `BCC` | Recipients, added to the recipients the code that sends names. |
 | `Subject` | The subject. |
-| `View` | The name of the view that renders the HTML body, such as `mails.order-shipped`. Laravel generates the text body from this view too. |
+| `View` | The name of the view that renders the HTML body, and a text body generated from the same view. |
 | `Data` | What `View` and `TextView` display. |
-| `TextView` | The name of a [`.txt` view](#plain-text-versions) that renders the text body, in place of the generated one. |
+| `TextView` | The name of a [`.txt` view](#plain-text-versions) that renders the text body, instead of the generated one. |
 | `HTML` | An HTML body you built yourself, such as with a Markdown renderer, for an email without a `View`. |
-| `Text` | The plain text body, in place of the generated one. With `Text` and no `View`, the email has only a text body. |
+| `Text` | The plain text body, instead of the generated one. With `Text` and no `View`, the email has only a text body. |
 | `Attachments` | [Files to attach](#attachments). |
-| `Inline` | [Images that the HTML shows](#inline-images), by content ID. |
+| `Inline` | [Inline images](#inline-images), by content ID. |
 | `Headers` | Custom headers, such as `List-Unsubscribe`. |
 | `Tags` | Names and values that the provider stores with the email, for filtering and webhooks. |
-| `Options` | Options for one transport, such as a [Resend template](#transport-options). |
+| `Options` | Options for one provider, such as a [Resend template](#transport-options). |
 
-Some emails don't need a type of their own, such as a note to your operations team when a nightly import finishes. A `mail.Message` is a mailable too, so a command may send one directly:
+Because `mail.Message` is a mailable too, you may send quick one-off emails without defining a type, such as a note to your operations team when a nightly import finishes:
 
 ```go
 err := mail.To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
@@ -249,7 +263,7 @@ err := mail.To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
 <a name="mail-views"></a>
 ## Mail views
 
-A mail view is an `html/template` file in `resources/views`, like any other [view](views.md) in your application. It renders Laravel's email frame with `{{template "mail::layout" .}}`, and fills the frame's `content` block with its body. The frame has a header, which shows your logo or `APP_NAME` and links to `APP_URL`, and a footer. For example, this view is the body of the order email:
+Mail views are `html/template` files in `resources/views`, like your application's other [views](views.md). Rendering `mail::layout` wraps your email in Laravel's responsive layout, complete with a header that shows your logo or `APP_NAME` linked to `APP_URL`, and a footer. Place your email's body in the layout's `content` block:
 
 ```html
 <!-- resources/views/mails/order-shipped.html -->
@@ -258,35 +272,38 @@ A mail view is an `html/template` file in `resources/views`, like any other [vie
 
 {{define "content"}}
 <h1>Your order shipped</h1>
-<p>Order #{{.ID}} is on its way.</p>
-{{template "mail::panel" (render "eta" .)}}
-{{template "mail::button" (dict "Label" "Track your order" "URL" (route "orders.show" "order" .ID))}}
+<p>Thanks for shopping with us! We've packed up order #{{.Order.ID}} and handed it to the carrier.</p>
+<p>Use the tracking link below for the latest updates. It may take a few hours for the first scan to appear.</p>
+
+{{template "mail::panel" (render "delivery" .)}}
+
+{{template "mail::button" (dict "Label" "Track your order" "URL" (route "orders.show" "order" .Order.ID))}}
 {{end}}
 
-{{define "eta"}}Arriving {{.ETA}}{{end}}
+{{define "delivery"}}<strong>Estimated delivery</strong><br>{{.Order.ETA}}{{end}}
 ```
 
-The mailable's `Data` is the view's `.`, here the order.
-
-Email often goes out from a job or a command, so mail views render without a request. You may still use `route`, `url`, and `config` in them, and their URLs start with `APP_URL` even when a handler sends the email. Functions that read the request, such as `old` and `csrfField`, fail the render.
+Email often goes out from a job or a command, so mail views render without a request, even when a handler sends the email. You may still use `route`, `url`, and `config`, and their URLs start with `APP_URL`. Functions that read the request, such as `old`, `csrfField`, and `session`, fail the render.
 
 To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 64 pixels tall and at most 400 pixels wide, because Gmail and Outlook don't show SVG images.
 
 <a name="mail-components"></a>
 ### Mail components
 
-Most emails share a few parts, such as a button or a box that sets a delivery date apart. Laravel's mail components draw these parts with markup that mail clients display correctly. Each component takes one value, so pass a button its settings with `dict`, and pass the components that wrap content a block of your own with `render`:
+![An order-shipped email with an estimated delivery date range and a Track your order button](images/mail-order-shipped.webp)
+
+Laravel's built-in mail components give your emails a clean, modern design that works well for most applications, and save you from wrestling with email HTML and inline styles. Each component takes one value, so pass a button its settings with `dict`, and pass a component that wraps content a block of your own with `render`, as shown above:
 
 | Component | Shows |
 | --- | --- |
-| `{{template "mail::button" (dict "Label" "Pay" "URL" .URL)}}` | A link styled as a button. Add `"Secondary" true` for a white button with a border, or `"Align" "center"` or `"right"` to move it. |
-| `{{template "mail::panel" (render "eta" .)}}` | A box that sets its content apart. |
-| `{{template "mail::table" (render "items" .)}}` | A wrapper for an HTML `<table>`, which the layout styles as a data table. |
-| `{{template "mail::subcopy" (render "link" .)}}` | Fine print below the body, for the layout's `subcopy` block. |
-| `{{template "mail::header"}}` | The header row that the layout shows. |
-| `{{template "mail::footer" "Acme Inc."}}` | The footer that the layout shows. |
+| `{{template "mail::button" (dict "Label" "Pay" "URL" .URL)}}` | A link styled as a button: black, or white with a border when you add `"Secondary" true`. Add `"Align" "center"` or `"Align" "right"` to move it. |
+| `{{template "mail::panel" (render "eta" .)}}` | A box that sets content apart. |
+| `{{template "mail::table" (render "items" .)}}` | A wrapper for an HTML `<table>`. |
+| `{{template "mail::subcopy" (render "link" .)}}` | Fine print below the body. Put it in the `subcopy` block. |
+| `{{template "mail::header"}}` | The header row that `mail::layout` shows. |
+| `{{template "mail::footer" "Acme Inc."}}` | The footer that `mail::layout` shows. |
 
-`render` runs one of the view's own `{{define}}` blocks and returns its HTML. For example, the block that a table wraps may loop over the order's items:
+`render` runs one of the view's own `{{define}}` blocks with the value you pass it, and returns the block's HTML. For example, the block that a table wraps may loop over the order's items:
 
 ```html
 {{template "mail::table" (render "items" .)}}
@@ -294,28 +311,27 @@ Most emails share a few parts, such as a button or a box that sets a delivery da
 {{define "items"}}
 <table>
 <tr><th>Item</th><th>Qty</th><th>Amount</th></tr>
-{{range .Items}}<tr><td>{{.Name}}</td><td>{{.Qty}}</td><td>{{.Amount}}</td></tr>{{end}}
+{{range .Order.Items}}<tr><td>{{.Name}}</td><td>{{.Qty}}</td><td>{{.Amount}}</td></tr>{{end}}
 </table>
 {{end}}
 ```
 
-<a name="outlook"></a>
-### Outlook
+`mail::layout` has these blocks:
 
-Outlook on Windows draws email with Word, so emails often give Outlook markup of its own in conditional comments, such as a fixed-width table. `html/template` drops every comment that a view writes, so write conditional comments with `mso`, which wraps your markup in `<!--[if mso]>` and `<![endif]-->`:
+| Block | Holds | Default |
+| --- | --- | --- |
+| `content` | The email's body | Empty |
+| `subcopy` | Fine print, such as the button's URL | Empty |
+| `header` | The header row | `{{template "mail::header"}}` |
+| `footer` | The footer | `© {{config.App.Name}}. All rights reserved.` |
+| `head` | Extra tags in `<head>` | Empty |
 
-```html
-{{mso `<table width="560"><tr><td>`}}
-<p>Only Outlook sees the table around this paragraph.</p>
-{{mso `</td></tr></table>`}}
-```
-
-`mso` writes its markup without escaping it, so give it only text you write in the view, never data. Laravel's layout already sets Outlook's DPI with `mso`.
+The layout reads your application's name, URL, and logo with `config`, as in `{{config.App.Name}}`, and your own mail views may do the same.
 
 <a name="plain-text-versions"></a>
 ### Plain text versions
 
-Some people read email as plain text, and spam filters trust an email more when it has a text body, so Laravel generates one from every view. For example, the order email above becomes:
+Some people read email as plain text, and spam filters trust an email more when it has a text body. Laravel generates a text body for every email by rendering the view a second time with simplified component markup, and converting that HTML into plain text. The order email above becomes:
 
 ```text
 Acme: https://acme.test
@@ -323,70 +339,89 @@ Acme: https://acme.test
 Your order shipped
 ==================
 
-Order #42 is on its way.
+Thanks for shopping with us! We've packed up order #42 and handed it to the carrier.
 
-    Arriving Friday
+Use the tracking link below for the latest updates. It may take a few hours for the first scan to appear.
+
+    Estimated delivery
+    November 27–30
 
 Track your order: https://acme.test/orders/42
 
 © Acme. All rights reserved.
 ```
 
-Laravel renders the view a second time to make the text, and `isText` is true during that render. Your own views may use `isText` to leave out markup that has no place in text, such as a decorative image:
-
-```html
-{{if not isText}}<img src="https://acme.test/images/hero.png" alt="">{{end}}
-```
+During the second render, `isText` is true, so your own views may leave out markup that has no place in text, as in `{{if not isText}}<img src="https://acme.test/images/hero.png" alt="">{{end}}`.
 
 If you'd rather write the text body yourself, add a `.txt` view with the same name, such as `resources/views/mails/order-shipped.txt`, and set the message's `TextView` to `mails.order-shipped`. `text/template` renders the file and escapes nothing, so `&` and `<` show as they are:
 
 ```text
-Your order #{{.ID}} shipped, and arrives {{.ETA}}.
+Your order #{{.Order.ID}} shipped, and arrives {{.Order.ETA}}.
 
-Track it at {{route "orders.show" "order" .ID}}
+Track it at {{route "orders.show" "order" .Order.ID}}
 ```
 
 For a text body that needs no view at all, set the message's `Text`.
 
 <a name="customizing-the-layout"></a>
-### Customizing the layout and components
+### Customizing the layout
 
-To change one part of the frame for a single email, define the layout's block of that name in the email's view. Besides `content`, the layout has a `head` block for extra tags such as a `<style>` block, a `header` block, a `subcopy` block for fine print above the footer, and a `footer` block. For example, this footer links to the user's email preferences:
+To give every email the same footer, header, or extra CSS, write your own base view. Render `mail::layout` and define the blocks you want to change:
 
 ```html
+<!-- resources/views/mails/base.html -->
+
+{{template "mail::layout" .}}
+
 {{define "footer"}}{{template "mail::footer" (render "preferences" .)}}{{end}}
 
 {{define "preferences"}}Acme Inc. · <a href="{{url "/settings/email"}}">Email preferences</a>{{end}}
+
+{{define "head"}}<style>.content h1 { font-size: 20px; }</style>{{end}}
 ```
 
-To change a part of every email, replace Laravel's view of that part. The `vendor:publish` command copies a component's view into `resources/views/vendor/mail` for you to edit:
+Then render your base view instead of `mail::layout`:
+
+```html
+<!-- resources/views/mails/order-shipped.html -->
+
+{{template "mails.base" .}}
+
+{{define "content"}}
+<h1>Your order shipped</h1>
+
+{{template "mail::button" (dict "Label" "Track your order" "URL" (route "orders.show" "order" .Order.ID))}}
+{{end}}
+```
+
+To change a block for a single email, define it in that email's view instead. The generated text body uses your blocks too. CSS in the `head` block may restyle headings, paragraphs, links, lists, and tables. It can't change the components' colors, because some mail clients ignore `<style>` blocks, so the components set their styles inline. To change those, [copy the components](#customizing-the-components).
+
+<a name="customizing-the-components"></a>
+### Customizing the components
+
+To change the components or the layout itself, copy Laravel's view into `resources/views/vendor/mail/` and edit your copy. The `vendor:publish` command copies one component, such as the button:
 
 ```shell
 laravel vendor:publish mail button
 ```
 
-Run the command without a component's name to copy every component. Laravel then renders your copy wherever an email uses that component, including Laravel's own password reset and verification emails, and uses its own view for each component you didn't copy. For example, this `resources/views/vendor/mail/button.html` makes every button a rose-red pill:
+Run the command without a component's name to copy every component and the layout. Laravel then renders your copy wherever an email uses that component, including Laravel's own password reset and verification emails, and keeps using its own view for each one you didn't copy:
 
-```html
-{{if isText}}
-<p><a href="{{.URL}}">{{.Label}}</a></p>
-{{else}}
-<table class="action" align="center" cellpadding="0" cellspacing="0" role="presentation" style="margin: 8px auto 24px;">
-<tr>
-<td align="center" bgcolor="#e11d48" style="border-radius: 999px; background-color: #e11d48;">
-<a href="{{.URL}}" target="_blank" rel="noopener" style="display: inline-block; padding: 14px 28px; border-radius: 999px; color: #ffffff; font-size: 15px; font-weight: 700; text-decoration: none;">{{.Label}} →</a>
-</td>
-</tr>
-</table>
-{{end}}
-```
+| Laravel's view | Your copy |
+| --- | --- |
+| `mail::button` | `resources/views/vendor/mail/button.html` |
+| `mail::layout` | `resources/views/vendor/mail/layout.html` |
 
-Keep the `isText` branch, so the text version still shows the button's label and URL. To change the frame of every email, copy and edit `layout.html` in the same directory. Set its styles inline, because some mail clients ignore `<style>` blocks.
+Each component's view has an `{{if isText}}` branch, which writes the component's markup for the text render, such as the button's label and URL. Keep that branch when you change the component's HTML.
+
+<a name="outlook"></a>
+> [!NOTE]
+> Because `html/template` strips HTML comments, use `{{mso ...}}` to emit Outlook conditional comments (`<!--[if mso]>...<![endif]-->`). `mso` writes unescaped markup, so pass only literal strings written in the view, never user data.
 
 <a name="previewing-mail"></a>
 ### Previewing mail
 
-While you design an email, you'll want to see it in your browser without sending it to an inbox. `mail.Render` returns the `*mail.Email` that a transport would receive, without sending it. A route that you register only in the local environment may return the email's HTML:
+While designing an email, you can preview it in your browser without sending it. `mail.Render` returns the `*mail.Email` that a transport would receive, so a route that you register only in the local environment may return the email's HTML:
 
 ```go
 // handlers/mailpreview/mailpreview.go
@@ -419,7 +454,7 @@ func OrderShipped(r *web.Request) *web.Response {
 <a name="sending-mail"></a>
 ## Sending mail
 
-To send a mailable, name its recipients with `mail.To` and call `Send`. For example, this handler ships an order and emails the customer. The customer is a `models.User`, which can receive email as [Recipients](#recipients) describes:
+To send a mailable, name its recipients with `mail.To` and call `Queue` or `Send`. Most handlers should queue email, so the response doesn't wait on the mail provider and a queue worker can retry a failed send. For example, this handler ships an order and emails the customer:
 
 ```go
 package orders
@@ -438,6 +473,7 @@ func Ship(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	customer, err := model.Find[models.User](r, order.UserID)
 	if err != nil {
 		return web.Fail(err)
@@ -445,46 +481,35 @@ func Ship(r *web.Request) *web.Response {
 
 	// Ship the order...
 
-	if err := mail.To(customer).Send(r, mails.OrderShipped{Order: order}); err != nil {
+	if err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order}); err != nil {
 		return web.Fail(err)
 	}
 
-	return web.Back()
+	return web.RedirectRoute("orders.show", "order", order.ID)
 }
 ```
 
-`Send` renders and checks the email first, so a view that fails to render, an invalid address, or a missing recipient returns an error before anything reaches the provider. Then `Send` waits for the provider to accept the email, and returns the provider's error when the provider refuses it. Laravel doesn't retry a failed send, so [queue](#queueing-mail) email that must arrive.
+A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends email as this handler does, but passes the `ctx` it received instead of `r`.
 
-A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends email as the handler does. It passes the `ctx` it received in place of `r`.
+Both methods render and check the email before they return, so a view that fails to render, an invalid address, or a missing recipient returns an error at the call site before anything reaches your mail provider:
 
-Some mailables name their own recipients in their message's `To`, `CC`, or `BCC`, such as an invoice email that always goes to the user it's about. To send one of those, call `mail.Send` without `To`:
+- **`Queue`** pushes the rendered email onto your [queue](#queueing-mail), and returns right away while a queue worker delivers it, with retries that survive crashes and deploys.
+- **`Send`** delivers the email straight away and waits for the provider's answer, returning the provider's error when it refuses the email. Laravel doesn't retry a failed send, so use `Send` in a command, or in a job that retries on its own:
 
 ```go
-type InvoiceReceipt struct {
-	User   models.User
-	Number int
-}
-
-func (m InvoiceReceipt) Build() mail.Message {
-	return mail.Message{
-		To:      []mail.Address{m.User.MailAddress()},
-		Subject: fmt.Sprintf("Receipt for invoice #%d", m.Number),
-		View:    "mails.invoice-receipt",
-		Data:    m,
-	}
-}
+err := mail.To(customer).Send(ctx, mails.OrderShipped{Order: order})
 ```
+
+If a mailable already names its recipients in its message, as [`InvoicePaid`](#writing-mailables) does, you may skip `mail.To` and pass the mailable straight to `mail.Queue` or `mail.Send`:
 
 ```go
-err := mail.Send(r, mails.InvoiceReceipt{User: user, Number: 42})
+err := mail.Queue(r, mails.InvoicePaid{User: user, Number: 42, PDF: pdf})
 ```
-
-`mail.Queue` [queues](#queueing-mail) such a mailable in the same way.
 
 <a name="recipients"></a>
 ### Recipients
 
-`To`, `CC`, and `BCC` take any value that has a `MailAddress` method, such as a `mail.Address`. New applications give the `User` model this method in `models/user.go`, so you may pass a user directly:
+`To`, `CC`, and `BCC` take any number of values that have a `MailAddress` method, such as a `mail.Address`. New applications give the `User` model this method in `models/user.go`, so you may pass a user directly:
 
 ```go
 // models/user.go
@@ -493,77 +518,99 @@ func (u User) MailAddress() mail.Address {
 }
 ```
 
-Give any other model that receives email a `MailAddress` method of its own, such as a team that receives its invoices at a billing address.
-
-Each call adds recipients and returns a new mailer, so you may chain the calls, and keep the mailer to send several emails to the same people. For example, this mailer sends to the user, copies the sales team, and blind-copies an audit mailbox:
+Give any other model that receives email a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. Each call adds recipients and returns a new mailer, so you may chain the calls, and keep a mailer to send several emails to the same people:
 
 ```go
-mailer := mail.To(user).
+mail.To(user)
+mail.To(mail.Address{Name: "Taylor Otwell", Email: "taylor@laravel.com"})
+mail.To(
+	mail.Address{Email: "taylor@laravel.com"},
+	mail.Address{Email: "james@laravel.com"},
+)
+mail.To(user).
 	CC(mail.Address{Email: "sales@example.com"}).
 	BCC(mail.Address{Email: "audit@example.com"})
 ```
 
-A mailable may also name recipients in its message's `To`, `CC`, and `BCC` fields. Laravel sends the email to those recipients as well as the ones the mailer names.
+The signed-in user is a `*models.User`, which has the same method, so a handler may send straight to them. For example, suppose your application defines a `Welcome` mailable:
+
+```go
+func ResendWelcome(r *web.Request) *web.Response {
+	if err := mail.To(models.CurrentUser(r)).Queue(r, mails.Welcome{}); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Text("We've sent the welcome email again.")
+}
+```
 
 <a name="queueing-mail"></a>
 ### Queueing mail
 
-`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and Laravel doesn't retry a failed send. To answer the visitor first and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
-
-```go
-if err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order}); err != nil {
-	return web.Fail(err)
-}
-```
-
-`Queue` renders the email right away, so a view that fails to render or a missing recipient returns an error in the handler, as it does with `Send`. The job holds the rendered email, encrypted with your application key, and a worker sends it through the same mailer. The worker tries three times, ten seconds and then a minute apart. When the provider rejects the email for good, such as for an address that doesn't exist, the job fails without another try, and `laravel queue:failed` lists it.
-
-The job stores where each attachment's file is, not the file itself, so the file must still exist when the worker sends the email. `AttachData` and `AttachUpload` are the exceptions, because the job keeps their bytes. `Queue` returns an error for an attachment from `AttachFS`, which the job can't store, so attach that file with `AttachDisk`, `AttachFile`, or `AttachData` instead.
-
-Queued email goes to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. To change them for one email, call `OnConnection` or `OnQueue` before `Queue`. You may also call `Delay`, which holds the email for a while before a worker may send it. For example, this email goes to the `mail` queue and waits ten minutes:
+`Queue` sends the email from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails. Queued email goes to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. Before you call `Queue`, you may delay the email and choose where its job goes. In the `Ship` handler above:
 
 ```go
 err := mail.To(customer).
-	OnQueue("mail").
 	Delay(10*time.Minute).
+	OnConnection("redis").
+	OnQueue("mail").
 	Queue(r, mails.OrderShipped{Order: order})
 ```
 
-`Send` ignores all three methods and sends the email right away.
+Laravel renders the email when you queue it, and encrypts it with your application key, so password reset links and other secrets are safe in the queue. The worker tries three times, ten seconds and then a minute apart. When the provider rejects the email for good, such as for an address that doesn't exist, the job fails without another try, and `laravel queue:failed` lists it. Like every job, an email queued with a transaction's `ctx` waits for the [transaction](queues.md#jobs-and-database-transactions) to commit, and a rollback discards it.
+
+The email's content is fixed when you queue it, so a delayed email shows the order as it was then. When an email must show data as of sending, dispatch a [job](queues.md) of your own that loads the data and calls `Send`:
+
+```go
+// jobs/send_delivery_update.go
+package jobs
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/model"
+
+	"app/mails"
+	"app/models"
+)
+
+type SendDeliveryUpdate struct {
+	OrderID int64
+}
+
+func (j SendDeliveryUpdate) Handle(ctx context.Context) error {
+	order, err := model.Find[models.Order](ctx, j.OrderID)
+	if err != nil {
+		return err
+	}
+
+	customer, err := model.Find[models.User](ctx, order.UserID)
+	if err != nil {
+		return err
+	}
+
+	return mail.To(customer).Send(ctx, mails.OrderShipped{Order: order})
+}
+```
 
 <a name="sending-in-the-background"></a>
 ### Sending in the background
 
-If your application doesn't run a queue worker, you may still answer the visitor first and send the email as [background work](context.md#background-work). In the `Ship` handler above, the handler then returns without waiting for the provider:
+If you want to send an email without waiting for your mail provider and without running a queue worker, send it as [background work](context.md#background-work). In the `Ship` handler above, the handler then returns without waiting for the provider:
 
 ```go
 r.Background(func(ctx context.Context) error {
 	return mail.To(customer).Send(ctx, mails.OrderShipped{Order: order})
 })
 
-return web.Back()
+return web.RedirectRoute("orders.show", "order", order.ID)
 ```
 
-Inside a [transaction](database.md#transactions), the send starts once the transaction commits, and a rollback discards it. Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, Laravel doesn't retry a failed background send, and a crash loses the email. A queued email has neither problem, so use `Queue` for email that must arrive.
+Inside a [transaction](database.md#transactions), the background send starts once the transaction commits, and a rollback discards it. Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, background work isn't stored anywhere, so a failed send isn't retried and a crash loses the email. Use [`Queue`](#queueing-mail) for email that must arrive.
 
-<a name="sending-after-a-commit"></a>
-### Sending after a commit
-
-An email about data that you write in a [transaction](database.md#transactions) should only go out once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. `Queue` already waits when you pass it the transaction's `ctx`. The job joins the queue when the transaction commits, and a rollback drops the job. `Send` doesn't wait, so call it from `db.AfterCommit`, which runs the function after the commit and skips it on a rollback:
-
-```go
-err := db.Transaction(r, func(ctx context.Context) error {
-	if err := model.Create(ctx, &order); err != nil {
-		return err
-	}
-
-	return db.AfterCommit(ctx, func(ctx context.Context) error {
-		return mail.To(customer).Send(ctx, mails.OrderPlaced{Order: order})
-	})
-})
-```
-
-When the send fails, the order stays saved. `Transaction` [reports](errors.md#reporting-and-carrying-on) the error to your report hook and returns `nil`.
+> [!NOTE]
+> `Queue` automatically waits for an active [database transaction](database.md#transactions) to commit before dispatching, whereas `Send` delivers immediately. If you call `Send` inside a transaction, wrap it in [`db.AfterCommit`](database.md#after-commit-work).
 
 <a name="attachments"></a>
 ## Attachments
@@ -580,7 +627,7 @@ func (m InvoicePaid) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d", m.Number),
 		View:    "mails.invoice-paid",
-		Data:    m.Number,
+		Data:    m,
 		Attachments: []mail.Attachment{
 			mail.AttachData(m.PDF, fmt.Sprintf("Invoice-%d.pdf", m.Number)),
 			mail.AttachFile("resources/terms.pdf"),
@@ -589,26 +636,28 @@ func (m InvoicePaid) Build() mail.Message {
 }
 ```
 
-A file may come from memory, from your application's own files, from a storage disk, or from the web. Each source has its own function:
+A file may come from memory, from your application's own files, from a storage disk, or from the web. Laravel has a function for each source:
 
-| Function | Attaches | Reads the file |
-| --- | --- | --- |
-| `AttachData(data, name)` | Bytes you already have | Already in memory |
-| `AttachUpload(upload, name)` | A file that the visitor [uploaded](requests.md#files) | When the email renders |
-| `AttachFile(path)` | A file on disk. A relative path is relative to your application's base path. | When the email sends |
-| `AttachDisk(disk, name)` | A file on one of your application's [storage disks](filesystem.md), by the disk's name | When the email sends |
-| `AttachFS(fsys, name)` | A file in any `fs.FS`, such as files you embed | When the email sends |
-| `AttachURL(url)` | A file at an HTTPS URL. Resend fetches it itself, and other transports download it. | When the email sends |
+| Function | Attaches |
+| --- | --- |
+| `AttachData(data, name)` | Bytes you already have in memory, such as a PDF your application generated. |
+| `AttachUpload(upload, name)` | A file that the visitor [uploaded](requests.md#files) with the current request. |
+| `AttachFile(path)` | A file shipped with your application. A relative path is relative to your application's base path. |
+| `AttachDisk(disk, name)` | A file on one of your application's [storage disks](filesystem.md), such as S3, by the disk's name. |
+| `AttachFS(fsys, name)` | A file in any `fs.FS`, such as files you embed. |
+| `AttachURL(url)` | A file at an HTTPS URL. Resend fetches it itself, and other transports download it. |
 
-`As` sets the file name that the recipient sees, and `WithMime` sets the content type:
+An email's attachments may total up to 25 MiB. You may chain `As` and `WithMime` on any attachment to set the file name and content type that the recipient sees. By default, the name is the last part of the path or URL, and the content type follows the name's extension, such as `application/pdf` for `Contract.pdf`:
 
 ```go
-mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf")
+mail.AttachURL("https://acme.test/guides/onboarding").
+	As("Onboarding.pdf").
+	WithMime("application/pdf")
 ```
 
-By default, the name is the last part of the path or URL, and the content type is the one the name suggests, such as `application/pdf` for `Contract.pdf`. An email's attachments may hold up to 25 MiB together.
+`AttachFile`, `AttachDisk`, `AttachFS`, and `AttachURL` read the file when the email is sent. A queued email's job stores only where each of those files is, so the file must still exist when the worker sends the email, and `Queue` returns an error for an attachment from `AttachFS`, which the job can't store. `AttachData` and `AttachUpload` are the exceptions, because the job holds their bytes.
 
-Laravel deletes an uploaded file once the response is sent, so `AttachUpload` reads the file when you call `Send` or `Queue`, and a queued email's job holds the file's bytes. Laravel detects the content type from the file's contents, such as `application/pdf`, rather than trusting what the visitor's browser claims. For example, this handler emails the user a copy of the signed contract they upload:
+Laravel deletes an uploaded file once the response is sent, so `AttachUpload` reads the file when you call `Send` or `Queue`. It detects the content type from the file's contents, rather than trusting what the visitor's browser claims. For example, this handler emails the user a copy of the signed contract they upload:
 
 ```go
 func StoreContract(r *web.Request) *web.Response {
@@ -617,7 +666,7 @@ func StoreContract(r *web.Request) *web.Response {
 		return web.Invalid("contract", "Choose the signed contract to upload.")
 	}
 
-	err := mail.To(r.User[models.User]()).Queue(r, mail.Message{
+	err := mail.To(models.CurrentUser(r)).Queue(r, mail.Message{
 		Subject:     "Your signed contract",
 		Text:        "Here's a copy of the contract you signed.",
 		Attachments: []mail.Attachment{mail.AttachUpload(contract, "Contract.pdf")},
@@ -630,7 +679,7 @@ func StoreContract(r *web.Request) *web.Response {
 }
 ```
 
-The visitor's browser names the file, so give the attachment a name of your own, such as `Contract.pdf`, or pass `contract.Name` to keep the visitor's. The job keeps the whole file until a worker sends the email, so for a large file, [store the upload](requests.md#keeping-uploaded-files) on a disk your workers can reach and attach it with `AttachDisk` instead.
+The visitor's browser names the file, so give the attachment a name of your own, such as `Contract.pdf`, or pass `contract.Name` to keep the visitor's. The job holds the whole file until a worker sends the email, so for a large file, [store the upload](requests.md#keeping-uploaded-files) on a disk your workers can reach and attach it with `AttachDisk` instead. Make sure the file stays on the disk until the email and any retries are sent, and clean up old attachments with a storage lifecycle rule or a [scheduled task](scheduling.md).
 
 <a name="inline-images"></a>
 ### Inline images
@@ -654,12 +703,12 @@ The view then shows the image with a `cid:` URL and the same content ID:
 <a name="tracing-and-logging"></a>
 ## Tracing and logging
 
-When your application [exports traces](tracing.md), Laravel traces each email in a `mail.render` span and a `mail.send` span, inside the span of the request, command, or job that sends it. The spans carry the mailable's type, the mailer, the transport, the email's ID, and how many recipients it has, but never addresses, subjects, or bodies. A `mail.send` span that fails holds the transport's error. Each successful send also writes a `debug` line, `Mail sent`, with the mailer, the email's ID, and the mailable's type.
+When your application [exports traces](tracing.md), Laravel traces each email in a `mail.render` span and a `mail.send` span, inside the span of the request, command, or job that sends it. The spans carry the mailable's type, the mailer, the transport, the email's ID, and how many recipients it has, but never addresses, subjects, or bodies. Each successful send also writes a `Mail sent` line at the `debug` level that names the mailer, the email's ID, and the mailable's type.
 
 <a name="writing-a-transport"></a>
 ## Writing a transport
 
-Sometimes you'll want to send through a provider that Laravel doesn't include, such as Postmark. To do so, write a transport, which is any type with a `Send(ctx, *mail.Email) error` method. For example, this transport posts each email to Postmark's API with Laravel's [HTTP client](http-client.md), so the HTTP client fake can answer it in your tests:
+To deliver email through another provider, such as Postmark, write a transport, which is any type with a `Send(ctx, *mail.Email) error` method. For example, this Postmark transport uses Laravel's [HTTP client](http-client.md), so you can test it with the HTTP client fake:
 
 ```go
 // mails/postmark.go
@@ -698,9 +747,9 @@ func (p Postmark) Send(ctx context.Context, email *mail.Email) error {
 }
 ```
 
-The transport receives an email that Laravel has already rendered and checked. For a provider that takes a raw message, `email.MIME(ctx)` returns the email in MIME form and reads its attachments into the message. Return the provider's error from `Send`, so the code that sent the email receives it, and a queue worker retries a queued email.
+The transport receives an email that Laravel has already rendered and checked. For a provider that takes a raw message, `email.MIME(ctx)` returns the email in MIME form with its attachments. Return provider errors from `Send`, so the code that sent the email receives them and queue workers retry failed deliveries. A `4xx` response from `EnsureSuccessful`, other than `408`, `409`, or `429`, fails a queued email immediately without retrying, because repeating the request would receive the same rejection.
 
-Add the transport as a mailer in your options' `Mailers`, under the name that `MAIL_MAILER` selects. This example reads the API token from a `POSTMARK_TOKEN` variable:
+Add the transport as a mailer in your options' `Mailers` in `bootstrap/app.go`, under the name that `MAIL_MAILER` selects. This example reads the API token from a `POSTMARK_TOKEN` variable:
 
 ```go
 // bootstrap/app.go
@@ -716,13 +765,16 @@ func Options() laravel.Options {
 }
 ```
 
+Then select the mailer and supply its token in `.env`:
+
 ```ini
 MAIL_MAILER=postmark
+POSTMARK_TOKEN=pm_123
 ```
 
-A mailer in `Mailers` with the name of one of Laravel's own, such as `smtp`, replaces Laravel's mailer. A [package](packages.md) may add a mailer from its `Register` method by calling `app.Mailer("postmark", transport)`. If your options' `Mailers` has a mailer with the same name, Laravel uses yours.
+A mailer in `Mailers` with the name of one of Laravel's own, such as `smtp`, replaces Laravel's mailer. If you're shipping a reusable transport in a [package](packages.md), add the mailer from the package's `Register` method with `app.Mailer("postmark", transport)` instead. An application's own mailer with the same name wins.
 
-A transport may also read options that a message sets in `Options`, as the `resend` transport reads its templates. Define an option as a type with a `TransportOption` method that returns the option's name:
+A custom transport may also define provider-specific options, like Resend's templates and topics. An option is a type whose `TransportOption` method returns the option's name. A queued email holds its options as JSON, so the option's type must encode to JSON:
 
 ```go
 type MessageStream struct {
@@ -732,19 +784,30 @@ type MessageStream struct {
 func (MessageStream) TransportOption() string { return "postmark.message_stream" }
 ```
 
-An email that waits in a queue holds its options as JSON, so the option's type must encode to JSON. In the transport's `Send`, read the option with the email's `Option` method, which also reports whether the email has one:
+List the option in a message's `Options`, then read it inside your transport's `Send` with the email's `Option` method, which also reports whether the email has one:
 
 ```go
+// When building the message...
+mail.Message{
+	Subject: "Product updates",
+	View:    "mails.updates",
+	Options: []mail.TransportOption{MessageStream{ID: "broadcast"}},
+}
+
+// Inside Postmark's Send...
 stream, ok, err := email.Option[MessageStream]()
 if err != nil {
 	return err
+}
+if !ok {
+	stream.ID = "outbound"
 }
 ```
 
 <a name="testing"></a>
 ## Testing
 
-When you test code that sends email, you want to know which email it sent and to whom, without reaching a provider. `mailtest.New` installs a fake transport in your test's application, which then sends every email through the fake, and the fake records each one. The fake records the rendered email, so your assertions cover the views, and a view that fails to render fails the test:
+When you test code that sends email, you want to know which email it sent and to whom, without reaching a provider. `mailtest.New` gives your test's application a fake mailer that records email instead of sending it. The fake keeps each mailable with the email it rendered, so your assertions can check the mailable's fields as well as the views, and a view that fails to render fails the test:
 
 ```go
 package feature_test
@@ -764,38 +827,56 @@ func TestShippingAnOrderEmailsTheCustomer(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)
 
-	// Create the user and the order...
+	// Create the user and order 42...
 
 	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
 
-	emails.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
-		return m.Order.ID == 42 && email.HasTo("taylor@laravel.com") && strings.Contains(email.HTML, "Track your order")
+	emails.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {
+		return m.Order.ID == 42 && email.HasTo("taylor@laravel.com")
 	})
 }
 ```
 
-The fake's assertions take the mailable's type, and an optional function that receives the mailable and its rendered email. When you pass the function, Go infers the type from the function's first argument:
+`Send` counts as sent, and `Queue` counts as queued. The fake records queued email instead of queueing it, so the test needs no worker. The assertions take the mailable's type, and an optional function that receives the mailable and its email. When you pass the function, Go infers the type from the function's first argument:
 
 | Method | Asserts or returns |
 | --- | --- |
-| `AssertSent[T](match...)` | A mailable of type `T` was sent, and matches when you pass `match` |
-| `AssertSentTimes[T](count)` | Exactly `count` mailables of type `T` were sent |
+| `AssertSent[T](match...)`, `AssertQueued[T](match...)` | A mailable of type `T` was sent, or queued, and matches when you pass `match` |
+| `AssertSentTimes[T](count)`, `AssertQueuedTimes[T](count)` | Exactly `count` mailables of type `T` were sent, or queued |
 | `AssertNotSent[T]()` | No mailable of type `T` was sent or queued |
-| `AssertQueued[T](match...)` | A mailable of type `T` was queued, and matches when you pass `match` |
-| `AssertQueuedTimes[T](count)` | Exactly `count` mailables of type `T` were queued |
 | `AssertNothingSent()` | No email was sent or queued |
-| `Sent[T]()` | Each sent mailable of type `T` and its email, in order |
-| `Queued[T]()` | Each queued mailable of type `T`, its email, and where it went, in order |
+| `Sent[T]()`, `Queued[T]()` | Each sent, or queued, mailable of type `T` with its email, in order |
 | `Emails()`, `QueuedEmails()` | Every email that was sent, or queued, in order |
 
-The email has the fields a transport reads, such as `Subject`, `HTML`, `Text`, and `Attachments`. Its `HasTo`, `HasCC`, and `HasBCC` methods check recipients. When an assertion fails, the test shows each email that was sent.
-
-The fake records queued email in place of queueing it, so the test needs no worker. Email queued inside a transaction is recorded at the commit, and a rollback drops it, as the queue would. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
+The email passed to the match function has the fields a transport reads, such as `Subject`, `HTML`, `Text`, and `Attachments`, and its `HasTo`, `HasCC`, and `HasBCC` methods check recipients:
 
 ```go
-emails.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {
-	return m.Order.ID == 42 && email.HasTo("taylor@laravel.com") && email.Queue == "mail"
+emails.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
+	return m.Order.ID == 42 &&
+		email.HasTo("taylor@laravel.com") &&
+		email.HasCC("sales@example.com") &&
+		email.Subject == "Order #42 has shipped" &&
+		strings.Contains(email.HTML, "Track your order")
 })
 ```
 
-To test a mailable on its own, render it with `mail.Render`, as in [Previewing mail](#previewing-mail), and check the email it returns.
+For a queued email, the match function of `AssertQueued` receives a `mail.QueuedEmail`, which also holds the `Connection`, `Queue`, and `Delay` the email was queued with. An empty `Connection` or `Queue` means the default:
+
+```go
+emails.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {
+	return email.Connection == "redis" && email.Queue == "mail" && email.Delay == 10*time.Minute
+})
+```
+
+To test a mailable on its own without going through a route, render it with `mail.Render` and inspect the returned email:
+
+```go
+email, err := mail.Render(client.Context(), mails.OrderShipped{Order: order})
+if err != nil {
+	t.Fatal(err)
+}
+
+if !strings.Contains(email.Text, "We've packed up order #42") {
+	t.Errorf("text body = %q", email.Text)
+}
+```

@@ -2,15 +2,13 @@
 
 - [Introduction](#introduction)
 - [Creating and rendering views](#creating-and-rendering-views)
-    - [Embedding views](#generating-views)
-    - [Organizing views](#nested-view-directories)
+    - [Nested view directories](#nested-view-directories)
     - [Determining if a view exists](#determining-if-a-view-exists)
     - [Rendering a view to a string](#rendering-a-view-to-a-string)
 - [Passing data to views](#passing-data-to-views)
     - [Sharing data with all views](#sharing-data-with-all-views)
     - [Passing markup](#passing-markup)
 - [Rendering fragments](#rendering-fragments)
-- [Error pages](#error-pages)
 - [Reloading and deploying views](#reloading-and-deploying-views)
 - [Views from packages](#views-from-packages)
 - [Testing views](#testing-views)
@@ -18,7 +16,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Building a whole HTML page as a string in a handler isn't practical. Views put your HTML in its own files, under `resources/views`, so your handlers only gather the data a page needs. Views are written with Go's [`html/template`](https://pkg.go.dev/html/template), which escapes each value for the place it appears, such as HTML text, an attribute, a URL, or a script. Here's a view that greets a user by name:
+Returning entire HTML documents as strings from your route handlers isn't practical. Views separate your HTML into dedicated files under `resources/views`, leaving your handlers focused on loading the data a page needs.
+
+Laravel's views are [templates](templates.md) written with Go's [`html/template`](https://pkg.go.dev/html/template), which escapes every value for the place it appears, such as HTML text, an attribute, or a URL. For example, a simple greeting view in `resources/views/greeting.html` looks like this:
 
 ```html
 <!-- resources/views/greeting.html -->
@@ -30,14 +30,15 @@ Building a whole HTML page as a string in a handler isn't practical. Views put y
 </html>
 ```
 
-New applications build most of their pages in React with [Inertia](inertia.md), which fits interactive applications best. Views are still the right tool when you want pages rendered on the server, such as with [htmx](https://htmx.org), and Inertia itself uses one view, `resources/views/app.html`, as the HTML document around every page.
+New Laravel applications build most of their UI with [Inertia](inertia.md) and React, which is the best fit for interactive web applications. Views are still useful whenever you want server-rendered HTML pages (including with tools like [htmx](https://htmx.org)), as well as for Inertia's [root view](inertia.md#the-root-view) and HTML [emails](mail.md).
 
-This page covers creating views and giving them data. To learn the template syntax itself, such as loops, layouts, and components, check out the [templates guide](templates.md). To give each page its own title, description, and social tags, check out the [head metadata guide](head.md).
+> [!NOTE]
+> Looking for details on template syntax such as loops, layouts, and helpers? Check out the [templates guide](templates.md).
 
 <a name="creating-and-rendering-views"></a>
 ## Creating and rendering views
 
-To create a view, place a file with the `.html` extension in `resources/views`. Its name is its path without the extension, so `resources/views/greeting.html` is `greeting`. Return it from a handler with `web.View`, and give it its data:
+To create a view, place a file with the `.html` extension in `resources/views`, then return it from a handler with `web.View`:
 
 ```go
 package greetings
@@ -49,56 +50,27 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-The view renders after your handler returns. If the view fails, such as when a link names a route that doesn't exist or the view reads a field its data doesn't have, Laravel responds with a `500`. A view name that doesn't exist also gets a `500`. In [debug mode](errors.md#debug-mode), the error page names the view and the line that failed.
+The first argument is the view's name (its path inside `resources/views` without the `.html` extension), and the second argument is the data to pass to the view, which the view reads as `.`. For a view that needs no data, pass `nil`, as in `web.View("about", nil)`.
 
-Some pages have no logic behind them, such as an about page whose content lives entirely in its view. Writing a handler that only renders the view would add a function with nothing in it, so you may register the route with `route.View` in `routes/web.go` instead. Give it the URI, the view's name, and the view's data:
+The view renders right after your handler returns. If the view doesn't exist, or reads a field that its data doesn't have, Laravel responds with a `500` error. In [debug mode](errors.md#debug-mode), the error page names the view and the line that failed.
 
-```go
-route.View("/about", "about", nil)
-```
-
-<a name="generating-views"></a>
-### Embedding views
-
-Your views compile into your application's binary, so a deploy ships one file. New applications embed the `resources/views` directory in `resources/resources.go`, and `bootstrap/app.go` gives the embedded files to Laravel as the `Views` option:
-
-```go
-// resources/resources.go
-package resources
-
-import (
-	"embed"
-	"io/fs"
-)
-
-//go:embed views
-var files embed.FS
-
-var Views, _ = fs.Sub(files, "views")
-```
-
-```go
-// bootstrap/app.go
-Views: resources.Views,
-```
-
-You don't need to run a command to generate or compile views. Laravel parses every view when the application starts, so a view with a syntax error, or one that calls a function no one defined, stops the application with an error that names the file.
+For a static page that needs no handler logic or data of its own, register it directly in `routes/web.go` with [`route.View("/about", "about", nil)`](routing.md#view-and-inertia-routes).
 
 <a name="nested-view-directories"></a>
-### Organizing views
+### Nested view directories
 
-As your application grows, you may group its views in subdirectories, such as `resources/views/admin`. Name a view in a subdirectory with dots in place of slashes, so `resources/views/admin/dashboard.html` is `admin.dashboard`:
+Views may be organized into subdirectories under `resources/views`. Use "dot" notation to reference nested views, so `resources/views/admin/profile.html` is rendered as `admin.profile`:
 
 ```go
-return web.View("admin.dashboard", stats)
+return web.View("admin.profile", user)
 ```
 
-Views include each other by the same dotted names, as in `{{template "admin.sidebar" .}}`. Because dots stand for directories, keep them out of your file names.
+Views include other nested views using the same dot notation, such as `{{template "admin.sidebar" .}}`. Because dots stand for directories, keep them out of your file names.
 
 <a name="determining-if-a-view-exists"></a>
 ### Determining if a view exists
 
-Sometimes a page has a view of its own for some records and a shared one for the rest, such as a pricing page with a custom layout for a few plans. To check whether a view exists, call `view.Exists` with the view's name. It finds your own views and those of [packages](#views-from-packages):
+Sometimes a page has a view of its own for some records and a shared view for the rest, such as a pricing page with a custom layout for a few plans. To check whether a view exists before rendering it, call `view.Exists` with the request and the view's name. It checks both your application's views and views registered by [packages](#views-from-packages):
 
 ```go
 name := "plans." + plan.Slug
@@ -112,37 +84,45 @@ return web.View(name, plan)
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
 
-Sometimes you need a view's HTML rather than a response, such as when you save a copy of a monthly report to [file storage](filesystem.md). `view.Render` renders a view and returns its HTML as bytes. In a handler, pass `r`, so the view's helpers can read the request:
+Sometimes you need a view's rendered HTML rather than an HTTP response, such as when saving a generated report to [file storage](filesystem.md). Call `view.Render` with the request, the view's name, and its data, and it returns the HTML as bytes:
 
 ```go
-html, err := view.Render(r, "reports.summary", report)
-if err != nil {
-	return web.Fail(err)
+package reports
+
+import (
+	"github.com/laravel/go-framework/storage"
+	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/web"
+)
+
+type Summary struct {
+	Month  string
+	Orders int
+}
+
+func Store(r *web.Request) *web.Response {
+	html, err := view.Render(r, "reports.summary", Summary{Month: "October", Orders: 42})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := storage.From(r).Put(r, "reports/october.html", html); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/reports")
 }
 ```
 
-In a job or a command, pass the `ctx` it received. There is no request there, so the view may build links with `route`, read `config`, and call `vite`, but the helpers that read the request, such as `csrfField`, `auth`, and `head`, fail the render. Your site's layout usually calls `head`, so a page that extends that layout fails too.
+In a [job](queues.md) or a [command](console.md), pass the `ctx` it received instead of `r`. Without a request, the view may still build links with `route` and read `config`, but the helpers that read the request, such as `csrfField`, `auth`, and `head`, fail the render.
 
-For example, to save a copy of a report from a command, put the report in a view of its own, such as `reports.summary`. Your page includes `reports.summary` in its `content` block, and the copy uses a small layout that calls none of the request's helpers:
-
-```html
-<!-- resources/views/reports/print.html -->
-
-<!DOCTYPE html>
-<html lang="en">
-    <head><title>{{.Title}}</title></head>
-    <body>{{template "reports.summary" .}}</body>
-</html>
-```
-
-```go
-html, err := view.Render(ctx, "reports.print", report)
-```
+> [!WARNING]
+> Your site's layout usually calls `head`, so a view that extends that layout fails to render from a job or a command. Give such a view a small layout of its own that calls none of the request's helpers.
 
 <a name="passing-data-to-views"></a>
 ## Passing data to views
 
-A view takes one value from your handler, which the view calls `.`. Most pages show more than one thing, such as a title and a list of users, so pass a struct and let the view read each value by its field's name. For example, this handler loads the users and passes them to the view with a title:
+A view receives one value from your handler. Most pages show more than one thing, such as a title and a list of users, so pass a struct, and each of its fields becomes a value the view reads by name. For example, this handler loads the users and passes them to the view along with a title, so the view below can loop over `.Users` and render `{{.Title}}`:
 
 ```go
 package users
@@ -181,28 +161,32 @@ func Index(r *web.Request) *web.Response {
 </ul>
 ```
 
-A view can read only exported fields and methods, so name them with a capital letter. If the view reads a field that the struct doesn't have, the render fails. A map is more forgiving, and a missing key renders nothing.
-
-Laravel's [helpers](templates.md#laravels-helpers), such as `csrfField` and `old`, work in every view without data, so you don't pass the CSRF token or the old input yourself.
+A view can read only exported fields and methods, so name them with a capital letter. Defining a struct is especially helpful when multiple handlers render the same view, because the compiler checks that every handler supplies the right fields. You may also pass a `map[string]any`, but a misspelled key then renders nothing rather than failing.
 
 <a name="sharing-data-with-all-views"></a>
 ### Sharing data with all views
 
-Some data belongs on every page, such as the team the user is working in, which your layout's navigation shows. Rather than pass it to each view, share it from a [middleware](middleware.md) with `view.Share`. `view.Share` returns a copy of the request that carries the value under a name, which you pass on to `next`:
+When every view in your application needs the same value, such as your support email address, read it from your [configuration](configuration.md) with the `config` helper rather than passing it from each handler:
+
+```html
+<a href="mailto:{{config.Mail.FromAddress}}">Contact support</a>
+```
+
+For a value that your configuration doesn't hold, add a function that returns it to the `ViewFuncs` option in `bootstrap/app.go`. To learn how, check out the templates guide's section on [functions of your own](templates.md#functions-of-your-own).
+
+For data that varies per request, such as the team the user is working in, call `view.Share` inside a [middleware](middleware.md). `view.Share` returns a copy of the request that carries the value, so pass that copy on to `next`. Only views rendered during that request receive the shared value:
 
 ```go
 package teams
 
 import (
 	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
 )
 
-// ShareCurrent shares the team whose ID the session holds with every view.
 func ShareCurrent(r *web.Request, next web.Next) *web.Response {
 	id, ok := r.Session().Value[int64]("team_id")
 	if !ok {
@@ -218,39 +202,55 @@ func ShareCurrent(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-Add `ShareCurrent` to the `web` middleware group in `bootstrap/app.go` with `m.Web.Append(web.MiddlewareFunc(teams.ShareCurrent))`. Every view that the request renders, including your layout, may then read the team with `shared`. `shared` returns nothing when the request didn't share the name, so `with` skips its body for a user who hasn't picked a team:
+Add `ShareCurrent` to the `web` middleware group in `bootstrap/app.go` with `m.Web.Append(web.MiddlewareFunc(teams.ShareCurrent))`. Every view the request renders, including your layout, may then read the team with `shared`, which returns nothing when the request didn't share that name:
 
 ```html
 {{with shared "team"}}<span>{{.Name}}</span>{{end}}
 ```
 
-A value that a middleware closer to the handler shares under the same name replaces the earlier one. The test assertions on a [view's data](#testing-views), such as `AssertViewHas`, don't see shared values, because they read only the data that the handler passed.
-
-You don't need to share the logged-in user. `{{user}}` returns it in any view, or nothing for a guest. For your application's name, URL, and other settings, `config` returns its [configuration](configuration.md), as in `{{config.App.Name}}`. To give every view a function of your own, such as one that formats prices, add it to the `ViewFuncs` option. To learn how, check out the templates guide's section on [functions of your own](templates.md#functions-of-your-own).
+When two middleware share a value under the same name, views receive the value from the middleware closer to the handler. You don't need to share the logged-in user, because `{{user}}` returns it in any view, or nothing for a guest.
 
 <a name="passing-markup"></a>
 ### Passing markup
 
-A view escapes every string it displays, so HTML your handler builds would show up as text. To display markup as it is, such as a post's body rendered from Markdown, pass it to the view as a `template.HTML`. Here, `renderMarkdown` is your own function that converts the post's body with the Markdown library you choose:
+Because views escape every string they output, raw HTML built in your handler would appear as literal text. When you want to render trusted HTML markup, such as a post body converted from Markdown, pass it to the view as a `template.HTML`. Here, `renderMarkdown` is your own function that converts Markdown with the library you choose:
 
 ```go
-return web.View("posts.show", ShowPage{Post: post, Body: template.HTML(renderMarkdown(post))})
+package posts
+
+import (
+	"html/template"
+
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type ShowPage struct {
+	Post models.Post
+	Body template.HTML
+}
+
+func Show(r *web.Request) *web.Response {
+	post, err := model.Find[models.Post](r, r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.View("posts.show", ShowPage{Post: post, Body: template.HTML(renderMarkdown(post.Body))})
+}
 ```
 
-```html
-<h1>{{.Post.Title}}</h1>
-<article>
-    {{.Body}}
-</article>
-```
+The view then outputs `{{.Body}}` as markup.
 
 > [!WARNING]
-> Never convert text a user typed to `template.HTML` without escaping or sanitizing it first. Its HTML would reach the page as it is and could run scripts in your users' browsers.
+> Never convert untrusted user input to `template.HTML` without escaping or sanitizing it first. Unescaped HTML is rendered as written and can allow cross-site scripting (XSS) attacks.
 
 <a name="rendering-fragments"></a>
 ## Rendering fragments
 
-A page that updates part of itself, such as with [htmx](https://htmx.org), asks the server for one piece of HTML rather than the whole page. Write that piece as a block of its own in the view:
+Sometimes a request only needs one section of a page, such as a form that [htmx](https://htmx.org) swaps in place after a submission. Instead of duplicating markup in a second view, render a single named block from the existing view. For example, this view defines its form as a `form` block:
 
 ```html
 <!-- resources/views/posts/create.html -->
@@ -264,18 +264,17 @@ A page that updates part of itself, such as with [htmx](https://htmx.org), asks 
     {{csrfField}}
     <input name="title" value="{{old "title" .}}">
     {{with error "title"}}<p class="error">{{.}}</p>{{end}}
-    ...
 </form>
 {{end}}
 ```
 
-To send only that block, call `Fragment` with the block's name. Laravel renders the `form` block of `posts.create` and leaves out the layout and the rest of the page:
+Call `Fragment` on the response to render only the `form` block, without the layout or the rest of the page:
 
 ```go
 return web.View("posts.create", "").Fragment("form")
 ```
 
-The full page and the fragment come from one view, so the two always match. Often one handler serves both: a normal visit gets the whole page, and htmx asks for the form alone. htmx sends an `HX-Request` header with its requests, so check for that header before you call `Fragment`:
+If a single handler serves both full page loads and partial updates, call `Fragment` only when the request asks for a piece of the page. htmx sends an `HX-Request` header with each of its requests:
 
 ```go
 res := web.View("posts.create", "")
@@ -286,7 +285,9 @@ if r.Header.Get("HX-Request") != "" {
 return res
 ```
 
-When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.AsType`, and give it to the view with `WithErrors`. `error` and `errors` then show these errors in place of the ones the session flashed:
+Now a normal visit to `/posts/create` renders the full page, while htmx receives only the `form` block.
+
+When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.AsType`, and pass it to the view with `WithErrors`, so the view's `error` and `errors` helpers show it:
 
 ```go
 package posts
@@ -316,7 +317,9 @@ func Store(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 
-		return web.View("posts.create", form.Title).Fragment("form").WithErrors(invalid).
+		return web.View("posts.create", form.Title).
+			Fragment("form").
+			WithErrors(invalid).
 			WithStatus(http.StatusUnprocessableEntity)
 	}
 
@@ -326,46 +329,38 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Because the handler doesn't redirect, Laravel flashes no old input, and `old` has nothing to show. Pass what the user typed to the view yourself, as this handler does with `form.Title`, and the view gives that value to `old` as the default. htmx swaps a `422` response into the page only when you [configure it to](https://htmx.org/docs/#response-handling).
-
-<a name="error-pages"></a>
-## Error pages
-
-To show your own page for an error, add a view for its status in `resources/views/errors`, such as `errors/404.html`. For every other status of a class, add `errors/4xx.html` or `errors/5xx.html`. The view receives a `web.ErrorPage` with the `Status`, its `Title`, such as "Not Found", and the `Message` for the visitor:
-
-```html
-<!-- resources/views/errors/404.html -->
-
-{{template "layout" .}}
-
-{{define "content"}}<h1>Sorry, we couldn't find that page.</h1>{{end}}
-```
-
-```html
-<!-- resources/views/errors/4xx.html -->
-
-{{template "layout" .}}
-
-{{define "content"}}<h1>{{.Status}}: {{.Message}}</h1>{{end}}
-```
-
-If a status has no view of its own or of its class, or its view fails to render, Laravel shows its built-in error page. A request that expects JSON still receives JSON. In debug mode, a server error still shows Laravel's debug page, so you can see what went wrong.
-
-If your application uses Inertia, its [error page](inertia.md#error-pages) takes the place of these views on the routes that run `inertia.Middleware`.
+Because the handler doesn't redirect, Laravel flashes no old input. Pass what the user typed to the view yourself, as this handler does with `form.Title`, and the view gives it to `old` as the default value. By default, htmx doesn't swap in a `422` response, so [configure it to](https://htmx.org/docs/#response-handling).
 
 <a name="reloading-and-deploying-views"></a>
 ## Reloading and deploying views
 
-In debug mode, Laravel reads your views from `resources/views` on disk, and reads them again when one changes. While `npm run dev` runs, saving a view reloads the page in your browser, without restarting the application. An edit to a `.go` file or `.env` restarts the application first.
+In [debug mode](configuration.md#debug-mode), Laravel reads your views from `resources/views` on disk and reads them again when one changes, so your edits appear without restarting the application. While `npm run dev` runs, saving a view also reloads the page in your browser.
 
-Outside debug mode, Laravel uses the views embedded in your binary. Your servers don't need a copy of `resources/views`, and there's no view cache to warm or clear when you deploy.
+Outside debug mode, Laravel uses views compiled into your application's binary. New applications embed the `resources/views` directory in `resources/resources.go` and pass it to Laravel as the `Views` option in `bootstrap/app.go`, so your servers don't need a copy of `resources/views`. Laravel parses every view when the application starts, so a view with a syntax error stops the application with an error that names the file.
 
 <a name="views-from-packages"></a>
 ## Views from packages
 
-A [package](packages.md#views) ships its views in a namespace of its own, and you render a package's view by its namespace and name, as in `web.View("inspire::quote", quote)`. Laravel's own [mail components](mail.md#mail-components) live in the `mail` namespace, too.
+A [package](packages.md) that provides pages or emails ships its own views by embedding them in its module, then registering them under a namespace with `app.Views` in its `Register` method:
 
-Sometimes you'll want to change how a package's page looks, such as to match your layout. Put your own file with the same name in `resources/views/vendor/<namespace>`, such as `resources/views/vendor/inspire/quote.html`. Your file replaces that view everywhere, and the package's other views stay as they are. To start from the package's copy, run `vendor:publish` with the namespace and the view, and edit the file it writes:
+```go
+//go:embed views
+var views embed.FS
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	files, err := fs.Sub(views, "views")
+	if err != nil {
+		return err
+	}
+	app.Views("inspire", files)
+
+	return nil
+}
+```
+
+Package views are referenced with a `namespace::` prefix, so `inspire::quote` resolves to the package's `views/quote.html`. Laravel's own [mail components](mail.md#mail-components) live in the `mail` namespace.
+
+To override a package's view in your application, place your customized view at `resources/views/vendor/inspire/quote.html`, which Laravel checks before falling back to the package's copy. To start from the package's copy, run `vendor:publish` with the namespace and the view's name, then edit the file it writes:
 
 ```shell
 laravel vendor:publish inspire quote
@@ -374,7 +369,7 @@ laravel vendor:publish inspire quote
 <a name="testing-views"></a>
 ## Testing views
 
-Your views are worth testing like the rest of your application, because a mistake in a view, such as a misspelled field, shows up only when the view renders. In your [HTTP tests](testing.md), request the page and check what it shows with `AssertSee`:
+In your [HTTP tests](testing.md), you may assert which view a response rendered and inspect the data passed to it:
 
 ```go
 package feature_test
@@ -382,38 +377,27 @@ package feature_test
 import (
 	"testing"
 
+	"app/database/factories"
+	"app/models"
 	"app/tests"
 )
 
-func TestTheGreetingShowsTheName(t *testing.T) {
+func TestTheUsersPageListsUsers(t *testing.T) {
 	client := tests.New(t)
+	client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 
-	client.Get("/greeting").AssertOK().AssertSee("Hello, James")
+	client.Get("/users").
+		AssertOK().
+		AssertViewIs("users.index").
+		AssertViewHas("Users.0.Name", "Taylor").
+		AssertViewWhere("Users", func(users []models.User) bool { return len(users) == 1 })
 }
 ```
 
-`AssertSee` finds text whether you write it as it is or as the view escapes it, so `AssertSee("Tom & Jerry")` matches `Tom &amp; Jerry` in the HTML.
+`AssertViewHas`, `AssertViewMissing`, `AssertViewPresent`, and `AssertViewWhere` take a path of struct fields, map keys, and list indexes separated by dots, and inspect the data passed directly to `web.View` (not data [shared](#sharing-data-with-all-views) by a middleware). To assert on the rendered HTML output itself, use `AssertSee`, which matches text whether or not the view escaped it, so `AssertSee("Tom & Jerry")` matches `Tom &amp; Jerry`.
 
-To check that a handler rendered the right view with the right data, pass `AssertRenders` the view's name and the data you expect. Laravel renders it with the response's request and session and compares the HTML:
-
-```go
-func TestTheGreetingGreetsJames(t *testing.T) {
-	client := tests.New(t)
-
-	client.Get("/greeting").AssertOK().AssertRenders("greeting", "James")
-}
-```
-
-When the two differ, the failure shows where. A response that rendered a [fragment](#rendering-fragments) is compared with the same fragment of the view you name.
-
-To check the view's name and a few values of its data without comparing the whole page, use `AssertViewIs` and `AssertViewHas`. A path names a struct's field, a map's key, or a list's index, separated by dots, as in `Posts.0.Title`. `AssertViewWhere` passes a value to your function, and `AssertViewMissing` checks that the data has no such field:
+To check the whole page at once, pass `AssertRenders` the view's name and the data you expect. Laravel renders that view with the response's request and session and compares the HTML, showing where the two differ:
 
 ```go
-client.Get("/posts").AssertOK().
-	AssertViewIs("posts.index").
-	AssertViewHas("Posts.0.Title", "Hello").
-	AssertViewWhere("Posts", func(posts []models.Post) bool { return len(posts) == 3 }).
-	AssertViewMissing("Drafts")
+client.Get("/greeting").AssertOK().AssertRenders("greeting", "James")
 ```
-
-Give each page a test whose data takes each `if` and `range` branch in its view, so a mistake in a branch that rarely runs fails a test rather than a visitor's request.

@@ -1,8 +1,6 @@
 # Console
 
 - [Introduction](#introduction)
-- [Serving your application](#serving-your-application)
-    - [Serving the application yourself](#serving-the-application-yourself)
 - [Clearing the cache](#clearing-the-cache)
 - [Writing commands](#writing-commands)
     - [Arguments and options](#arguments-and-options)
@@ -12,14 +10,14 @@
     - [Styled text](#styled-text)
     - [Quiet and verbose output](#quiet-and-verbose-output)
 - [Prompting for input](#prompting-for-input)
+    - [Validating answers](#validating-answers)
     - [Menus](#menus)
     - [Suggestions and multiline answers](#suggestions-and-multiline-answers)
     - [Running unattended](#running-unattended)
 - [Showing progress](#showing-progress)
     - [Processing collections](#processing-collections)
-    - [Several bars at once](#several-bars-at-once)
-- [Stopping a command](#stopping-a-command)
-    - [Handling signals](#handling-signals)
+    - [Running work with a spinner](#running-work-with-a-spinner)
+- [Handling signals](#handling-signals)
     - [Long-running commands](#long-running-commands)
 - [Background work](#background-work)
 - [Testing commands](#testing-commands)
@@ -27,9 +25,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Not all of your application's work starts with a web request. You may need to import a CSV file every night, delete stale drafts, or fix a few rows in production. Console commands handle this work. They're part of your application's own binary, so a command reads the same configuration and database as your routes.
+Not every task in your application begins with an HTTP request. You may need to import a CSV file every night, delete stale drafts, or fix a few rows in production. Console commands handle these tasks from your application's own binary, with full access to your configuration, services, and models.
 
-When you run the binary without a command, it serves your application. When you name a command, it runs that command instead. While you develop, run commands through the [Laravel CLI](installation.md#installing-the-laravel-cli), which builds your application and then runs the command you name:
+Running your application's binary with no command serves your application. Passing a command name runs that command instead. While you develop, run commands through the [Laravel CLI](installation.md#installing-the-laravel-cli), which builds your application and then runs the command you name:
 
 ```shell
 laravel serve                 # serve the application
@@ -40,63 +38,7 @@ laravel help route:list       # show a command's help
 
 In production, you run the binary you built with the same arguments, such as `./app migrate --force`.
 
-This page covers serving your application and writing commands of your own. Each feature's guide covers the commands that come with it. For example, `route:list` is in [Routing](routing.md#listing-your-routes), `key:generate` is in [Encryption](encryption.md), `migrate` is in [Migrations](migrations.md), `queue:work` is in [Queues](queues.md#running-the-worker), and `schedule:run` is in [Task scheduling](scheduling.md#running-the-scheduler).
-
-<a name="serving-your-application"></a>
-## Serving your application
-
-The `serve` command serves your application on `127.0.0.1:8000` until you press Ctrl+C. It's also what your binary runs when you don't name a command, such as `./app` on a server. You may pass `--host` and `--port` to listen somewhere else:
-
-```shell
-laravel serve
-laravel serve --host=0.0.0.0 --port=8080
-```
-
-Without those options, the host and port come from the `SERVER_HOST` and `SERVER_PORT` [environment variables](configuration.md). In a container, set `SERVER_HOST=0.0.0.0` so the server listens on every interface. On Laravel Cloud, the server listens on the port that Cloud gives it, unless you set `SERVER_HOST` or `SERVER_PORT` yourself.
-
-The server logs one line for each request, which shows the request's status and how long it took. `LOG_LEVEL` decides which lines appear, as the [logging guide](logging.md) describes.
-
-When you deploy, your process manager stops the old server with `SIGTERM`, and Ctrl+C does the same thing on your machine. The server stops accepting connections, then gives the requests, [background work](context.md#background-work), and [ticks](scheduling.md#ticks) in progress up to 20 seconds to finish:
-
-```text
-● Stopping. Waiting up to 20s for the work in progress.
-```
-
-To change the wait, set `SERVER_SHUTDOWN_TIMEOUT` to a number of seconds. Keep it below your process manager's grace period, so the server finishes stopping before the process manager kills it. To learn what happens to a request that's still running at the deadline, check out the lifecycle guide's section on [shutting down](lifecycle.md#shutting-down).
-
-<a name="serving-the-application-yourself"></a>
-### Serving the application yourself
-
-Sometimes you may want your own `main` function, such as one that also runs a queue consumer in the same process. Build the application with `laravel.New`, then call its `Serve` method with an address:
-
-```go
-package main
-
-import (
-	"context"
-	"log"
-
-	laravel "github.com/laravel/go-framework"
-
-	"app/bootstrap"
-)
-
-func main() {
-	app, err := laravel.New(bootstrap.Options())
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer app.Close()
-
-	if err := app.Serve(context.Background(), ":8080"); err != nil {
-		log.Fatal(err)
-	}
-}
-```
-
-`Serve` stops gracefully, as the `serve` command does, when its context ends or the process receives `SIGINT` or `SIGTERM`. Unlike `laravel.Run`, `Serve` doesn't set the default logger or copy your `.env` file into the process's environment. Laravel still reads `.env` for your configuration.
-
-The application is also a standard `http.Handler`, so you may pass it to an `http.Server` of your own instead. Your server then decides when to stop, and Laravel doesn't run [ticks](scheduling.md#ticks) for it. Once your server has stopped, call `app.WaitBackground` with a deadline to let the requests' [background work](context.md#background-work) finish, then call `app.Close`.
+Every command receives a context that carries your application, so `config.From(ctx)`, your database queries, and your [log channels](logging.md) work as they do in handlers. Because there is no incoming HTTP request, a command has no session or cookies.
 
 <a name="clearing-the-cache"></a>
 ## Clearing the cache
@@ -107,18 +49,18 @@ After a deploy that changes what your application caches, you may want to start 
 laravel cache:clear
 ```
 
-The default `memory` store lives inside each process, so `cache:clear` can only empty the copy in its own process, and the command warns you about that. To empty the cache of a running server, restart the server.
+The default `memory` store lives inside each process, so `cache:clear` can't empty the `memory` store of a server that's already running. Restart the server instead.
 
 <a name="writing-commands"></a>
 ## Writing commands
 
-Besides the built-in commands, you may write your own. New applications keep them in the `commands` package, and each command gets its own file. To start a new command, run `make:command` with the name you'll type to run it:
+Beyond the built-in commands, you may write your own. New applications keep each command in its own file in the `commands` package. To start a new command, run `make:command` with the name you'll type to run it:
 
 ```shell
 laravel make:command posts:prune
 ```
 
-`make:command` writes `commands/prune_posts.go` and adds the new command to the `All` list in `commands/commands.go`, which `bootstrap/app.go` [registers](#registering-commands). A command is a type with four methods. `Name` is what you type to run it, `Description` is its line in `list` and `--help`, `Flags` declares its options, and `Run` does the work. For example, this command deletes drafts that nobody has edited in a while:
+`make:command` writes `commands/prune_posts.go` and adds the command to the `All` list in `commands/commands.go`, which your application [registers](#registering-commands). A command is a type with a `Name`, which you type to run it, a `Description`, which `list` and `--help` show, and a `Run` method, which does the work. For example, this command deletes drafts that nobody has edited in a while:
 
 ```go
 package commands
@@ -147,7 +89,10 @@ func (p *PrunePosts) Flags(flags *flag.FlagSet) {
 func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 	cutoff := date.Now(ctx).AddDate(0, 0, -p.days)
 
-	deleted, err := db.Table("posts").WhereNull("published_at").Where("updated_at", "<", cutoff).Delete(ctx)
+	deleted, err := db.Table("posts").
+		WhereNull("published_at").
+		Where("updated_at", "<", cutoff).
+		Delete(ctx)
 	if err != nil {
 		return err
 	}
@@ -165,20 +110,21 @@ laravel posts:prune --days=90
 laravel posts:prune --help
 ```
 
-The `ctx` that `Run` receives carries your application, as `r` does in a handler. That means `config.From(ctx)` returns your configuration, and the queries and models you run with `ctx` use your application's database. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
+The `ctx` that `Run` receives carries your application, as `r` does in a handler, so the queries you run with `ctx` use your application's database. `services.From(ctx)` returns your application's own [services](structure.md#services-and-settings), such as a payment provider's client. The `*console.Console`, `c`, writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
 
 <a name="arguments-and-options"></a>
 ### Arguments and options
 
-`Flags` declares the command's options on a standard `flag.FlagSet`. You'll usually bind each option to a field of the command, as `--days` is bound to `p.days` above. Laravel parses the options before it calls `Run`, and lists them in `--help`. Each run starts from the default you registered, so an option set on one run doesn't carry over to the next. If a command has no options, leave out `Flags`.
+The `Flags` method declares the command's options on a standard `flag.FlagSet`, usually bound to the command's fields, as `--days` is bound to `p.days` above. Laravel parses the options before it calls `Run` and lists them in `--help`. Each run starts from the defaults you declared, so an option set on one run doesn't carry over to the next. If a command has no options, leave out `Flags`.
 
-Sometimes a command needs values that aren't options, such as the IDs of the posts to publish. Laravel puts the arguments that follow the options in `c.Args`. Describe them in an `Arguments` method, so `--help` lists them and Laravel exits with status 2 when a required argument is missing. For example, this command publishes the posts whose IDs it receives:
+Sometimes a command needs values that aren't options, such as the IDs of the posts to publish. Laravel puts the arguments that follow the options in `c.Args`. Describe them in an `Arguments` method, so `--help` lists them and Laravel exits with status 2 when a required argument is missing. This command publishes the posts whose IDs it receives, and accepts a `--force` switch to publish posts that are already published again:
 
 ```go
 package commands
 
 import (
 	"context"
+	"flag"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
@@ -186,37 +132,51 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-// PublishPosts publishes drafts.
-type PublishPosts struct{}
+// PublishPosts publishes draft posts.
+type PublishPosts struct {
+	force bool
+}
 
 func (*PublishPosts) Name() string        { return "posts:publish" }
 func (*PublishPosts) Description() string { return "Publish draft posts" }
 
-func (*PublishPosts) Arguments() []laravel.Argument {
-	return []laravel.Argument{{Name: "ID", Description: "The IDs of the posts to publish", Required: true, Many: true}}
+func (p *PublishPosts) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&p.force, "force", false, "Publish posts that are already published again")
 }
 
-func (*PublishPosts) Run(ctx context.Context, c *console.Console) error {
-	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": date.Now(ctx)})
+func (*PublishPosts) Arguments() []laravel.Argument {
+	return []laravel.Argument{
+		{Name: "ID", Description: "The IDs of the posts to publish", Required: true, Many: true},
+	}
+}
 
-	return err
+func (p *PublishPosts) Run(ctx context.Context, c *console.Console) error {
+	posts := db.Table("posts").WhereIn("id", c.Args)
+	if !p.force {
+		posts = posts.WhereNull("published_at")
+	}
+
+	published, err := posts.Update(ctx, db.Values{"published_at": date.Now(ctx)})
+	if err != nil {
+		return err
+	}
+
+	c.Successf("Published %d posts.", published)
+
+	return nil
 }
 ```
 
 ```shell
-laravel posts:publish 3 7 12
+laravel posts:publish 3 7 12 --force
 ```
 
-Without an `Arguments` method, a command takes no arguments, and Laravel rejects any it receives.
-
-Every command also accepts `-q`, `-v`, `-vv`, and `-vvv` for its [output](#quiet-and-verbose-output), `-n` for its [prompts](#running-unattended), and `-h` for its help. Your commands can't declare options with those names.
+Without an `Arguments` method, a command takes no arguments, and Laravel rejects any it receives. Every command also accepts `-q`, `-v`, `-vv`, and `-vvv` for its [output](#quiet-and-verbose-output), `-n` for its [prompts](#running-unattended), and `-h` for its help, so your commands can't declare options with those names.
 
 <a name="exit-status"></a>
 ### Exit status
 
-A command whose `Run` returns `nil` exits with status 0. When `Run` returns an error, Laravel prints the error, [reports](errors.md#reporting-errors) it to your report hook and your daily log files, and exits with status 1. A command that panics is reported the same way, with the panic's stack. A mistake on the command line, such as an option the command doesn't have, exits with status 2 and shows the command's usage.
-
-For example, if a nightly import can't reach the server it reads from, the error reaches your error tracker as well as the cron log. You don't need to report the error yourself before you return it. The terminal shows the error once, because the `stderr` and `stdout` log channels leave out the report's log line.
+A command whose `Run` returns `nil` exits with status 0. If `Run` returns an error or panics, Laravel prints the error, [reports](errors.md#reporting-errors) it through your report hook, and exits with status 1. So if a nightly import can't reach the server it reads from, the error reaches your error tracker as well as the cron log, and you don't need to report it yourself before you return it. A mistake on the command line, such as an option the command doesn't have, exits with status 2 and shows the command's usage.
 
 Sometimes a script that runs your command needs a status of its own, such as a check that exits with 3 when it finds problems. Return `console.Exit` with the status, and Laravel exits with that status without printing or reporting anything more:
 
@@ -228,12 +188,10 @@ if len(problems) > 0 {
 }
 ```
 
-A command that [stops because of Ctrl+C](#stopping-a-command) exits with status 130.
-
 <a name="registering-commands"></a>
 ## Registering commands
 
-Go can't find the types in a package on its own, so `commands/commands.go` lists your commands. `make:command` adds each new command to the end of the list:
+Your application lists its commands in `commands/commands.go`, and `make:command` adds each new command to the end of the list. When you write a command by hand, add it to `All` yourself:
 
 ```go
 var All = []laravel.Command{
@@ -242,37 +200,31 @@ var All = []laravel.Command{
 }
 ```
 
-`bootstrap/app.go` registers the list with `Commands`:
+`bootstrap/app.go` registers the list through the `Commands` option:
 
 ```go
 func Options() laravel.Options {
 	return laravel.Options{
-		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
+		// ...
 		Commands: commands.All,
 	}
 }
 ```
 
-When you write a command by hand, add it to `All` yourself. The `list` command shows your commands beside Laravel's. A colon in the name, as in `posts:prune`, groups the command with the other commands whose names start with `posts`.
-
-If you run a command often, you may give it a shorter name to type as well. Add an `Aliases` method that lists the other names, and the command runs by each of them. The command's help lists its aliases:
+The `list` command shows your commands beside Laravel's, grouped by the prefix before the colon, such as `posts`. If you run a command often, you may give it a shorter name to type as well. Add an `Aliases` method that lists the other names, and the command's help shows them:
 
 ```go
 func (*PublishPosts) Aliases() []string { return []string{"publish"} }
 ```
 
-```shell
-laravel publish 3 7 12
-```
+[Packages](packages.md#commands) may add commands too. If one of your commands has the same name as a package's command, your command replaces the package's. If it has the same name or alias as one of Laravel's commands, or as another of your own, the application refuses to start, and the error names the duplicate command.
 
-An alias can't be the name or alias of another command, so the application refuses to start when two commands claim the same name.
-
-[Packages](packages.md#commands) may add commands too. If one of your commands has the same name as a package's command, your command replaces the package's. If it has the same name as one of Laravel's commands, or as another of your own, the application refuses to start, and the error names the duplicate command.
+To run console commands on a recurring schedule, configure them in the [task scheduler](scheduling.md).
 
 <a name="writing-output"></a>
 ## Writing output
 
-While a command works, it tells the person running it what it's doing and what it did. Each message starts with a colored marker. Messages that report progress go to standard output along with the command's results. Warnings and errors go to standard error, so a script or a cron log that runs the command can tell a problem apart from its normal output:
+While a command works, it tells the person running it what it's doing and what it did. Each message starts with a colored marker. Messages that report progress go to standard output along with the command's results, while warnings and errors go to standard error, so a script or a cron log can tell a problem apart from the command's normal output:
 
 ```go
 c.Info("Importing users...")
@@ -283,19 +235,15 @@ c.Warn("Skipping a duplicate.")
 c.Error("Could not read users.csv.")
 ```
 
-A command's results go to standard output too. `Line` writes a line of text, `NewLine` writes an empty line, and `Table` writes rows as aligned columns under their headers:
+Use `Line` to write a plain line of text and `NewLine` to write an empty line:
 
 ```go
 c.Line("Import complete.")
 c.NewLine()
-
-c.Table([]string{"Name", "Email"}, [][]string{
-	{"Taylor", "taylor@laravel.com"},
-	{"Abigail", "abigail@laravel.com"},
-})
+c.Line("Next steps...")
 ```
 
-To color a cell by its value, such as a status, pass it through `Paint` with one of the tones that Laravel's own commands use: `console.Success`, `console.Warning`, `console.Error`, `console.Info`, `console.Accent`, or `console.Muted`. The columns still line up:
+`Table` writes rows as aligned columns under their headers. To color a cell by its value, such as a status, pass it through `Paint` with a tone: `console.Success`, `console.Warning`, `console.Error`, `console.Info`, `console.Accent`, or `console.Muted`. The columns still line up:
 
 ```go
 c.Table([]string{"Invoice", "Status"}, [][]string{
@@ -311,7 +259,7 @@ c.Successf("Imported %d users.", imported)
 c.Linef("%d rows skipped", skipped)
 ```
 
-To show a message with a title, such as the next steps after an install, use `Note`. The title gets the `Info` marker, and the body goes under the title:
+To display a titled message block, such as the next steps after an install, use `Note`:
 
 ```go
 c.Note("Next steps", "Review your configuration, then run the import.")
@@ -322,7 +270,7 @@ If you use a library that writes to an `io.Writer`, such as an `encoding/csv` wr
 <a name="styled-text"></a>
 ### Styled text
 
-To color part of a line, write the line with `Markup`. Inside a tag, `fg` sets the text's color, `bg` sets its background, and `options` sets its style. Separate them with semicolons, and close the tag with `</>`:
+To style parts of a line, use `Markup`. Tags accept `fg`, `bg`, and `options` separated by semicolons, and `</>` closes the tag:
 
 ```go
 c.Markup("<fg=black;bg=cyan> Notice </> <fg=emerald-400;options=bold>Ready</>")
@@ -335,12 +283,12 @@ if err != nil {
 c.Markup("<fg=sky-400>Hello, " + console.Escape(name) + ".</>")
 ```
 
-A color may be an ANSI name such as `red` or `bright-blue`, one of the [Tailwind CSS colors](https://tailwindcss.com/docs/colors) such as `emerald-400`, or a hex value such as `#ff8800`. The options are `bold`, `underscore`, `blink`, `reverse`, and `conceal`. Wrap text that you didn't write, such as the user's answer above, in `console.Escape`, so Laravel doesn't read a `<` in the text as a tag. Like `Line`, `Markup` writes to standard output. When the output isn't a terminal, `Markup` writes the text without its styles.
+Colors accept ANSI names such as `red`, [Tailwind CSS colors](https://tailwindcss.com/docs/colors) such as `emerald-400`, or hex codes such as `#ff8800`. Always wrap text you didn't write, such as the user's answer above, in `console.Escape`, so a `<` in the text isn't read as a tag. When the output isn't a terminal, `Markup` writes the text without its styles.
 
 <a name="quiet-and-verbose-output"></a>
 ### Quiet and verbose output
 
-Every command accepts `-q`, or `--quiet`, which hides everything except `c.Error` and the command's failure. Every command also accepts `-v`, or `--verbose`, for more detail, and `-vv` and `-vvv` for more still. If a script builds the command line, `--verbose=2` and `--verbose=3` set the level with a number:
+Every command accepts the `--quiet` (`-q`) and `--verbose` (`-v`) options. Repeat `-v` up to three times for more detail:
 
 ```shell
 laravel users:import -v
@@ -348,7 +296,7 @@ laravel users:import -vvv
 laravel users:import --quiet
 ```
 
-To write a line that only appears with more detail, use `Verbose`, `VeryVerbose`, or `Debug`, or their versions ending in `f`. Each line shows only at its own level or higher:
+Write lines that only appear with more detail using `Verbose`, `VeryVerbose`, and `Debug`, or their versions ending in `f`. Each line prints only when the person passes that level or higher:
 
 ```go
 c.Info("Importing users...")
@@ -357,15 +305,15 @@ c.VeryVerbose("Checking each user record")
 c.Debug("Using the CSV importer")
 ```
 
-| Option | Shows |
+| Option | Output shown |
 | --- | --- |
-| `-q`, `--quiet` | `c.Error` and command failures |
-| None | Results, messages, and progress |
-| `-v` | Also `Verbose` lines |
-| `-vv` | Also `VeryVerbose` lines |
-| `-vvv` | Also `Debug` lines |
+| `-q`, `--quiet` | `c.Error` and command failures only. |
+| None | Standard messages, results, and progress. |
+| `-v` | Adds `Verbose` lines. |
+| `-vv` | Adds `VeryVerbose` lines. |
+| `-vvv` | Adds `Debug` lines. |
 
-Sometimes a detail is expensive to work out, such as a count that runs a query. Compare `c.Verbosity` with the level first, so the query only runs when the line will show:
+When working out a detail is expensive, such as a count that runs a query, compare `c.Verbosity` with the level first, so the query only runs when the line will show:
 
 ```go
 if c.Verbosity >= console.Verbose {
@@ -381,14 +329,36 @@ if c.Verbosity >= console.Verbose {
 <a name="prompting-for-input"></a>
 ## Prompting for input
 
-When a command needs answers from the person running it, such as the name and password of a user to create, you may ask for them. `Ask` asks a question, `Secret` asks for input that stays hidden as it's typed, such as a password, and `Confirm` asks a yes or no question:
+When a command needs answers from the person running it, such as the name and email address of a new user, you may ask for them. Use `Ask` for text, `Secret` for input that stays hidden as it's typed, such as a password, and `Confirm` for yes or no questions:
 
 ```go
+package commands
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/hash"
+)
+
+// CreateUser creates a user.
+type CreateUser struct{}
+
+func (*CreateUser) Name() string        { return "user:create" }
+func (*CreateUser) Description() string { return "Create a user" }
+
 func (*CreateUser) Run(ctx context.Context, c *console.Console) error {
 	name, err := c.Ask(ctx, "What is the user's name?", console.Required())
 	if err != nil {
 		return err
 	}
+
+	email, err := c.Ask(ctx, "What is their email address?", console.Required())
+	if err != nil {
+		return err
+	}
+
 	password, err := c.Secret(ctx, "Choose a password", console.Required())
 	if err != nil {
 		return err
@@ -399,7 +369,15 @@ func (*CreateUser) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 
-	// Create the user...
+	hashed, err := hash.Make(ctx, password)
+	if err != nil {
+		return err
+	}
+
+	err = db.Table("users").Insert(ctx, db.Values{"name": name, "email": email, "password": hashed})
+	if err != nil {
+		return err
+	}
 
 	c.Success("User created.")
 
@@ -407,46 +385,62 @@ func (*CreateUser) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-The last argument to `Confirm` is the answer that the person gets by pressing Enter. To give `Ask` a default, pass an option such as `console.Default("high")`. To check an answer, pass `console.Validate` with a function. When the function returns an error, the prompt shows the error's message and asks again:
+`Ask` and `Secret` return a `string`, while `Confirm` returns a `bool`. The last argument to `Confirm` is the answer the person gets by pressing Enter. To give `Ask` a default that the person can accept by pressing Enter, pass `console.Default`:
 
 ```go
-email, err := c.Ask(ctx, "What is their email address?", console.Required(), console.Validate(func(email string) error {
-	if !strings.Contains(email, "@") {
-		return errors.New("Enter an email address.")
-	}
-
-	return nil
-}))
+queue, err := c.Ask(ctx, "Which queue?", console.Default("default"))
 ```
 
-You may also help the person answer. On a terminal, `console.Placeholder` shows an example in the empty answer without making the example the answer. `console.Hint` shows a line under the question, such as what the answer is for:
+Each prompt takes the command's context, so if the person presses Ctrl+C during a prompt, the prompt returns the context's error. Returning that error exits the command with status 130 without reporting an error.
+
+<a name="validating-answers"></a>
+### Validating answers
+
+Passing `console.Required()` rejects empty answers. For rules of your own, pass `console.Validate` with a function that returns an error when the answer is invalid. The prompt shows the error's message and asks again until the person gives a valid answer:
 
 ```go
 email, err := c.Ask(ctx, "What is their email address?",
 	console.Placeholder("you@example.com"),
+	console.Required(),
+	console.Validate(func(email string) error {
+		if !strings.Contains(email, "@") {
+			return errors.New("Enter an email address.")
+		}
+
+		return nil
+	}),
+)
+```
+
+`console.Placeholder` shows dimmed example text in an empty answer without making the example the answer. `console.Hint` shows a line under the question, such as what the answer is for:
+
+```go
+email, err := c.Ask(ctx, "What is their email address?",
 	console.Hint("We'll send the welcome email here."),
 )
 ```
 
-Each prompt takes the command's context, so Ctrl+C stops the prompt, and the command exits with status 130.
-
 <a name="menus"></a>
 ### Menus
 
-When the answer must be one of a few values, such as an environment, show a menu. `Choice` asks for one choice and returns it. `MultiChoice` lets the person pick several choices and returns them in the order you listed them. On a terminal, the person moves through the menu with the arrow keys and presses Enter to answer. In a `MultiChoice` menu, the space bar picks each choice first. Elsewhere, the person types a choice or its number, or several separated by commas for `MultiChoice`:
+When the answer must be one of a few values, such as an environment, show a menu. `Choice` asks for one choice, which the person picks with the arrow keys, and returns it. `MultiChoice` lets the person pick several with the space bar, and returns them in the order you listed them:
 
 ```go
-env, err := c.Choice(ctx, "Which environment?", []string{"production", "staging"}, console.Default("staging"))
+env, err := c.Choice(ctx, "Which environment?", []string{"production", "staging"},
+	console.Default("staging"),
+)
 if err != nil {
 	return err
 }
 
-roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"}, console.Defaults("editor"))
+roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"},
+	console.Defaults("editor"),
+)
 ```
 
-A default must be one of the choices. `console.Defaults` lists the choices that `MultiChoice` starts with picked, and `console.Required()` makes `MultiChoice` refuse an answer with no choices. For a long list, add `console.Searchable()`, so the person can filter the menu by typing. `console.Validate` checks the choice that the person picks, as it checks a typed answer.
+A default must be one of the choices, and `console.Defaults` lists the choices that `MultiChoice` starts with picked. Add `console.Searchable()` to either menu to let the person filter the choices by typing, and `console.Required()` to make `MultiChoice` require at least one choice.
 
-Sometimes the value your command needs isn't the text that the person should read, such as an environment constant of your own, or a record's ID beside its name. A plain list of strings would make you match the person's answer back to the value. Pass `console.Item` values to `console.Select` instead. Each item has the `Value` that `Select` returns, the `Label` the menu shows, and a `Hint` that appears dimmed beside the label:
+When you want a choice's label to differ from the value it returns, such as an environment constant of your own or a record's ID beside its name, pass `console.Item` values to `console.Select`. Each item has the `Value` that `Select` returns, the `Label` the menu shows, and an optional `Hint` shown dimmed beside the label:
 
 ```go
 type Environment int
@@ -462,12 +456,12 @@ env, err := console.Select(ctx, c, "Which environment?", []console.Item[Environm
 }, console.Default(Staging))
 ```
 
-`console.MultiSelect` does the same for several choices and returns their values. `console.Default`, `console.Defaults`, and the function you pass to `console.Validate` take the items' values, such as `Staging`, rather than their labels. Off a terminal, and in your tests, the answer is an item's label, such as `"Staging"`, or its number in the list.
+`console.MultiSelect` does the same for several choices and returns their values. Defaults and validation functions take the items' values, such as `Staging`, rather than their labels.
 
 <a name="suggestions-and-multiline-answers"></a>
 ### Suggestions and multiline answers
 
-Sometimes the person may type any answer, but a few answers are likely, such as the languages your team uses. `console.Suggest` offers the suggestions that start with what the person has typed so far. Tab takes the highlighted suggestion, and the arrow keys move between suggestions. When the suggestions depend on what's typed, such as the users whose email address matches, pass a function to `console.SuggestFunc` instead:
+`Ask` can suggest answers as the person types, from either a fixed list with `console.Suggest` or a function of what's typed so far with `console.SuggestFunc`. Tab takes the highlighted suggestion:
 
 ```go
 language, err := c.Ask(ctx, "Which language?", console.Suggest("Go", "Python", "TypeScript"))
@@ -492,9 +486,9 @@ email, err := c.Ask(ctx, "Which user?", console.SuggestFunc(func(input string) [
 }))
 ```
 
-Suggestions don't restrict the answer, so add `console.Validate` if the answer must be one of the suggestions. The function runs on every key the person presses, so load what it needs first, as this command loads `emails`, rather than querying the database inside the function.
+Suggestions don't restrict what the person may enter, so add `console.Validate` if the answer must match a known option. The function runs on every key the person presses, so load what it needs first, as this command loads `emails`, rather than querying the database inside the function.
 
-For a longer answer, such as a description, add `console.Multiline()`. Enter then starts a new line. When the person is done, Escape shows the whole answer, and Enter submits it:
+For longer answers, add `console.Multiline()`. Pressing Enter starts a new line, and pressing Escape shows the whole answer, which Enter then submits:
 
 ```go
 description, err := c.Ask(ctx, "Describe your project", console.Multiline())
@@ -503,42 +497,104 @@ description, err := c.Ask(ctx, "Describe your project", console.Multiline())
 <a name="running-unattended"></a>
 ### Running unattended
 
-When a deploy script or a cron job runs your command, nobody is there to answer its prompts. Pass `-n`, or `--no-interaction`, and each prompt takes its default. Laravel does the same when standard input isn't a terminal. A prompt without a default then fails, and the error names the question. If a command may run unattended, give each of its prompts a default, or an option that skips the prompt, as `migrate --force` skips its confirmation.
+When a deploy script or cron job runs your command, nobody is there to answer its prompts. Pass `--no-interaction` (`-n`), and each prompt takes its default. Laravel does the same when standard input isn't a terminal. A prompt without a default then fails, and the error names the question, so give each prompt of a command that may run unattended a default, or an option that skips the prompt, as `migrate --force` skips its confirmation.
+
+Because `--quiet` doesn't turn off prompts on its own, pass both options for fully unattended runs:
+
+```shell
+laravel user:create --quiet --no-interaction
+```
 
 <a name="showing-progress"></a>
 ## Showing progress
 
-When a command works through thousands of rows, a progress bar tells the person running it how far along the work is. Show a progress bar when you know how much work there is, or a spinner when you don't. For example, this command deletes every draft and advances the bar after each one:
+When a command works through thousands of records, a progress bar shows the person running it how far along the work is. Use a progress bar when you know the total number of items, or a spinner when you don't. For example, this command deletes unpublished drafts while advancing a progress bar:
 
 ```go
-func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
+package commands
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
+// PrunePosts deletes unpublished drafts.
+type PrunePosts struct{}
+
+func (*PrunePosts) Name() string        { return "posts:prune" }
+func (*PrunePosts) Description() string { return "Delete every unpublished draft" }
+
+func (*PrunePosts) Run(ctx context.Context, c *console.Console) error {
 	drafts, err := model.Query[models.Post]().WhereNull("published_at").Get(ctx)
 	if err != nil {
 		return err
 	}
 
 	bar := c.Progress(len(drafts), "Deleting drafts...")
+
 	for _, draft := range drafts {
 		if err := model.Delete(ctx, &draft); err != nil {
 			bar.Fail("Couldn't delete the drafts.")
+
 			return err
 		}
+
 		bar.Advance(1)
 	}
+
 	bar.Finish("Drafts deleted.")
 
 	return nil
 }
 ```
 
-End every bar with `Finish`, `Cancel`, or `Fail`, which replace the bar with a message. These methods only change what the terminal shows, so return an error from `Run` to fail the command as well. While the bar runs, `Message` changes its label, such as to name the draft being deleted, and `Hint` shows dimmed text under the bar, such as the draft's author. An empty hint removes the line. You may call `Advance` from several goroutines at once:
+A spinner follows the same lifecycle without a total count:
 
 ```go
-bar.Message("Deleting " + draft.Title + "...")
-bar.Hint("Last edited by " + draft.Author)
+spinner := c.Spinner("Loading users...")
+
+users, err := model.Query[models.User]().Get(ctx)
+if err != nil {
+	spinner.Fail("Couldn't load the users.")
+
+	return err
+}
+
+spinner.Finish("Users loaded.")
 ```
 
-When you can't count the work, such as a single slow query, show a spinner instead. `console.Spin` shows a spinner while a function runs, and returns what the function returns. If the function fails, the spinner shows the failure, and `Spin` returns the error:
+Call `Message` to change the display's label and `Hint` to show dimmed text under it. End every progress bar or spinner with `Finish`, `Cancel`, or `Fail`. These methods only change what the terminal shows, so return an error from `Run` to fail the command as well. You may call `Advance` from several goroutines at once.
+
+While a progress bar or spinner is showing, the messages your command writes, such as `c.Warn`, appear above it. Ask any questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file, a progress bar shows only the message it ends with.
+
+<a name="processing-collections"></a>
+### Processing collections
+
+`console.ProgressEach` runs a function for each item of a slice and advances the progress bar after each one. Here is `posts:prune` written with `ProgressEach`:
+
+```go
+drafts, err := model.Query[models.Post]().WhereNull("published_at").Get(ctx)
+if err != nil {
+	return err
+}
+
+return console.ProgressEach(c, "Deleting drafts...", drafts, func(draft models.Post, bar *console.Progress) error {
+	bar.Message("Deleting " + draft.Title + "...")
+
+	return model.Delete(ctx, &draft)
+})
+```
+
+If the function returns an error, `ProgressEach` stops at once, fails the progress bar, and returns the error.
+
+<a name="running-work-with-a-spinner"></a>
+### Running work with a spinner
+
+Use `console.Spin` to show a spinner while a function runs and return what the function returns:
 
 ```go
 users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) {
@@ -546,119 +602,55 @@ users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) 
 })
 ```
 
-To end a spinner yourself, start it with `c.Spinner("Loading users...")`, then end it with `Finish`, `Cancel`, or `Fail`, as you'd end a bar.
+If the function returns an error, the spinner shows the failure and `Spin` returns the error.
 
-While a bar or spinner is showing, the messages your command writes, such as `c.Warn`, appear above the bar. So do the lines your code [logs](logging.md) to the `stderr` channel. Ask any questions before you start a bar or spinner, and show only one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything except `Fail`.
-
-<a name="processing-collections"></a>
-### Processing collections
-
-Most bars count the items of a slice, so `console.ProgressEach` does that for you. It runs a function for each item, under a bar that advances after each item. This loop does the same work as the `posts:prune` command above, and names each draft as it deletes the draft:
-
-```go
-err = console.ProgressEach(c, "Deleting drafts...", drafts, func(draft models.Post, bar *console.Progress) error {
-	bar.Message("Deleting " + draft.Title + "...")
-
-	return model.Delete(ctx, &draft)
-})
-```
-
-The first error stops the loop and fails the bar, and `ProgressEach` returns the error. When the error comes from the context ending, such as after Ctrl+C, the bar shows that the work was cancelled.
-
-<a name="several-bars-at-once"></a>
-### Several bars at once
-
-When a command does several pieces of work at the same time, such as in goroutines of its own, you may show a bar or spinner for each piece under one heading. Create the heading with `c.ProgressGroup`, and start each bar or spinner from the group it returns. End each bar as you'd end any other, then end the group:
-
-```go
-group := c.ProgressGroup("Preparing the application...")
-assets := group.Spinner("Building assets...")
-records := group.Progress(len(rows), "Importing records...")
-
-var work errgroup.Group
-work.Go(func() error {
-	if err := buildAssets(ctx); err != nil {
-		assets.Fail("Couldn't build the assets.")
-		return err
-	}
-	assets.Finish("Assets built.")
-
-	return nil
-})
-work.Go(func() error {
-	for _, row := range rows {
-		if err := db.Table("records").Insert(ctx, row); err != nil {
-			records.Fail("Couldn't import the records.")
-			return err
-		}
-		records.Advance(1)
-	}
-	records.Finish("Records imported.")
-
-	return nil
-})
-
-err := work.Wait()
-group.Finish("Application ready.")
-```
-
-Here `buildAssets` stands for code of your own, `rows` holds a `db.Values` for each record, and `errgroup` is `golang.org/x/sync/errgroup`. If any bar or spinner in a group failed, the group ends as failed even when you call `Finish`, so the heading never reports success for work that failed.
-
-<a name="stopping-a-command"></a>
-## Stopping a command
-
-The operating system tells your command to stop when someone presses Ctrl+C, or when a process manager sends `SIGTERM`. Laravel then ends the context that `Run` receives. A query in progress fails, and your command may finish the work at hand before it returns. A second Ctrl+C ends the process at once.
-
-If your command returns an error that wraps the context's error, such as from a query that Ctrl+C canceled, the command exits with status 130 and prints nothing more. If your command sees the context end and returns `nil`, it exits with status 0.
-
-To stop between pieces of work, check `ctx.Err()` before each piece. For example, this command imports a list of users, and when someone presses Ctrl+C, it stops after the user it's importing:
-
-```go
-func (i *ImportUsers) Run(ctx context.Context, c *console.Console) error {
-	users, err := readUsers(i.file)
-	if err != nil {
-		return err
-	}
-
-	for n, user := range users {
-		if ctx.Err() != nil {
-			c.Warnf("Stopped after %d users. Run the command again to import the rest.", n)
-
-			return nil
-		}
-
-		if err := db.Table("users").Insert(ctx, user); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-```
-
-Here, `readUsers` is your application's own code, which returns a `db.Values` for each row of the file.
+To show several progress bars and spinners together under one heading, such as for work that runs in goroutines of its own, start them from the `*console.ProgressGroup` that `c.ProgressGroup` returns, then end that group with `Finish`.
 
 <a name="handling-signals"></a>
-### Handling signals
+## Handling signals
 
-Ending the context stops a query in progress. Sometimes a command shouldn't stop partway through a step, such as a command that deletes drafts a page at a time. To decide for yourself when to stop, trap the signal instead. List the signals in a `Signals` method, and Laravel sends them to `c.Signals` rather than ending the command's context. This command deletes drafts a hundred at a time, and finishes the page it's on before it stops:
+The operating system sends your command a signal when someone presses Ctrl+C or when a process manager sends `SIGTERM`. By default, Laravel then ends the context that `Run` receives, so a query in progress fails. If your command returns an error that wraps the context's error, it exits with status 130 and prints nothing more, and a second Ctrl+C ends the process at once.
+
+Sometimes a command shouldn't stop partway through a step. To finish the current unit of work before exiting, trap the signal. List the signals in a `Signals` method, and Laravel sends them to `c.Signals` instead of ending the command's context, so you may stop at a safe checkpoint. For example, this command deletes drafts a hundred at a time and stops after finishing the current page:
 
 ```go
+package commands
+
+import (
+	"context"
+	"os"
+	"syscall"
+
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+)
+
+// PrunePosts deletes unpublished drafts.
+type PrunePosts struct{}
+
+func (*PrunePosts) Name() string        { return "posts:prune" }
+func (*PrunePosts) Description() string { return "Delete every unpublished draft" }
+
 func (*PrunePosts) Signals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
 
-func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
+func (*PrunePosts) Run(ctx context.Context, c *console.Console) error {
 	for {
-		ids, err := db.Table("posts").WhereNull("published_at").OrderBy("id").Limit(100).Pluck[int64](ctx, "id")
+		ids, err := db.Table("posts").
+			WhereNull("published_at").
+			OrderBy("id").
+			Limit(100).
+			Pluck[int64](ctx, "id")
 		if err != nil || len(ids) == 0 {
 			return err
 		}
+
 		if _, err := db.Table("posts").WhereIn("id", ids).Delete(ctx); err != nil {
 			return err
 		}
 
 		select {
 		case <-c.Signals:
-			c.Warn("Stopped. Run the command again to delete the rest.")
+			c.Info("Stopped. Run the command again to delete the rest.")
 
 			return console.Exit(130)
 		default:
@@ -667,22 +659,40 @@ func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-When the command stops early, it returns `console.Exit(130)`. A shell gives that status to a command that Ctrl+C stops, so a script that runs `posts:prune` can tell that some drafts are left. A command that traps `os.Interrupt` decides when to stop, so a second Ctrl+C doesn't end the process either. Prompts are the exception. If Ctrl+C or `SIGTERM` arrives while a prompt waits for an answer, the prompt stops, and the command exits with status 130, as it would without the trap.
+Trapping a signal doesn't stop the command or change its exit status, and a second Ctrl+C doesn't end the process either. Returning `console.Exit(130)` when interrupted follows the standard shell convention for Ctrl+C, so calling scripts know the work didn't finish. A prompt still stops when the signal arrives while it waits for an answer, and the command exits with status 130.
 
-`os.Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `syscall.SIGTERM`, `syscall.SIGHUP`, `syscall.SIGQUIT`, `syscall.SIGUSR1`, and `syscall.SIGUSR2`. For example, a long import might print how many rows it has imported when it receives `SIGUSR1`.
+`os.Interrupt` handles Ctrl+C on every platform. On Unix, you may also trap `syscall.SIGTERM`, `syscall.SIGHUP`, `syscall.SIGQUIT`, `syscall.SIGUSR1`, and `syscall.SIGUSR2`.
 
 <a name="long-running-commands"></a>
 ### Long-running commands
 
-Some commands never finish on their own. For example, a command that fetches your feeds every five minutes runs until you stop it, as `serve` does. Wait for the context with `select`, and return when the context ends:
+Commands such as `serve`, `queue:work`, or a feed poller of your own run until they're stopped. Wait for the context with `select`, and return when the context ends. By default, Laravel runs each command inside a [trace](tracing.md) span for its whole lifetime. On a command that never exits, that span stays open forever and groups all of the command's work into a single unfinished trace. Add a `LongRunning` method that returns `true`, and the command runs without the span:
 
 ```go
+package commands
+
+import (
+	"context"
+	"time"
+
+	"github.com/laravel/go-framework/console"
+
+	"app/feeds"
+)
+
+// WatchFeeds fetches new posts until it's stopped.
+type WatchFeeds struct{}
+
+func (*WatchFeeds) Name() string        { return "feeds:watch" }
+func (*WatchFeeds) Description() string { return "Fetch new posts from every feed until stopped" }
+func (*WatchFeeds) LongRunning() bool   { return true }
+
 func (*WatchFeeds) Run(ctx context.Context, c *console.Console) error {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 
 	for {
-		if err := refreshFeeds(ctx); err != nil {
+		if err := feeds.Refresh(ctx); err != nil {
 			return err
 		}
 
@@ -695,22 +705,37 @@ func (*WatchFeeds) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-Here, `refreshFeeds` is your application's own code that fetches the feeds.
-
-Laravel runs every command inside a [trace](tracing.md) span that lasts as long as the command does. For a command that never ends, the span would stay open for the life of the process, and everything the command does would join one trace that never finishes. Add a `LongRunning` method that returns `true`, and Laravel runs the command without the span, as it runs `serve` and `queue:work`:
-
-```go
-func (*WatchFeeds) LongRunning() bool { return true }
-```
-
-When the work only needs to happen on a timetable, [schedule](scheduling.md) it instead. The scheduler runs your command each time it's due, and you don't need a process manager to keep it running.
+When the work only needs to happen on a timetable, [schedule](scheduling.md) it instead, so you don't need a process manager to keep the command running.
 
 <a name="background-work"></a>
 ## Background work
 
-Sometimes a command should report back right away while slower work finishes behind it, such as a call to another service. A command may start [background work](context.md#background-work) by passing its `ctx` to `laravel.Background`, as a handler calls `r.Background`. When the command returns, Laravel waits for the background work before the process exits. For example, this `posts:announce` command tells a webhook about the post whose ID it receives:
+Console commands and [scheduled tasks](scheduling.md) can start [background work](context.md#background-work) by passing their `ctx` to `laravel.Background`, as handlers call `r.Background`. When the command returns, Laravel waits for the background work to finish before the process exits. For example, this command announces a post to a webhook in the background:
 
 ```go
+package commands
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
+// AnnouncePost announces a published post.
+type AnnouncePost struct{}
+
+func (*AnnouncePost) Name() string        { return "posts:announce" }
+func (*AnnouncePost) Description() string { return "Announce a post to the newsletter service" }
+
+func (*AnnouncePost) Arguments() []laravel.Argument {
+	return []laravel.Argument{{Name: "ID", Description: "The ID of the post to announce", Required: true}}
+}
+
 func (*AnnouncePost) Run(ctx context.Context, c *console.Console) error {
 	post, err := model.Find[models.Post](ctx, c.Args[0])
 	if err != nil {
@@ -718,21 +743,25 @@ func (*AnnouncePost) Run(ctx context.Context, c *console.Console) error {
 	}
 
 	laravel.Background(ctx, func(ctx context.Context) error {
-		return webhooks.PostPublished(ctx, post)
+		_, err := httpclient.JSON(map[string]any{"post_id": post.ID, "title": post.Title}).
+			EnsureSuccessful().
+			Post(ctx, "https://example.com/webhooks/announcements")
+
+		return err
 	})
 
-	c.Info("Announcing the post.")
+	c.Successf("Announcing %q.", post.Title)
 
 	return nil
 }
 ```
 
-Here `webhooks` stands for code of your own that calls another service. Laravel waits up to `SERVER_SHUTDOWN_TIMEOUT`, 20 seconds by default, then cancels the context of any work still running. Laravel logs the errors and panics of background work, but they don't change the command's exit status.
+Laravel waits up to `SERVER_SHUTDOWN_TIMEOUT` (20 seconds by default), then cancels the context of any work still running. Background work's errors and panics are logged without changing the command's exit status.
 
 <a name="testing-commands"></a>
 ## Testing commands
 
-To run a command in a test, build a test client with [`laraveltest.New`](testing.md), then call its `Command` method with the command line as you'd type it after `laravel`:
+To test a command, build a test client with [`laraveltest.New`](testing.md), then pass the command line (the part after `laravel`) to its `Command` method:
 
 ```go
 package feature_test
@@ -768,43 +797,34 @@ func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
 }
 ```
 
-The command runs in the test's process and uses the test client's database, so it sees the rows that the test created.
+The command runs in the test's process with the test client's database, so it sees the rows the test created. Laravel captures standard output and standard error separately. Results and messages, such as those from `Line`, `Table`, `Info`, and `Success`, go to standard output (`AssertOutputContains`), while warnings, errors, and the error `Run` returns go to standard error (`AssertErrorOutputContains`). Use `AssertOutputMissing`, `AssertErrorOutputMissing`, and `AssertNoOutput` to check for absent output, and `AssertExitCode` or `AssertFailed` to check the exit status.
 
-Laravel captures the command's two output streams separately. Results and messages, such as those from `Line`, `Table`, `Info`, and `Success`, go to standard output, so check them with `AssertOutputContains`. Warnings and errors from `Warn` and `Error` go to standard error, so check them with `AssertErrorOutputContains`. The error that `Run` returns goes to standard error too, as it does when you run the command yourself. For example, if `posts:prune` returned the error "Pass at least one day." for `--days=0`, this test would check for its message:
-
-```go
-client.Command("posts:prune --days=0").
-	AssertFailed().
-	AssertErrorOutputContains("Pass at least one day.")
-```
-
-`AssertOutputMissing` and `AssertErrorOutputMissing` check that a stream doesn't contain some text, and `AssertNoOutput` checks that the command printed nothing. `AssertExitCode` and `AssertFailed` check the exit status.
-
-`Command` splits the command line on spaces, and quotes group words into one argument. To pass the arguments exactly as you write them, use `CommandArgs`:
+`Command` splits the command line on spaces, and quotes group words into one argument. To pass exact argument strings, use `CommandArgs`:
 
 ```go
-client.CommandArgs([]string{"posts:publish", "42"}).AssertSuccessful()
+client.CommandArgs([]string{"posts:publish", "42", "--force"}).AssertSuccessful()
 ```
 
-When a command asks questions, your test answers them. Pass a `laraveltest.Answer` for each question, in the order the command asks them:
+To test prompts, pass a `laraveltest.Answer` for each question, in the order the command asks them:
 
 ```go
 client.Command("user:create",
 	laraveltest.Answer("What is the user's name?", "Taylor"),
+	laraveltest.Answer("What is their email address?", "taylor@laravel.com"),
 	laraveltest.Answer("Choose a password", "secret-password"),
 	laraveltest.Answer("Create the user?", "yes"),
 ).AssertSuccessful()
 ```
 
-The test fails when the command asks a question that the next answer isn't for, or never asks a question that you answered. Without any answers, each prompt takes its default, as with `-n`. Answer a prompt with suggestions as you'd answer any other prompt. Answer a multiline prompt with the lines joined by `\n`, and a `MultiChoice` with the choices separated by commas, such as `"admin, editor"`. Answer a `Select` or `MultiSelect` menu with the items' labels, such as `"Staging"`.
+Answer a `MultiChoice` with the choices separated by commas, such as `"admin, editor"`, a `Select` or `MultiSelect` with the items' labels, such as `"Staging"`, and a multiline prompt with the lines joined by `\n`. The test fails when the command asks a question that the next answer isn't for, or never asks a question that you answered. Without any answers, each prompt takes its default, as with `-n`.
 
-To test a command that [handles signals](#handling-signals), send a signal with `laraveltest.Signal`. The command receives the signal as soon as it reads `c.Signals`, and the test fails if the command never reads the signal:
+To test signal traps, send a simulated signal with `laraveltest.Signal`:
 
 ```go
 client.Command("posts:prune", laraveltest.Signal(os.Interrupt)).
 	AssertExitCode(130).
-	AssertErrorOutputContains("Stopped.")
+	AssertOutputContains("Stopped.")
 ```
 
 > [!WARNING]
-> Commands do their real work in tests. For example, `key:generate` without `--show` writes your `.env` file. `serve` doesn't return until its context ends, so test your routes with [HTTP tests](testing.md#making-requests) instead.
+> Commands do their real work in tests. For example, running `key:generate` without `--show` writes your `.env` file. `serve` doesn't return until its context ends, so test your routes with [HTTP tests](testing.md#making-requests) instead.

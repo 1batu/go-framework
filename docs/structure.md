@@ -2,206 +2,47 @@
 
 - [Introduction](#introduction)
 - [The root directory](#the-root-directory)
-    - [The `bootstrap` directory](#the-bootstrap-directory)
-    - [The `commands` directory](#the-commands-directory)
-    - [The `database` directory](#the-database-directory)
-    - [The `features` directory](#the-features-directory)
-    - [The `handlers` directory](#the-handlers-directory)
-    - [The `jobs` directory](#the-jobs-directory)
-    - [The `listeners` directory](#the-listeners-directory)
-    - [The `models` directory](#the-models-directory)
-    - [The `public` directory](#the-public-directory)
     - [The `resources` directory](#the-resources-directory)
-    - [The `routes` directory](#the-routes-directory)
-    - [The `services` directory](#the-services-directory)
     - [The `storage` directory](#the-storage-directory)
     - [The `tests` directory](#the-tests-directory)
-- [Adding your own packages](#adding-your-own-packages)
-    - [Business logic](#business-logic)
+- [Your application's packages](#your-applications-packages)
+    - [Configuring your application](#configuring-your-application)
+    - [Routes, handlers, and middleware](#routes-handlers-and-middleware)
+    - [Models](#models)
+    - [Services and settings](#services-and-settings)
+    - [Console commands and the schedule](#console-commands-and-the-schedule)
+    - [Events and listeners](#events-and-listeners)
+    - [Jobs and feature flags](#jobs-and-feature-flags)
+    - [Adding your own packages](#adding-your-own-packages)
 
 <a name="introduction"></a>
 ## Introduction
 
-A new Laravel application already has a place for your routes, handlers, models, and page components, so you, your teammates, and the agents that write code with you know where to find each part. The layout is a starting point. Laravel doesn't look for your code by its location, so you may move a package wherever it reads best in your application.
+A new Laravel application already has a place for your routes, handlers, models, and page components, so you, your teammates, and the agents that write code with you know where to find each part.
 
 As you work, a few paths appear that Git ignores: the `app` binary that `go build` writes, `node_modules/`, the assets Vite builds into `public/build/`, the SSR bundle in `bootstrap/ssr/`, and your `.env` file.
 
 <a name="the-root-directory"></a>
 ## The root directory
 
-The root of a new application holds these files and directories:
-
 | Path | What it holds |
 | --- | --- |
+| `go.mod`, `go.sum` | Your module's name and its dependencies, including Laravel. |
 | `main.go` | Your program's entry point, which builds your application and runs it. |
-| `bootstrap/` | Your application's [options](#the-bootstrap-directory), such as its routes, middleware, database drivers, migrations, and commands. |
-| `commands/` | Your [console commands](console.md#writing-commands) and your [schedule](scheduling.md). |
-| `database/` | The migrations that create and change your tables, the seeders that fill them, and your model factories. |
-| `features/` | Your [feature flags](feature-flags.md). |
-| `handlers/` | The functions that answer requests, in a package for each part of your application. |
-| `jobs/` | Your [queued jobs](queues.md#creating-jobs), and `jobs.All`, which lists them. |
-| `listeners/` | Your [event listeners](events.md#defining-listeners). |
-| `models/` | Your [models](models.md), the structs that read and write your tables. |
+| `.env` | Your [environment configuration](configuration.md#environment-configuration), such as your database URL and encryption key. |
+| `package.json` | Your frontend dependencies and the npm scripts, such as `npm run dev`. |
+| `vite.config.ts` | Vite's configuration: its plugins, your frontend's entry point, and the formatting and lint rules that `npm run check` applies. |
+| `database/migrations/` | Your [migrations](migrations.md), one Go file per change. |
+| `database/seeders/` | Your [seeders](seeding.md), which fill a database with rows. |
+| `database/factories/` | Your [model factories](factories.md), which make models with fake values for your tests and seeders. |
+| `bootstrap/`, `routes/`, `handlers/`, `models/`, and more | Your application's [Go packages](#your-applications-packages). |
+| `resources/` | Your [frontend's source](#the-resources-directory), such as page components and styles, and your views. |
 | `public/` | Files your application serves as they are, such as `favicon.ico` and the assets in `public/build/`. |
-| `resources/` | Your frontend's source, such as page components and styles, and your views. |
-| `routes/` | Your route files. |
-| `services/` | Your application's own [services](#the-services-directory), such as API clients, built from your settings. |
 | `storage/` | [Files your application writes](#the-storage-directory) as it runs, such as uploads and logs. |
-| `tests/` | Your [tests](testing.md#writing-tests), and `tests.New`, which builds your application for them. |
-| `.env.example` | The environment variables your application reads, with placeholder values. |
-| `go.mod`, `go.sum` | Your module's name and its dependencies. |
-| `package.json`, `vite.config.ts`, `tsconfig.json` | Your frontend's npm packages and scripts, its Vite build, and its TypeScript settings. |
+| `bootstrap/ssr/` | The [server-side rendering](inertia.md#server-side-rendering) bundle that `npm run build:ssr` builds. |
+| `tests/` | Your [tests](#the-tests-directory). |
 
-`main.go` is short, and most applications never change it. It builds your application from the options in `bootstrap` and runs the command you named on the command line. With no command name, it starts the server:
-
-```go
-package main
-
-import (
-	laravel "github.com/laravel/go-framework"
-
-	"app/bootstrap"
-)
-
-func main() {
-	laravel.Run(bootstrap.Options())
-}
-```
-
-<a name="the-bootstrap-directory"></a>
-### The `bootstrap` directory
-
-`bootstrap/app.go` describes your application in one function, `Options`. It names your views, your route files, and the path of the [health route](routing.md#the-health-route). It lists the [database drivers](database.md#drivers) your application uses, and the lists that your other directories keep, such as your [migrations](migrations.md#registering-migrations) and commands. It also adds the [session authentication](authentication.md) and [Inertia](inertia.md#the-inertia-middleware) middleware to your web routes:
-
-```go
-package bootstrap
-
-import (
-	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/auth"
-	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/db/postgres"
-	"github.com/laravel/go-framework/inertia"
-	"github.com/laravel/go-framework/web"
-
-	"app/commands"
-	"app/database/migrations"
-	"app/database/seeders"
-	"app/features"
-	"app/jobs"
-	"app/listeners"
-	"app/models"
-	"app/resources"
-	"app/routes"
-	"app/services"
-)
-
-func Options() laravel.Options {
-	return laravel.Options{
-		Services: laravel.BuildServices(services.New),
-		Views:    resources.Views,
-		Routes: laravel.Routes{
-			Web:      routes.Web,
-			API:      routes.API,
-			Channels: routes.Channels,
-			Health:   "/up",
-		},
-		Drivers:    []db.Driver{postgres.Driver},
-		Migrations: migrations.All,
-		Seeders:    seeders.All,
-		Commands:   commands.All,
-		Schedule:   commands.Schedule,
-		Listeners:  listeners.All,
-		Features:   features.All,
-		Jobs:       jobs.All,
-		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
-			m.Web.Append(auth.Session[models.User]{})
-			m.Web.Append(inertia.Middleware{
-				Share:     share,
-				ErrorPage: "Error",
-			})
-		},
-	}
-}
-
-func share(r *web.Request) (inertia.Props, error) {
-	return inertia.Props{
-		"name":      config.From(r).App.Name,
-		"auth.user": models.CurrentUser(r),
-	}, nil
-}
-```
-
-You'll come back to `bootstrap/app.go` whenever you [change the default middleware](middleware.md#customizing-the-defaults) or [customize error handling](errors.md#customizing-the-error-handler). The options live in a package of their own so that `main.go` and your tests build the same application. For example, a test calls `laraveltest.New(t, bootstrap.Options())`, as the [testing guide](testing.md) describes.
-
-<a name="the-commands-directory"></a>
-### The `commands` directory
-
-The `commands` directory holds your [console commands](console.md), one file each, and `commands.go`, which lists them in `All`. Your application starts with an example `inspire` command in `inspire.go`, which prints an inspiring quote when you run `laravel inspire`. It's there to show you a command's shape, so you may delete it once you've written your own. Remove `&Inspire{}` from `All` too.
-
-To create a command, run `make:command` with the command's name. It writes the new command's file and adds the command to `All`:
-
-```shell
-laravel make:command posts:prune
-```
-
-`schedule.go` holds the `Schedule` function, which defines your [scheduled tasks](scheduling.md), such as a command that runs every night. Your application's schedule starts empty.
-
-<a name="the-database-directory"></a>
-### The `database` directory
-
-The `database/migrations` directory holds your [migrations](migrations.md), one file each, and `migrations.go`, which lists them in `All`. Your application starts with migrations that create the `users` table, the `features` table for [feature flags](feature-flags.md), and the `jobs` table for the [database queue](queues.md#the-jobs-table). `laravel make:migration` writes a new migration and adds it to the list.
-
-The `database/seeders` directory holds your [seeders](seeding.md), which fill your tables with data for development. `seeders.go` lists them in `All`, in the order that `db:seed` runs them, and the list starts empty.
-
-The `database/factories` directory holds your [model factories](factories.md), which make models with fake values for your tests and seeders. Your application starts with a factory for `User`.
-
-<a name="the-features-directory"></a>
-### The `features` directory
-
-The `features` directory holds your [feature flags](feature-flags.md), and `features.go` lists them in `All`. The list starts empty.
-
-<a name="the-handlers-directory"></a>
-### The `handlers` directory
-
-[Handlers](handlers.md) are the functions your routes call. Give each part of your application its own package, named for what it handles, so a route file reads as `users.Show` and `orders.Store`:
-
-```text
-handlers/
-	orders/
-		orders.go
-	users/
-		users.go
-	welcome/
-		welcome.go
-```
-
-Your application starts with the `welcome` package, whose `Show` handler renders the `Welcome` page component with `inertia.Render`.
-
-<a name="the-jobs-directory"></a>
-### The `jobs` directory
-
-The `jobs` directory holds your [queued jobs](queues.md#creating-jobs), and `jobs.go` lists a value of each job type in `All`. A worker runs only the job types that `All` lists, and the list starts empty. `laravel make:job ProcessPodcast` writes a new job and adds it to the list.
-
-A job that one of your own packages dispatches may live in that package instead, and `All` lists the job from there. To learn why, check out the section on [business logic](#business-logic).
-
-<a name="the-listeners-directory"></a>
-### The `listeners` directory
-
-The `listeners` directory holds your [event listeners](events.md), one file each, and `listeners.go` lists them in `All`. The list starts empty.
-
-<a name="the-models-directory"></a>
-### The `models` directory
-
-The `models` directory holds your [models](models.md), one file per table. A model is a plain struct that reads and writes one of your database tables. Your application starts with a `User` model in `models/user.go` for its `users` table, which [authentication](authentication.md) uses to log users in. Your handlers and tests import the package as `app/models` and use the model as `models.User`.
-
-<a name="the-public-directory"></a>
-### The `public` directory
-
-Laravel serves the files in `public` to requests that match no route, so `public/favicon.ico` answers a request for `/favicon.ico`. When you run `npm run build`, Vite writes your compiled assets to `public/build`.
-
-Anyone may download the files in `public`, so keep templates, configuration, and uploads you haven't checked out of it.
+`go.mod` names your module `app`, so your packages import one another by paths that start with `app`, as in `app/models`. A directory you add, such as `billing`, becomes the package `app/billing`.
 
 <a name="the-resources-directory"></a>
 ### The `resources` directory
@@ -210,22 +51,61 @@ The `resources` directory holds your frontend's source, which Vite builds into `
 
 | Path | What it holds |
 | --- | --- |
-| `resources/js/app.tsx` | Your frontend's entry point, which starts Inertia in the browser. |
+| `resources/js/app.tsx` | Your frontend's entry point, which starts Inertia. |
 | `resources/js/pages/` | Your [Inertia](inertia.md) page components. A handler renders one by name, so `inertia.Render("Welcome", ...)` renders `Welcome.tsx`. `Error.tsx` renders your application's [error pages](inertia.md#error-pages). |
-| `resources/views/app.html` | The [root view](inertia.md#the-root-view), the HTML document that every Inertia page renders in. Your other [views](views.md) live in `resources/views` too. |
+| `resources/views/app.html` | The [root view](inertia.md#the-root-view), the HTML document that every page renders in. Your other [views](views.md) live in `resources/views` too. |
 | `resources/css/app.css` | Your styles, which import Tailwind. |
 | `resources/images/` | Images your pages import. Vite bundles them with your other assets. |
-| `resources/resources.go` | The `Views` variable, which embeds `resources/views` in your binary. `bootstrap/app.go` passes it to Laravel. |
+| `resources/resources.go` | The `Views` variable, which embeds `resources/views` in your binary, so you deploy a single file. |
 
-<a name="the-routes-directory"></a>
-### The `routes` directory
+<a name="the-storage-directory"></a>
+### The `storage` directory
 
-The `routes` directory holds your route files. Most routes belong in `routes/web.go`, whose routes run with sessions, encrypted cookies, and [CSRF protection](csrf.md). Routes in `routes/api.go` are stateless and report errors as JSON. Laravel prefixes their URIs with `/api`, so the `/version` route in `routes/api.go` responds at `/api/version`. `routes/channels.go` decides who may subscribe to your [broadcast channels](broadcasting.md#authorizing-subscriptions). To learn more about each route file, check out the routing guide's section on [the default route files](routing.md#the-default-route-files).
+The `storage` directory holds the files your application writes, and Git ignores what's inside. `storage/app/` is for files your application keeps, such as uploads. The `public` [disk](filesystem.md) stores its files in `storage/app/public`, and Laravel [serves them](filesystem.md#the-public-disk) at `/storage`, so a user can download an avatar stored at `avatars/1.png` from `/storage/avatars/1.png`. The `local` disk keeps private files in `storage/app/private`.
 
-<a name="the-services-directory"></a>
-### The `services` directory
+In production, you'll usually store uploads in object storage instead, so every server sees the same files and they survive a redeploy. [Laravel Cloud Object Storage](filesystem.md#laravel-cloud-object-storage) works out of the box with nothing to install, and you can also use any [S3-compatible disk](filesystem.md#s3-compatible-disks) by filling in the `AWS_*` variables in your `.env` file.
 
-Your handlers and jobs often share a service, such as a payment provider's client, that you build once from your settings. `services/services.go` holds these services in three parts: the `Services` struct, the `New` function that builds the struct from your [settings](configuration.md#your-own-settings), and the `From` function that returns the struct from a context. The struct starts empty. For example, to add a billing client, add a field for it and set the field in `New`:
+`storage/logs/` holds the files of the `daily` [log channel](logging.md#channels). New applications log to standard error and also write warnings and errors to a file for each day here.
+
+<a name="the-tests-directory"></a>
+### The `tests` directory
+
+The `tests` directory holds your [tests](testing.md). They live in `tests/feature`, in the `feature_test` package, so they import your application's packages by path, as your other packages do, such as `app/models` and `app/tests`. Your application starts with two: `welcome_test.go` tests the welcome page, and `api_test.go` tests the `/api/version` route. Run them with `go test ./...`. They need a PostgreSQL database, as [Refreshing the database](testing.md#refreshing-the-database) explains.
+
+<a name="your-applications-packages"></a>
+## Your application's packages
+
+Most of your code lives in Go packages at the root of your application. Each package holds one kind of code, such as `routes` for your route files and `models` for your models.
+
+<a name="configuring-your-application"></a>
+### Configuring your application
+
+`bootstrap/app.go` configures your application. Its `Options` function names your route files, your views, your [database drivers](database.md#drivers), and your services, and it adds [session authentication](authentication.md) and the [Inertia middleware](inertia.md#the-inertia-middleware) to your web routes. It also collects the lists that your other packages keep, such as `migrations.All` and `commands.All`. You'll come back to it whenever you [change the default middleware](middleware.md#customizing-the-defaults) or [customize error handling](errors.md#customizing-the-error-handler).
+
+`main.go` runs that configuration with `laravel.Run(bootstrap.Options())`. With no arguments, it serves your application, and with a command name, such as `laravel migrate`, it runs that [console command](console.md).
+
+`tests/tests.go` starts from the same `Options` function, so your tests run the application you ship. Its `New` function adds `laraveltest.RefreshDatabase`, which gives each test its own database. Your tests call `tests.New(t)`, so add test-only options there, as [Configuring your tests](testing.md#configuring-your-tests) describes.
+
+<a name="routes-handlers-and-middleware"></a>
+### Routes, handlers, and middleware
+
+The `routes` directory holds your route files. Most routes belong in `web.go`, whose routes run with sessions, encrypted cookies, [CSRF protection](csrf.md), and Inertia. Routes in `api.go` are stateless, and Laravel prefixes their URIs with `/api`, so the `/version` route in `api.go` responds at `/api/version`. `channels.go` decides who may subscribe to your private and presence [broadcast channels](broadcasting.md). To learn more, check out the routing guide's section on [the default route files](routing.md#the-default-route-files).
+
+Routes point at [handlers](handlers.md), the functions in `handlers` that turn a request into a response. Give each resource its own package, such as `handlers/posts` for the routes that list, show, and store posts, so your route file reads `posts.Index` and `posts.Store`. Your application starts with the `welcome` package, whose `Show` handler renders the welcome page.
+
+Your application has no package for [middleware](middleware.md). Put each middleware in the package of the feature it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's `middleware` package, so every file that used both would need an import alias. The `share` function in `bootstrap/app.go` [shares data](inertia.md#shared-data) with every page, such as the logged-in user.
+
+<a name="models"></a>
+### Models
+
+The `models` directory holds your [models](models.md). A model is a struct that reads and writes one of your database tables. Your application starts with a `User` model in `models/user.go` for its `users` table, which [authentication](authentication.md) uses to log users in.
+
+<a name="services-and-settings"></a>
+### Services and settings
+
+Most settings come from your `.env` file, so a new application has no configuration files. When you need to change something environment variables can't express, such as adding a storage disk, you add a `Configure` function to your options in `bootstrap/app.go`, as [Changing Laravel's configuration](configuration.md#changing-laravels-configuration) describes.
+
+Your handlers and jobs often share a service that you build once from [your own settings](configuration.md#your-own-settings), such as a payment provider's client. `services/services.go` holds them: the `Services` struct, the `New` function that builds it, and the `From` function that returns it from a context. The struct starts empty. For example, to add a billing client, add a field for it and set the field in `New`:
 
 ```go
 package services
@@ -257,143 +137,55 @@ func From(ctx context.Context) *Services {
 }
 ```
 
-Here `app/billing` stands for a package of your own. `bootstrap/app.go` passes `New` to Laravel through `laravel.BuildServices`, and Laravel calls `New` once, while it builds your application. Every request shares the services that `New` built, so each service must be safe to use from several goroutines at once.
+Here `app/billing` stands for a package of your own. Laravel calls `New` once, while it builds your application, and a [handler](handlers.md#handlers-with-dependencies) reaches the client with `services.From(r).Billing`. When one service needs another, build the first in `New` and pass it to the second.
 
-When one service needs another, such as a checkout that charges cards through the billing client, build the first service in `New` and pass it to the second. When your code shouldn't depend on which provider it calls, such as a geocoder that uses Mapbox today and might use Google Maps later, give the field an interface type of your own. Switching providers then changes one line in `New`, and a test may set the field to a fake that implements the interface:
+`services` is a package of its own because `bootstrap` imports your handlers and jobs. If a job imported `bootstrap` to reach a service, Go would reject the import cycle.
 
-```go
-type Services struct {
-	Billing  *billing.Client
-	Checkout *store.Checkout
-	Geocoder maps.Geocoder
-}
+> [!WARNING]
+> Every request shares the services that `New` built, so each service must be safe to use from several goroutines at once. Pass per-request values, such as the logged-in user, to a service's methods as arguments rather than storing them in its fields.
 
-func New(env *config.Env, app *laravel.App) Services {
-	payments := billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd"))
+<a name="console-commands-and-the-schedule"></a>
+### Console commands and the schedule
 
-	return Services{
-		Billing:  payments,
-		Checkout: store.NewCheckout(payments),
-		Geocoder: maps.NewMapbox(env.String("MAPBOX_TOKEN", "")),
-	}
-}
-```
+The `commands` directory holds your [console commands](console.md#writing-commands). `commands.go` lists them in `All`, and `schedule.go` holds your [schedule](scheduling.md), which starts empty.
 
-Here `app/store` and `app/maps` stand for packages of your own, and `maps.Geocoder` is an interface with the methods your handlers call. A service is built once and shared, so its fields hold only what every request shares. Pass per-request values, such as the logged-in user or the request's tenant, to the service's methods as arguments, as in `services.From(r).Checkout.Pay(r, user, total)`.
+Your application starts with an example `inspire` command in `inspire.go`, which prints an inspiring quote when you run `laravel inspire`. It's there to show you a command's shape, so you may delete it once you've written your own. Remove `&Inspire{}` from `All` in `commands.go` too.
 
-`From` returns the services of the application that a [context carries](context.md#the-application). A [handler](handlers.md#handlers-with-dependencies) or a middleware passes its request, and a [job](queues.md#services-in-jobs), a command, a listener, or a scheduled task passes the `ctx` it received:
+<a name="events-and-listeners"></a>
+### Events and listeners
 
-```go
-invoices, err := services.From(r).Billing.Invoices(r)
-```
+Keep your [events](events.md) in an `events` package. An event is a struct that describes something your application did, such as `OrderPlaced`. The `listeners` directory holds the functions that respond to them, and `listeners.go` lists them in `All`. For example, a `SendOrderConfirmation` listener might email each customer a receipt. Your application starts with no events, and its list of listeners is empty.
 
-Your tests build the same services, and [replace](testing.md#replacing-dependencies) only the ones a test needs to. When a service calls another API, build its client with Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients), such as `httpclient.BaseURL("https://api.stripe.com")`, so a test can fake its requests.
+<a name="jobs-and-feature-flags"></a>
+### Jobs and feature flags
 
-`services` is a package of its own because `bootstrap` imports your handlers and jobs. If a job imported `bootstrap` to reach a service, Go would reject the import cycle. A [package](packages.md#services) you install keeps its services itself, and you reach them through the package, such as `inspire.From(ctx)`. Install packages in `bootstrap.Options`, not in `Services`.
-
-<a name="the-storage-directory"></a>
-### The `storage` directory
-
-The `storage` directory holds the files your application writes while it runs, and Git ignores what's inside. `storage/app/private` and `storage/app/public` hold the files of the `local` and `public` [storage disks](filesystem.md). `storage/framework/sessions` holds sessions when `SESSION_DRIVER` is `file`, and `storage/logs` holds log files when you use the `daily` [log channel](logging.md#channels). The user your application runs as must be able to write to `storage`.
-
-In production, you'll usually store uploads in S3-compatible object storage instead, so every server sees the same files and the files survive a redeploy. To learn how, check out the file storage guide's section on [S3-compatible disks](filesystem.md#s3-compatible-disks).
-
-<a name="the-tests-directory"></a>
-### The `tests` directory
-
-`tests/tests.go` holds `tests.New`, which builds your application for a test from the same options as `main.go`. Each test gets a fresh database that Laravel builds from your migrations. Your tests live in `tests/feature`, in the `feature_test` package, and send requests and run commands through the application that `tests.New` builds. Your application starts with two tests: `welcome_test.go` checks the welcome page, and `api_test.go` checks the API route. Run them with `go test ./...`. They need PostgreSQL to be running. To learn more, check out the testing guide's section on [writing tests](testing.md#writing-tests).
+The `jobs` directory holds your [queued jobs](queues.md#creating-jobs), and `jobs.go` lists a value of each job type in `All`. The `features` directory holds your [feature flags](feature-flags.md#defining-features), and `features.go` lists them in its own `All`. Both lists start empty, and `laravel make:job` adds each job it writes to `jobs.All`.
 
 <a name="adding-your-own-packages"></a>
-## Adding your own packages
+### Adding your own packages
 
-As your application grows, you'll write code that none of the starting directories fits, such as the code that charges your customers. Add a package for it beside the others. Your module is named `app`, so a directory called `billing` is the package `app/billing`.
+As your application grows, you'll write code your application has no package for yet. Give each kind its own package. These are the usual ones:
 
-Name a package for what it provides, not for the kind of code it holds. For example, a package named `billing` with a `billing.Charge` function tells a reader more than `util.BillingService` does. Two more conventions keep your layout readable:
+| Package | What it holds |
+| --- | --- |
+| `mails/` | Your [mailables](mail.md#writing-mailables). |
+| `notifications/` | Your [notifications](notifications.md#writing-notifications). |
+| `policies/` | Your [authorization policies](authorization.md#writing-policies). |
 
-- Put your application's own code in ordinary packages at the root, such as `app/billing`. An application doesn't need an `internal` directory, because no other module imports it.
-- Put middleware you write in the package it belongs with, such as `billing.Subscribed` in `app/billing`. If you named a package of your own `middleware`, it would share its name with Laravel's `middleware` package, and every file that used both would need an import alias.
+Name each package for what it provides, such as `billing` with a `billing.Charge` function, not for the kind of code it holds, such as `util`. Put them at the root rather than in an `internal` directory, because no other module imports your application.
 
-Code in your packages reaches the application through the context it receives, as a handler does. A function that takes `ctx` can [run queries](database.md#running-queries), read `config.From(ctx)`, and reach [`services.From(ctx)`](handlers.md#handlers-with-dependencies). So the same function works when a handler, a job, a command, or a test calls it.
-
-<a name="business-logic"></a>
-### Business logic
-
-When a handler's work grows past reading input and returning a response, such as placing an order, move the work into a function in a package named for that part of your business. Write it as a plain function that takes `ctx` first, and pass it everything else it needs as arguments. For example, this `PlaceOrder` function creates the order and queues its fulfillment in one transaction:
+Laravel doesn't look through your directories, so it runs only the code that `bootstrap.Options` lists. A mailable or a policy needs no listing, because your own code calls it. A job, a listener, a command, or a feature flag does, even when it lives in a package of its own. This `FulfillOrder` job lives in your `store` package, so `jobs.All` lists it from there:
 
 ```go
-// store/orders.go
-package store
+// jobs/jobs.go
+package jobs
 
-import (
-	"context"
+import "app/store"
 
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/queue"
-
-	"app/models"
-)
-
-func PlaceOrder(ctx context.Context, customer models.User, productID, quantity int) (models.Order, error) {
-	order := models.Order{UserID: customer.ID, ProductID: productID, Quantity: quantity}
-	err := db.Transaction(ctx, func(ctx context.Context) error {
-		if err := model.Create(ctx, &order); err != nil {
-			return err
-		}
-		_, err := queue.Dispatch(ctx, FulfillOrder{OrderID: order.ID})
-
-		return err
-	})
-
-	return order, err
+var All = []any{
+	store.FulfillOrder{},
 }
 ```
 
-The `FulfillOrder` job that `PlaceOrder` dispatches lives beside it, in the same package:
-
-```go
-// store/fulfill_order.go
-package store
-
-import "context"
-
-type FulfillOrder struct {
-	OrderID int64
-}
-
-func (j FulfillOrder) Handle(ctx context.Context) error {
-	// Pack and ship the order...
-
-	return nil
-}
-```
-
-The handler reads the request, then passes the logged-in user and the form's values on to `PlaceOrder`:
-
-```go
-// handlers/orders/orders.go
-package orders
-
-import (
-	"github.com/laravel/go-framework/web"
-
-	"app/models"
-	"app/store"
-)
-
-func Store(r *web.Request) *web.Response {
-	order, err := store.PlaceOrder(r, *r.User[models.User](), r.Int("product"), r.Int("quantity"))
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return web.Created(order)
-}
-```
-
-A job, a command, or a test calls `store.PlaceOrder` with its own `ctx`, as the handler passes `r`. A few conventions keep a function like `PlaceOrder` working from each of them:
-
-- Pass in the user and any request data as arguments. A job or a command has no request and no logged-in user, so a function that read them from a request would only work in a handler. To check what the user may do, call the [ability](authorization.md#checking-types-other-than-users) with the user, as in `policies.UpdatePost(&post)(&user)`. The ability returns the same denial that `auth.Authorize` returns in a handler, which responds with a `403` and the denial's message.
-- Reach the database, the cache, and your [services](handlers.md#handlers-with-dependencies) through `ctx`. Use a struct with methods only for code that keeps state between calls.
-- Name the package for the business, such as `store` or `billing`, not for its handlers. Here the handlers live in `orders`, so a business package also named `orders` would need an import alias in the handler.
-- Keep the jobs a package dispatches in that package, as `FulfillOrder` lives in `store` beside `PlaceOrder`. If `FulfillOrder` lived in the `jobs` package, `jobs` would import `store` to do the work while `store` imported `jobs` to dispatch it, and Go doesn't allow that cycle. List the job in `jobs.All` as `store.FulfillOrder{}`.
+> [!WARNING]
+> If you forget to list a job, dispatching it returns an error that tells you to add it. If you forget to list a listener, though, Laravel never calls the listener, and nothing warns you.
