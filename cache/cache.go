@@ -177,80 +177,29 @@ func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, 
 	return values, nil
 }
 
-// readMany returns the keys' values in the order of keys, with nil for
-// each key without one, from the memo when c has one, and in one round
-// trip when the store is a [ManyStore].
-func (c *Cache) readMany(ctx context.Context, keys []string) ([][]byte, error) {
-	raws := make([][]byte, len(keys))
-	var memos *Memos
-	missing := make([]int, 0, len(keys))
-	for i, key := range keys {
-		if c.memo {
-			if memos == nil {
-				memos = memosOf(ctx)
-			}
-			if raw, ok := memos.get(c.root, key); ok {
-				raws[i] = raw
-				continue
-			}
-		}
-		missing = append(missing, i)
-	}
-	if len(missing) == 0 {
-		return raws, nil
-	}
-
-	if _, ok := c.store.(ManyStore); ok {
-		prefixed := make([]string, len(missing))
-		for j, i := range missing {
-			prefixed[j] = c.prefix + keys[i]
-		}
-		read, err := c.ops().GetMany(ctx, prefixed)
-		if err != nil {
-			return nil, err
-		}
-		for j, i := range missing {
-			raws[i] = read[j]
-		}
-	} else {
-		for _, i := range missing {
-			raw, err := c.ops().Get(ctx, c.prefix+keys[i])
-			if err != nil {
-				return nil, err
-			}
-			raws[i] = raw
-		}
-	}
-	if memos != nil {
-		for _, i := range missing {
-			memos.put(c.root, keys[i], raws[i])
-		}
-	}
-
-	return raws, nil
-}
-
 // PutMany stores each value under its key for ttl. A ttl of zero or less
 // removes the keys.
 func (c *Cache) PutMany(ctx context.Context, values map[string]any, ttl time.Duration) error {
-	defer c.forgetMemo(ctx, slices.Collect(maps.Keys(values))...)
-	raws := make(map[string][]byte, len(values))
-	for key, value := range values {
-		if ttl <= 0 {
+	if ttl <= 0 {
+		for key := range values {
 			if err := c.Forget(ctx, key); err != nil {
 				return err
 			}
-			continue
 		}
+
+		return nil
+	}
+
+	raws := make(map[string][]byte, len(values))
+	for key, value := range values {
 		raw, err := encode(key, value)
 		if err != nil {
 			return err
 		}
 		raws[c.prefix+key] = raw
 	}
-	if len(raws) == 0 {
-		return nil
-	}
+	defer c.forgetMemo(ctx, slices.Collect(maps.Keys(values))...)
+
 	if _, ok := c.store.(ManyStore); ok {
 		return c.ops().PutMany(ctx, raws, ttl)
 	}
@@ -513,7 +462,7 @@ func (c *Cache) Forget(ctx context.Context, key string) error {
 
 // Flush removes every value in the store, whatever its prefix.
 func (c *Cache) Flush(ctx context.Context) error {
-	defer c.forgetMemo(ctx)
+	defer c.forgetMemos(ctx)
 
 	return c.ops().Flush(ctx)
 }

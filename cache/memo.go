@@ -51,48 +51,108 @@ func (m *Memos) put(c *Cache, key string, raw []byte) {
 	m.values[c][key] = raw
 }
 
-// forget forgets c's remembered values of keys, or all of them without
-// keys.
-func (m *Memos) forget(c *Cache, keys ...string) {
+func (m *Memos) forget(c *Cache, keys []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if len(keys) == 0 {
-		delete(m.values, c)
-		return
-	}
 	for _, key := range keys {
 		delete(m.values[c], key)
 	}
 }
 
+func (m *Memos) clear(c *Cache) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	delete(m.values, c)
+}
+
 // read returns the key's stored value, from the memo when c has one.
 func (c *Cache) read(ctx context.Context, key string) ([]byte, error) {
-	if !c.memo {
-		return c.ops().Get(ctx, c.prefix+key)
-	}
-
-	memos := memosOf(ctx)
-	if raw, ok := memos.get(c.root, key); ok {
-		return raw, nil
-	}
-	raw, err := c.ops().Get(ctx, c.prefix+key)
+	raws, err := c.readMany(ctx, []string{key})
 	if err != nil {
 		return nil, err
 	}
-	memos.put(c.root, key, raw)
 
-	return raw, nil
+	return raws[0], nil
+}
+
+// readMany returns the keys' values in the order of keys, with nil for
+// each key without one. A memoized cache reads the keys its unit of work
+// remembers from the memo, and remembers the others. A [ManyStore] reads
+// several keys in one round trip.
+func (c *Cache) readMany(ctx context.Context, keys []string) ([][]byte, error) {
+	var memos *Memos
+	if c.memo {
+		memos = memosOf(ctx)
+	}
+
+	raws := make([][]byte, len(keys))
+	missing := make([]int, 0, len(keys))
+	for i, key := range keys {
+		if memos != nil {
+			if raw, ok := memos.get(c.root, key); ok {
+				raws[i] = raw
+				continue
+			}
+		}
+		missing = append(missing, i)
+	}
+
+	if _, many := c.store.(ManyStore); many && len(missing) > 1 {
+		prefixed := make([]string, len(missing))
+		for j, i := range missing {
+			prefixed[j] = c.prefix + keys[i]
+		}
+		read, err := c.ops().GetMany(ctx, prefixed)
+		if err != nil {
+			return nil, err
+		}
+		for j, i := range missing {
+			raws[i] = read[j]
+		}
+	} else {
+		for _, i := range missing {
+			raw, err := c.ops().Get(ctx, c.prefix+keys[i])
+			if err != nil {
+				return nil, err
+			}
+			raws[i] = raw
+		}
+	}
+
+	if memos != nil {
+		for _, i := range missing {
+			memos.put(c.root, keys[i], raws[i])
+		}
+	}
+
+	return raws, nil
 }
 
 // forgetMemo forgets what the unit of work that ctx carries remembers of
-// keys, or of every key without keys, so a write through any cache of the
-// same root reaches the memo's next read. A context without an application
-// has no memo to forget.
+// keys, so a write through any cache of the same root reaches the memo's
+// next read.
 func (c *Cache) forgetMemo(ctx context.Context, keys ...string) {
-	if app, ok := scope.Find[memoized](ctx); ok {
-		if memos := app.CacheMemos(); memos != nil {
-			memos.forget(c.root, keys...)
-		}
+	if memos := memosIn(ctx); memos != nil {
+		memos.forget(c.root, keys)
 	}
+}
+
+// forgetMemos forgets every value the unit of work that ctx carries
+// remembers of c's root, after a flush.
+func (c *Cache) forgetMemos(ctx context.Context) {
+	if memos := memosIn(ctx); memos != nil {
+		memos.clear(c.root)
+	}
+}
+
+// memosIn returns the memos of the unit of work that ctx carries, or nil
+// for a context without an application, which has no memo to forget.
+func memosIn(ctx context.Context) *Memos {
+	if app, ok := scope.Find[memoized](ctx); ok {
+		return app.CacheMemos()
+	}
+
+	return nil
 }
