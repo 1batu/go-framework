@@ -3,11 +3,11 @@ package laravel
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/laravel/go-framework/config"
@@ -109,14 +109,29 @@ func (j deliverMail) Handle(ctx context.Context) error {
 // reports true fails the job without another try, since sending again
 // can't succeed, and other errors retry.
 func settle(err error) error {
-	if permanent, ok := errors.AsType[interface {
-		error
-		Permanent() bool
-	}](err); ok && permanent.Permanent() {
+	if permanent(err) {
 		return queue.Fail(err)
 	}
 
 	return err
+}
+
+// permanent reports whether err, or the error it wraps, has a Permanent
+// method that reports true. Joined errors, such as the failover mailer's,
+// are permanent only when each is, since one mailer that may still send
+// the email is worth another try.
+func permanent(err error) bool {
+	switch err := err.(type) {
+	case interface{ Permanent() bool }:
+		return err.Permanent()
+	case interface{ Unwrap() error }:
+		return permanent(err.Unwrap())
+	case interface{ Unwrap() []error }:
+		errs := err.Unwrap()
+		return len(errs) > 0 && !slices.ContainsFunc(errs, func(err error) bool { return !permanent(err) })
+	}
+
+	return false
 }
 
 // deliveryOptions are the options of a job that delivers a message to a
