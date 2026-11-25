@@ -405,42 +405,61 @@ if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Perma
 <a name="concurrent-requests"></a>
 ## Concurrent requests
 
-Sometimes you need several responses that don't depend on each other, such as a repository and its latest release. Sending the requests one after another makes your user wait for each in turn. The client is safe to use from several goroutines, so send each request in its own goroutine:
+Sometimes you need several responses that don't depend on each other, such as a repository and its latest release. Sending the requests one after another makes your user wait for each in turn. Instead, pass a function for each request to [`task.Run`](tasks.md#running-work-concurrently), which runs the functions at once and returns when they've all returned. Each function sends its request with the `ctx` it receives:
 
 ```go
-var repo, release *httpclient.Response
-var repoErr, releaseErr error
-var requests sync.WaitGroup
-requests.Go(func() {
-	repo, repoErr = httpclient.Get(r, "https://api.github.com/repos/laravel/framework")
-})
-requests.Go(func() {
-	release, releaseErr = httpclient.Get(r, "https://api.github.com/repos/laravel/framework/releases/latest")
-})
-requests.Wait()
+package releases
 
-if err := errors.Join(repoErr, releaseErr); err != nil {
-	return web.Fail(err)
+import (
+	"context"
+
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/task"
+	"github.com/laravel/go-framework/web"
+)
+
+func Show(r *web.Request) *web.Response {
+	var repo, release *httpclient.Response
+	err := task.Run(r,
+		func(ctx context.Context) (err error) {
+			repo, err = httpclient.EnsureSuccessful().Get(ctx, "https://api.github.com/repos/laravel/framework")
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			release, err = httpclient.EnsureSuccessful().Get(ctx, "https://api.github.com/repos/laravel/framework/releases/latest")
+			return err
+		},
+	)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// ...
 }
 ```
 
-When you send many requests, you may want to limit how many run at once, so you don't flood the API. Give each goroutine a slot in a buffered channel. In this example, at most five requests run at the same time:
+When one request fails, `task.Run` ends the other function's context, so a request that's still waiting stops early rather than finishing for nothing. `task.Run` then returns the failed request's error.
+
+When you send many requests, you may want to limit how many run at once, so you don't flood the API. Give each function a slot in a buffered channel. In this example, at most five requests run at the same time, and each response lands at its organization's index in `responses`:
 
 ```go
 orgs := []string{"laravel", "golang", "kubernetes"}
 responses := make([]*httpclient.Response, len(orgs))
-errs := make([]error, len(orgs))
 slots := make(chan struct{}, 5)
 
-var requests sync.WaitGroup
+requests := make([]func(ctx context.Context) error, len(orgs))
 for i, org := range orgs {
-	requests.Go(func() {
+	requests[i] = func(ctx context.Context) (err error) {
 		slots <- struct{}{}
 		defer func() { <-slots }()
-		responses[i], errs[i] = httpclient.URLParameters("org", org).Get(r, "https://api.github.com/orgs/{org}")
-	})
+
+		responses[i], err = httpclient.URLParameters("org", org).Get(ctx, "https://api.github.com/orgs/{org}")
+		return err
+	}
 }
-requests.Wait()
+if err := task.Run(r, requests...); err != nil {
+	return web.Fail(err)
+}
 ```
 
 <a name="streaming-responses"></a>
