@@ -37,8 +37,8 @@ func (f fakeFeature[S, V]) built(client *Client) {
 //
 // Each test's application has its own results, so tests that run in
 // parallel don't decide each other's draws.
-func Lottery(results lottery.Results) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
+func Lottery(results lottery.Results) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
 		options.Lottery = results
-	}
+	})
 }

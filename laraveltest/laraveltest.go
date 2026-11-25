@@ -172,10 +172,10 @@ func (h waitingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T0/B0/x"}))
 //
 // Laravel's own settings still come from options.Config.
-func Env(vars map[string]string) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
+func Env(vars map[string]string) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
 		options.Env = config.NewEnv(vars)
-	}
+	})
 }
 
 // Queue makes the queue connection named name the default, in place of
@@ -184,8 +184,8 @@ func Env(vars map[string]string) OptionFunc {
 //	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Queue("database"))
 //
 // The test fails when config.Queue.Connections has no such connection.
-func Queue(name string) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
+func Queue(name string) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
 		t.Helper()
 
 		if _, ok := options.Config.Queue.Connections[name]; !ok {
@@ -194,7 +194,7 @@ func Queue(name string) OptionFunc {
 		cfg := *options.Config
 		cfg.Queue.Default = name
 		options.Config = &cfg
-	}
+	})
 }
 
 // Config returns the configuration of an application under test. It

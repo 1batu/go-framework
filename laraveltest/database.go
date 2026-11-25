@@ -56,13 +56,9 @@ var RefreshDatabase Option = refreshDatabase{}
 
 type refreshDatabase struct{}
 
-// Install refreshes the database without seeding it. New refreshes it with
-// the test's SeedOnce seeders instead.
-func (refreshDatabase) Install(t testing.TB, options *laravel.Options) {
-	t.Helper()
-
-	refresh(t, options, &seeding{})
-}
+// Install does nothing: New refreshes the database itself, with the
+// test's SeedOnce seeders.
+func (refreshDatabase) Install(testing.TB, *laravel.Options) {}
 
 // SeedOnce seeds each copy of the test database that [RefreshDatabase]
 // rebuilds, right after its migrations, with the application's seeders
