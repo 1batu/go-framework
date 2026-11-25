@@ -94,7 +94,7 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app, reported: reported}
+	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app, reported: reported, faker: fakerFor(t, app)}
 	if seeds != nil && seeds.once != nil && !seededOnce {
 		client.Seed(seeds.once.names...)
 	}
@@ -113,6 +113,7 @@ type Client struct {
 	sessions sessionMiddleware
 	app      *laravel.App
 	reported *reports
+	faker    *factory.Faker
 	// contexts change Context's context as they change each request's,
 	// such as to log in the user that ActingAs names.
 	contexts []func(ctx context.Context) context.Context

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"hash/fnv"
 	"sync"
+	"testing"
 	"time"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
@@ -103,35 +105,35 @@ func (c *Client) modelExists[M any](m *M) bool {
 	return true
 }
 
-// fakers holds the faker of each running test, which every client of the
-// test shares.
+// fakers holds each running test's seeded faker, whose random values and
+// Unique set every client of the test draws from.
 var fakers sync.Map
 
-// Faker returns the test's faker, which [Client.Context] carries, so
+// Faker returns the client's faker, which [Client.Context] carries, so
 // factories that run with it, such as through [Client.Create], use it. It
 // hashes passwords with the application's hasher, its times count from the
 // application's clock, which [Client.Travel] moves, and its values are
 // seeded from the test's name, so a test that fails gets the same values
 // when it runs again.
 //
-// Every client of a test shares one faker, so values from Unique don't
-// repeat across the test's clients.
+// Every client of a test draws from one seeded faker, so values from Unique
+// don't repeat across the test's clients.
 func (c *Client) Faker() *factory.Faker {
-	if fake, ok := fakers.Load(c.t); ok {
-		return fake.(*factory.Faker)
-	}
+	return c.faker
+}
 
-	name := fnv.New64a()
-	name.Write([]byte(c.t.Name()))
-	ctx := c.app.Context(c.t.Context())
-	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{
-		Hasher: hash.From(ctx),
-		Seed:   name.Sum64(),
-		Clock:  func() time.Time { return date.Now(ctx) },
-	})
-	if !loaded {
-		c.t.Cleanup(func() { fakers.Delete(c.t) })
+// fakerFor returns a faker for app that draws from t's seeded faker.
+func fakerFor(t testing.TB, app *laravel.App) *factory.Faker {
+	base, ok := fakers.Load(t)
+	if !ok {
+		name := fnv.New64a()
+		name.Write([]byte(t.Name()))
+		var loaded bool
+		if base, loaded = fakers.LoadOrStore(t, &factory.Faker{Seed: name.Sum64()}); !loaded {
+			t.Cleanup(func() { fakers.Delete(t) })
+		}
 	}
+	ctx := app.Context(t.Context())
 
-	return fake.(*factory.Faker)
+	return base.(*factory.Faker).With(func() time.Time { return date.Now(ctx) }, hash.From(ctx))
 }

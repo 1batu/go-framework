@@ -401,7 +401,7 @@ A slug column usually has a unique index too, so a post's factory may set `Slug:
 <a name="repeatable-values"></a>
 ### Repeatable values
 
-When a test fails on a fake value, you want the next run to fail on that value again. The test client seeds its faker from the test's name, so a test gets the same fake values each time it runs. Every client in one test shares that faker, which `client.Faker()` returns, so the clients' unique values don't repeat either.
+When a test fails on a fake value, you want the next run to fail on that value again. The test client seeds its faker from the test's name, so a test gets the same fake values each time it runs. Every client in one test draws from that seeded faker, so the clients' unique values don't repeat either, and each client's `client.Faker()` counts from that client's own clock.
 
 To make the same values outside a test, such as in a seeder that builds a demo database, give the factories a faker with a `Seed` of your own through `factory.WithFaker`:
 
