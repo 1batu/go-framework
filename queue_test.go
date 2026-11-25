@@ -714,7 +714,9 @@ func TestAnAttemptOverItsRateLimitIsReleasedAsTheWorkerReleasesIt(t *testing.T) 
 
 	brief := briefLimitedJob{limitedJob{Key: t.Name() + "-brief"}}
 	client.Attempt(brief).AssertSucceeded()
-	client.Attempt(brief).AssertFailed()
+	if client.Attempt(brief).AssertFailed().Retryable {
+		t.Error("the attempt past its RetryFor is Retryable, but the worker fails it for good")
+	}
 }
 
 func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
