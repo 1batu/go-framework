@@ -281,7 +281,8 @@ func TestAFakeRecordsTheBroadcastsOfARequest(t *testing.T) {
 
 	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
 
-	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool {
+	broadcasts.AssertBroadcastedTimes[OrderShipped](1)
+	broadcasts.AssertBroadcasted(func(_ OrderShipped, m broadcasttest.Broadcast) bool {
 		return m.Socket == "111.222" && m.Connection == "discard" && string(m.Data) == `{"order_id":42}`
 	})
 	progress := broadcasts.Named("export.progress")
@@ -347,7 +348,7 @@ func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
 
 	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
 
-	broadcasts.AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool { return m.Socket == "111.222" })
+	broadcasts.AssertBroadcasted(func(_ OrderShipped, m broadcasttest.Broadcast) bool { return m.Socket == "111.222" })
 	if len(seen) != 1 || seen[0] != 1 {
 		t.Errorf("the listener saw %v broadcasts, want it to run once, after the broadcast", seen)
 	}
@@ -427,7 +428,8 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 	client.PostJSON("/api/ship", map[string]any{"id": 42}).AssertNoContent()
 	client.PostJSON("/api/ship", map[string]any{"id": 7, "roll_back": true}).AssertStatus(http.StatusConflict)
 
-	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool {
+	broadcasts.AssertBroadcastedTimes[OrderShipped](1)
+	broadcasts.AssertBroadcasted(func(_ OrderShipped, m broadcasttest.Broadcast) bool {
 		return m.Queued && string(m.Data) == `{"order_id":42}`
 	})
 	if len(during) != 2 || during[0] != 0 || during[1] != 0 {
@@ -529,9 +531,9 @@ func TestABroadcastQueuesUnlessItPublishesNow(t *testing.T) {
 			return b.Queued && b.QueueConnection == "sync" && b.Queue == queue
 		}
 	}
-	broadcasts.AssertBroadcastedWhere[OrderShipped](queuedOn("broadcasts")).
-		AssertBroadcastedWhere[InvoicePaid](queuedOn("invoices")).
-		AssertBroadcastedWhere[OrderShippedNow](func(b broadcasttest.Broadcast) bool { return !b.Queued })
+	broadcasts.AssertBroadcasted(func(_ OrderShipped, b broadcasttest.Broadcast) bool { return queuedOn("broadcasts")(b) })
+	broadcasts.AssertBroadcasted(func(_ InvoicePaid, b broadcasttest.Broadcast) bool { return queuedOn("invoices")(b) })
+	broadcasts.AssertBroadcasted(func(_ OrderShippedNow, b broadcasttest.Broadcast) bool { return !b.Queued })
 	if progress := broadcasts.Named("export.progress"); len(progress) != 1 || !queuedOn("exports")(progress[0]) {
 		t.Errorf("the export's progress was recorded as %+v, want it queued on exports", progress)
 	}

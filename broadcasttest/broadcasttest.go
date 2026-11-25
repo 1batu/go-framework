@@ -10,7 +10,7 @@
 //
 //		client.Post("/orders/42/ship", nil).AssertOK()
 //
-//		broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(b broadcasttest.Broadcast) bool {
+//		broadcasts.AssertBroadcasted(func(e events.OrderShipped, b broadcasttest.Broadcast) bool {
 //			return b.Payload()["tracking_number"] == "TRACK-123"
 //		})
 //	}
@@ -112,66 +112,56 @@ func (f *Fake) Named(name string) []Broadcast {
 }
 
 // AssertBroadcasted fails the test unless an event of type E was
-// broadcast.
-func (f *Fake) AssertBroadcasted[E any]() *Fake {
-	f.t.Helper()
-	if len(f.Broadcasted[E]()) == 0 {
-		f.t.Errorf("%s wasn't broadcast; the broadcasts were: %s", eventType[E](), f.recorded())
-	}
-
-	return f
-}
-
-// AssertBroadcastedWhere fails the test unless a broadcast of an event of
-// type E matches, such as one queued on the broadcasts queue:
+// broadcast, and every match, when there are any, accepts one of its
+// broadcasts. A match receives the event and how it was broadcast, such
+// as its channels and payload:
 //
-//	broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(b broadcasttest.Broadcast) bool {
-//		return b.Queued && b.Queue == "broadcasts"
+//	broadcasts.AssertBroadcasted(func(e events.OrderShipped, b broadcasttest.Broadcast) bool {
+//		return e.OrderID == 42 && b.Queued && b.Queue == "broadcasts"
 //	})
-func (f *Fake) AssertBroadcastedWhere[E any](match func(b Broadcast) bool) *Fake {
+func (f *Fake) AssertBroadcasted[E any](match ...func(event E, b Broadcast) bool) {
 	f.t.Helper()
 	broadcasts := f.Broadcasted[E]()
-	if !slices.ContainsFunc(broadcasts, match) {
-		payloads := make([]string, len(broadcasts))
-		for i, b := range broadcasts {
-			payloads[i] = string(b.Data)
-		}
-		f.t.Errorf("no broadcast of %s matches; its payloads were: %s", eventType[E](), listed(payloads))
+	if len(broadcasts) == 0 {
+		f.t.Errorf("%s wasn't broadcast; the broadcasts were: %s", eventType[E](), f.recorded())
+		return
 	}
-
-	return f
+	if slices.ContainsFunc(broadcasts, func(b Broadcast) bool {
+		return !slices.ContainsFunc(match, func(m func(E, Broadcast) bool) bool { return !m(b.Event.(E), b) })
+	}) {
+		return
+	}
+	payloads := make([]string, len(broadcasts))
+	for i, b := range broadcasts {
+		payloads[i] = string(b.Data)
+	}
+	f.t.Errorf("no broadcast of %s matches; its payloads were: %s", eventType[E](), listed(payloads))
 }
 
 // AssertBroadcastedTimes fails the test unless events of type E were
 // broadcast exactly times times.
-func (f *Fake) AssertBroadcastedTimes[E any](times int) *Fake {
+func (f *Fake) AssertBroadcastedTimes[E any](times int) {
 	f.t.Helper()
 	if count := len(f.Broadcasted[E]()); count != times {
 		f.t.Errorf("%s was broadcast %d times, not %d; the broadcasts were: %s", eventType[E](), count, times, f.recorded())
 	}
-
-	return f
 }
 
 // AssertNotBroadcasted fails the test if an event of type E was broadcast.
-func (f *Fake) AssertNotBroadcasted[E any]() *Fake {
+func (f *Fake) AssertNotBroadcasted[E any]() {
 	f.t.Helper()
 	if count := len(f.Broadcasted[E]()); count > 0 {
 		f.t.Errorf("%s was broadcast %d times; the broadcasts were: %s", eventType[E](), count, f.recorded())
 	}
-
-	return f
 }
 
 // AssertNothingBroadcasted fails the test if anything was broadcast, an
 // event or a message.
-func (f *Fake) AssertNothingBroadcasted() *Fake {
+func (f *Fake) AssertNothingBroadcasted() {
 	f.t.Helper()
 	if len(f.Broadcasts()) > 0 {
 		f.t.Errorf("nothing should have been broadcast, but these were: %s", f.recorded())
 	}
-
-	return f
 }
 
 func (f *Fake) recorded() string {

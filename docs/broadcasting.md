@@ -110,13 +110,13 @@ func (e OrderShipped) BroadcastOn() []broadcast.Channel {
 }
 ```
 
-Then broadcast the event through your application's broadcaster, which `broadcast.From` returns. For example, the handler that ships the order may broadcast `OrderShipped`:
+Then dispatch the event as you would any other [event](events.md#dispatching-events). For example, the handler that ships the order may dispatch `OrderShipped`:
 
 ```go
 package orders
 
 import (
-	"github.com/laravel/go-framework/broadcast"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/web"
 
 	"app/events"
@@ -125,7 +125,7 @@ import (
 func Ship(r *web.Request) *web.Response {
 	// Ship the order...
 
-	err := broadcast.From(r).Event(r, events.OrderShipped{
+	err := event.Dispatch(r, events.OrderShipped{
 		OrderID:        42,
 		TrackingNumber: "TRACK-123",
 		InternalNote:   "Packed by warehouse B",
@@ -138,7 +138,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-The handler queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. A [command](console.md) or a job reaches the same broadcaster by passing its `ctx` in place of `r`.
+The handler queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. The event's [listeners](events.md#defining-listeners) still run as usual. A [command](console.md) or a job dispatches the same event by passing its `ctx` in place of `r`.
 
 <a name="channels"></a>
 ### Channels
@@ -185,13 +185,7 @@ To listen for a name that contains dots, such as `order.shipped`, Echo needs a l
 <a name="dispatching-broadcast-events"></a>
 ### Dispatching broadcast events
 
-A broadcast event is also an ordinary [event](events.md), so you may dispatch the event with `event.Dispatch` instead, and its listeners run as well. For example, when the order ships, one `OrderShipped` event may email the tracking number and reach the browser:
-
-```go
-err := event.Dispatch(r, events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
-```
-
-A broadcast that fails doesn't stop the listeners, so a Reverb outage doesn't cost the customer their tracking email. `Dispatch` still returns the broadcast's error, joined with any listener's.
+One `OrderShipped` event may email the tracking number and reach the browser, because `event.Dispatch` broadcasts the event before it runs the event's listeners. A broadcast that fails doesn't stop the listeners, so a Reverb outage doesn't cost the customer their tracking email. `Dispatch` still returns the broadcast's error, joined with any listener's.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
@@ -443,12 +437,12 @@ export function ConnectionIndicator() {
 <a name="only-to-others"></a>
 ## Only to others
 
-The browser whose request caused a broadcast usually doesn't need to hear about the broadcast, because that browser already shows the change. For example, the warehouse worker who clicked the ship button already sees the order as shipped. To leave that browser out, broadcast with the context that `broadcast.ToOthers` returns:
+The browser whose request caused a broadcast usually doesn't need to hear about the broadcast, because that browser already shows the change. For example, the warehouse worker who clicked the ship button already sees the order as shipped. To leave that browser out, dispatch the event with the context that `broadcast.ToOthers` returns:
 
 ```go
 import "github.com/laravel/go-framework/broadcast"
 
-err := broadcast.From(r).Event(broadcast.ToOthers(r), events.OrderShipped{OrderID: 42})
+err := event.Dispatch(broadcast.ToOthers(r), events.OrderShipped{OrderID: 42})
 ```
 
 `ToOthers` leaves out only the browser tab named in the request's `X-Socket-ID` header, not the user's other tabs. Without the header, nobody is left out.
@@ -508,7 +502,7 @@ The props must encode as a JSON object. They travel beside the event's payload, 
 <a name="when-broadcasts-publish"></a>
 ## When broadcasts publish
 
-`Event`, `Send`, and `Dispatch` prepare the broadcast's channels, name, and payload, then queue a job that publishes the broadcast. If Reverb is down, the job tries again, up to three times, one second and then five seconds apart. If Reverb refuses the broadcast, such as with a `401` for a wrong `REVERB_APP_SECRET`, trying again can't help, so the job fails at once with Reverb's reason, as in `Reverb refused the broadcast with HTTP 401: Authentication signature invalid.`
+`Dispatch` and `Send` prepare the broadcast's channels, name, and payload, then queue a job that publishes the broadcast. If Reverb is down, the job tries again, up to three times, one second and then five seconds apart. If Reverb refuses the broadcast, such as with a `401` for a wrong `REVERB_APP_SECRET`, trying again can't help, so the job fails at once with Reverb's reason, as in `Reverb refused the broadcast with HTTP 401: Authentication signature invalid.`
 
 Some broadcasts belong on a queue of their own, such as a busy feed that shouldn't hold up your other jobs. An event may choose its own queue connection and queue with a `BroadcastQueue` method. An empty string keeps the default, so this event changes only the queue:
 
@@ -531,7 +525,7 @@ func (OrderShipped) BroadcastNow() bool {
 }
 ```
 
-The broadcast then publishes before `Event` or `Dispatch` returns, and those functions return Reverb's error, such as when the server is down. For a one-off broadcast, call `SendNow` instead of `Send`. The visitor waits while Laravel publishes, and a failed broadcast isn't tried again, so most applications should keep the queue.
+The broadcast then publishes before `Dispatch` returns, and `Dispatch` returns Reverb's error, such as when the server is down. For a one-off broadcast, call `SendNow` instead of `Send`. The visitor waits while Laravel publishes, and a failed broadcast isn't tried again, so most applications should keep the queue.
 
 <a name="database-transactions"></a>
 ### Database transactions
@@ -574,7 +568,7 @@ func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 
 	client.Post("/orders/42/ship", nil).AssertNoContent()
 
-	broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(b broadcasttest.Broadcast) bool {
+	broadcasts.AssertBroadcasted(func(_ events.OrderShipped, b broadcasttest.Broadcast) bool {
 		return b.Channels[0] == broadcast.Private("orders.42") &&
 			b.Payload()["tracking_number"] == "TRACK-123" &&
 			b.Payload()["InternalNote"] == nil
@@ -582,7 +576,7 @@ func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 }
 ```
 
-`Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. An event that you dispatch, or a broadcast that you send, inside a transaction reaches the fake at the commit, and a rollback drops it. The fake also has `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
+The fake's assertions take the event's type, and an optional function that receives the event and its `Broadcast`, which holds the channels and payload that subscribers would have received. When you pass the function, Go infers the type from the function's first argument. `Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. An event that you dispatch, or a broadcast that you send, inside a transaction reaches the fake at the commit, and a rollback drops it. The fake also has `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
 
 ```go
 progress := broadcasts.Named("export.progress")
