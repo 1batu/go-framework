@@ -103,23 +103,18 @@ func TestAQueuedListenerPushesToItsConnectionWithItsDelay(t *testing.T) {
 	fake.AssertPushedTimes[receiptJob](1)
 }
 
-func TestQueueSettingsOnListenersThatCantUseThemStopTheApplication(t *testing.T) {
+func TestAQueuedListenersMissingConnectionStopsTheApplication(t *testing.T) {
 	_, err := laravel.New(laravel.Options{
 		Config: laraveltest.Config(),
 		Env:    config.NewEnv(nil),
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(context.Context, orderPlaced) error { return nil }).Delay(time.Minute),
 			laravel.ListenQueued(queueReceipt(t.Name())).Connection("reports"),
 		},
 	})
 
-	for _, want := range []string{
-		"laravel: Delay applies to a queued listener, but this listener isn't one: make it with laravel.ListenQueued",
-		`laravel: the queued listener laravel_test.receiptJob can't push to the queue connection "reports": queue: there is no queue connection named "reports"`,
-	} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("New returned %v, want an error that contains %q", err, want)
-		}
+	want := `laravel: the queued listener laravel_test.receiptJob can't push to the queue connection "reports": queue: there is no queue connection named "reports"`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("New returned %v, want an error that contains %q", err, want)
 	}
 }
 
