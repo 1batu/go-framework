@@ -1,6 +1,8 @@
 package model_test
 
 import (
+	"database/sql/driver"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -204,4 +206,30 @@ func TestUpdateWritesOneKeyOfAJSONColumn(t *testing.T) {
 		}()
 		_ = model.Update(ctx, &taylor, db.Values{"prefs->theme": "dark"})
 	})
+}
+
+// AccountID is a key that the database stores as text, as a UUID type
+// does.
+type AccountID [4]byte
+
+func (id AccountID) Value() (driver.Value, error) { return hex.EncodeToString(id[:]), nil }
+
+type Account struct {
+	ID AccountID
+}
+
+type Invoice struct {
+	ID        int64
+	AccountID AccountID
+	Account   *Account `model:"belongs_to"`
+}
+
+func TestAssociateCopiesAKeyThatIsADriverValuer(t *testing.T) {
+	account := Account{ID: AccountID{0xca, 0xfe, 0xf0, 0x0d}}
+	var invoice Invoice
+	model.Associate(&invoice, "account", &account)
+
+	if invoice.AccountID != account.ID || invoice.Account == nil || *invoice.Account != account {
+		t.Errorf("the invoice is %+v, want account_id %v and the account", invoice, account.ID)
+	}
 }
