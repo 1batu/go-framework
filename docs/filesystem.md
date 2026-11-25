@@ -25,23 +25,37 @@
 <a name="introduction"></a>
 ## Introduction
 
-Applications store all kinds of files, such as avatars that users upload, invoices you generate, and exports for a nightly report. The `storage` package gives you one API for files on your server's disk and in S3-compatible object storage, so the code that reads and writes a file doesn't change when the file moves. To move from local storage in development to S3 in production, you change only your `.env` file.
+Applications store all kinds of files, such as avatars that users upload, invoices you generate, and exports for a nightly report. The `storage` package gives you one API for files on your server's disk, in [Laravel Cloud Object Storage](#laravel-cloud-object-storage), and in S3-compatible object storage, so the code that reads and writes a file stays the same whether the file lives on your server or in the cloud.
 
 <a name="configuration"></a>
 ## Configuration
 
-Files live on named disks. Each disk is a directory on your server or a bucket in S3-compatible storage. The `FILESYSTEM_DISK` variable names the default disk, which the `storage` package's functions use. Laravel defines these disks for you:
+Files live on named disks, and each disk is either a directory on your server or a bucket in S3-compatible storage. The `FILESYSTEM_DISK` environment variable names the default disk, which the `storage` package's functions use. Laravel defines three disks for you:
 
-| Disk | Keeps files | Who may download them |
+| Disk | Location | Access |
 | --- | --- | --- |
-| `local` | In `storage/app/private`. This is the default disk | Your handlers, and anyone with a [temporary URL](#temporary-urls) |
-| `public` | In `storage/app/public` | Anyone, from `/storage` |
-| `s3` | In the bucket that the `AWS_*` variables configure. It's there once you set `AWS_BUCKET` | Whoever your bucket's policy allows |
+| `local` | `storage/app/private` (the default disk). | Your handlers and [temporary URLs](#temporary-urls). |
+| `public` | `storage/app/public`. | Anyone, from `/storage`. |
+| `s3` | The bucket that the `AWS_*` variables configure, once you set `AWS_BUCKET`. | Whoever your bucket's policy allows. |
 
-Most applications only need these disks. To add another disk, such as a directory for documents, add the disk to `cfg.Filesystems.Disks` in your options' [`configure` function](configuration.md#changing-laravels-configuration), which Laravel runs for your application and its tests. A local disk's root is relative to your application's [base path](configuration.md#the-base-path):
+Most applications only need these disks. To add another disk, such as a directory for documents, add it to `cfg.Filesystems.Disks` in the [`configure` function](configuration.md#changing-laravels-configuration) of your application's options, which Laravel runs for your application and its tests. A local disk's root is relative to your application's [base path](configuration.md#the-base-path):
 
 ```go
 // bootstrap/app.go
+package bootstrap
+
+import (
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Configure: configure,
+		// ...
+	}
+}
+
 func configure(cfg *config.Config, env *config.Env) {
 	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
 }
@@ -50,30 +64,37 @@ func configure(cfg *config.Config, env *config.Env) {
 <a name="the-public-disk"></a>
 ### The public disk
 
-The `public` disk is for files that anyone may download, such as avatars. Your application serves its files at `/storage`, so a file stored at `avatars/1.png` is at `https://example.com/storage/avatars/1.png`.
+The `public` disk stores files that anyone may download, such as user avatars. Laravel serves its files at `/storage`, so a file stored at `avatars/1.png` is served at `https://example.com/storage/avatars/1.png`.
 
-A local disk that you add isn't served at all until you give it a `Mount`, which is the URL path that serves the disk's files. With a mount alone, only [temporary URLs](#temporary-urls) can download the disk's files. Set `Public` to let anyone download them:
+A local disk that you add isn't served over HTTP until you give it a `Mount`, the URL path that serves the disk's files. With only a mount, the disk's files download only through [temporary URLs](#temporary-urls). Set `Public` to let anyone download them directly:
 
 ```go
-cfg.Filesystems.Disks["images"] = config.LocalDisk{Root: "storage/app/images", Mount: "/images", Public: true}
+cfg.Filesystems.Disks["images"] = config.LocalDisk{
+	Root:   "storage/app/images",
+	Mount:  "/images",
+	Public: true,
+}
 
-cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents", Mount: "/documents"}
+cfg.Filesystems.Disks["documents"] = config.LocalDisk{
+	Root:  "storage/app/documents",
+	Mount: "/documents",
+}
 ```
 
-With this configuration, anyone may download a file stored at `banners/hero.png` on the `images` disk from `https://example.com/images/banners/hero.png`. Files on the `documents` disk download from `/documents` only through temporary URLs.
+With this configuration, anyone may download a file stored at `banners/hero.png` on the `images` disk from `https://example.com/images/banners/hero.png`, while files on the `documents` disk download from `/documents` only through temporary URLs.
 
-A mount serves files only to requests that match none of your routes, so if one of your routes uses the same path as a file, the route wins. `route:list` shows each mount as a route named after its disk, such as `storage.public`.
+If one of your application's routes matches the same path as a disk's mount, your route takes precedence.
 
 <a name="laravel-cloud-object-storage"></a>
 ### Laravel Cloud Object Storage
 
-When you deploy to [Laravel Cloud](https://laravel.com/cloud), keep uploaded and generated files in [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage) buckets rather than on the server's disk, because each deploy starts with a fresh disk and your instances don't share one. Laravel talks to the buckets without an AWS SDK, so there's nothing to install.
+When you deploy to [Laravel Cloud](https://laravel.com/cloud), keep uploaded and generated files in [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage) buckets rather than on the server's disk, because each deploy starts with a fresh disk and your instances don't share one. Laravel Cloud Object Storage works out of the box, with no AWS SDK to install.
 
-When you attach a bucket to an environment in the Laravel Cloud dashboard, Laravel adds a disk for the bucket under the disk name you chose there. That disk replaces any disk with the same name, such as `local` or `public`, so your application may use local disks in development and Cloud buckets in production without changing your code. If you mark a bucket as the environment's default disk, the `storage` package's functions use that bucket.
+When you attach a bucket to an environment in the Laravel Cloud dashboard, Laravel adds a disk for the bucket under the disk name you chose. That disk replaces any built-in disk with the same name, such as `local` or `public`, so your application may use local disks in development and Cloud buckets in production without changing your code. If you mark a bucket as the environment's default disk in the dashboard, the `storage` package's functions use that bucket.
 
-A bucket's visibility applies to all of its files. A public bucket's files have [public URLs](#file-urls) on the bucket's public domain, and a private bucket's files download only through [temporary URLs](#temporary-urls), for up to a week. If your application keeps both public and private files, attach a private bucket as the default disk, and a public bucket named `public`.
+A bucket's visibility applies to all of its files. Files in a public bucket have [public URLs](#file-urls) on the bucket's public domain, while files in a private bucket download only through [temporary URLs](#temporary-urls), which last up to seven days. If your application stores both public and private files, attach a private bucket as the default disk and a public bucket named `public`.
 
-To reach a bucket from somewhere else, such as your own machine, add a `config.CloudDisk` in your options' [`configure` function](configuration.md#changing-laravels-configuration). Copy the bucket's name, endpoint, and access key from the dashboard, and leave out `URL` for a private bucket:
+To reach a Laravel Cloud bucket from outside Laravel Cloud, such as during local development, add a `config.CloudDisk` in your `configure` function with the bucket's name, endpoint, and access keys from the dashboard. Leave out `URL` for a private bucket:
 
 ```go
 cfg.Filesystems.Disks["avatars"] = config.CloudDisk{
@@ -90,7 +111,7 @@ cfg.Filesystems.Disks["avatars"] = config.CloudDisk{
 <a name="s3-compatible-disks"></a>
 ### S3-compatible disks
 
-To store files in Amazon S3, fill in the `AWS_*` variables in your `.env` file. Setting `AWS_BUCKET` adds the `s3` disk:
+To store files in Amazon S3 or another S3-compatible object store, set the `AWS_*` variables in your `.env` file. Setting `AWS_BUCKET` adds the `s3` disk, and Laravel signs its requests to S3 itself, so there's no AWS SDK to install. If you leave out the access key and secret, Laravel finds [credentials](#aws-credentials) the way the AWS command line tool does, such as from an EC2 or ECS IAM role:
 
 ```ini
 FILESYSTEM_DISK=s3
@@ -101,9 +122,7 @@ AWS_DEFAULT_REGION=us-east-1
 AWS_BUCKET=your-bucket
 ```
 
-Laravel talks to S3 over its HTTP API and signs each request itself, so you don't need an AWS SDK. On a server that runs with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, leave out the keys, and Laravel finds the role's credentials, as [AWS credentials](#aws-credentials) describes.
-
-The `s3` disk also works with other S3-compatible services, such as Cloudflare R2, DigitalOcean Spaces, and MinIO. Set `AWS_ENDPOINT` to the service's endpoint. MinIO and some other services also need `AWS_USE_PATH_STYLE_ENDPOINT`:
+The `s3` disk works with any S3-compatible service, including Cloudflare R2, DigitalOcean Spaces, and MinIO. Set `AWS_ENDPOINT` to your provider's endpoint, and enable `AWS_USE_PATH_STYLE_ENDPOINT` for providers such as MinIO that require path-style URLs. For Cloudflare R2, also set `AWS_DEFAULT_REGION` to `auto`:
 
 ```ini
 AWS_ENDPOINT=https://objects.example.com
@@ -111,20 +130,20 @@ AWS_USE_PATH_STYLE_ENDPOINT=true
 AWS_URL=https://cdn.example.com
 ```
 
-`AWS_URL` is the start of the disk's [public URLs](#file-urls), such as your CDN's URL. Your bucket's policy decides who may download its files. Laravel never changes a file's permissions, so a public URL to a file in a private bucket doesn't make the file downloadable.
+`AWS_URL` sets the start of the disk's [public file URLs](#file-urls), such as your CDN's domain. Your bucket's policy controls whether its files are publicly readable. Laravel never changes a file's permissions, so a public URL to a file in a private bucket doesn't expose the file.
 
-For Cloudflare R2, set `AWS_ENDPOINT` to your account's endpoint, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, and `AWS_DEFAULT_REGION` to `auto`.
-
-To add another S3 disk, such as a second bucket, add a `config.S3Disk` in your options' [`configure` function](configuration.md#changing-laravels-configuration), and read the disk's keys from the `env` that `configure` receives:
+To configure another S3 bucket, add a `config.S3Disk` in your `configure` function. You may also set `Credentials`, `Endpoint`, `PathStyle`, and `URL` to customize the disk:
 
 ```go
 cfg.Filesystems.Disks["documents"] = config.S3Disk{
-	Bucket: "acme-documents",
-	Region: "eu-west-1",
-	URL:    "https://documents.example.com",
+	Bucket:    "acme-documents",
+	Region:    "eu-west-1",
+	Endpoint:  "https://objects.example.com",
+	PathStyle: true,
+	URL:       "https://documents.example.com",
 	Credentials: config.AWSCredentials{
-		AccessKeyID:     env.String("DOCUMENTS_ACCESS_KEY_ID", ""),
-		SecretAccessKey: env.String("DOCUMENTS_SECRET_ACCESS_KEY", ""),
+		AccessKeyID:     env.String("DOCS_AWS_ACCESS_KEY_ID", ""),
+		SecretAccessKey: env.String("DOCS_AWS_SECRET_ACCESS_KEY", ""),
 	},
 }
 ```
@@ -132,34 +151,32 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 <a name="aws-credentials"></a>
 #### AWS credentials
 
-Long-lived access keys in `.env` work, but on AWS you'll usually give the server an IAM role instead, so there's no secret to copy around or rotate. When a disk has no keys, Laravel finds credentials where the AWS command line tool does: the `AWS_*` environment variables, the profile that `AWS_PROFILE` names, and the role that EC2, ECS, or EKS gives the server. On those platforms, attaching the role is the only step, and Laravel refreshes the role's temporary credentials before they expire.
+On AWS, you'll usually give the server an IAM role rather than copying long-lived keys into `.env`. When a disk has no keys, Laravel looks for credentials in the `AWS_*` environment variables, then the profile that `AWS_PROFILE` names, then the role that EC2, ECS, or EKS gives the server, and refreshes a role's temporary credentials before they expire. Without `AWS_DEFAULT_REGION`, Laravel looks for the region in the same places, and uses `us-east-1` when nothing sets one.
 
-On your own machine, `AWS_PROFILE` lets you work as a profile you already use with the AWS command line tool, including one you log in to with `aws sso login`:
+On your own machine, you may set `AWS_PROFILE` to work as a profile you already use with the AWS command line tool, including one you log in to with `aws sso login`:
 
 ```ini
 AWS_PROFILE=acme-staging
 AWS_BUCKET=acme-staging-uploads
 ```
 
-When Laravel finds no credentials, or your SSO session has ended, the disk's operations fail with an error that says where Laravel looked or tells you to log in again. The application still starts, so a machine that never uses S3 doesn't need credentials. Without `AWS_DEFAULT_REGION`, Laravel looks for the region in the same places as the credentials, and uses `us-east-1` when nothing sets one.
-
 <a name="read-through-disks"></a>
 ### Read-through disks
 
-When you move your files from one disk to another, such as from local storage to S3, a read-through disk lets your application keep running while the files move. It reads each file from its primary disk, or from its fallback when the primary doesn't have the file. It writes to the primary:
+When you move your files from one disk to another, such as from local storage to S3, a read-through disk lets your application stay online during the move. Reads check the primary disk first and fall back to the secondary disk when the primary doesn't have the file, while writes always go to the primary disk:
 
 ```go
 cfg.Filesystems.Disks["uploads"] = config.ReadThroughDisk{Primary: "s3", Fallback: "local"}
 ```
 
-When a read finds a file on the fallback, the disk copies the file to the primary, so the next read finds it there. If that copy fails, Laravel logs the failure and the read still returns the file. To fail the read instead, set `Promotion` to `config.PromoteRequired`. To leave files on the fallback, set it to `config.PromoteNever`.
+By default, when a read finds a file on the fallback disk, Laravel copies the file to the primary disk so future reads find it there. If that copy fails, Laravel logs the failure and the read still succeeds, unless you set `Promotion` to `config.PromoteRequired`. To leave files on the fallback disk, set `Promotion` to `config.PromoteNever`.
 
-Deleting a file deletes it from both disks, so an old copy can't come back from the fallback. Listing a directory lists the primary's files.
+Deleting a file removes it from both disks, so a stale copy can't resurface from the fallback.
 
 <a name="obtaining-disk-instances"></a>
 ## Obtaining disk instances
 
-The `storage` package's functions work on the default disk. In a handler, pass the request as their context. For example, this handler writes a report to the default disk:
+The `storage` package's functions work on your default disk. Each one takes a context first, and in a handler you pass the request. For example, this handler writes a CSV report to the default disk:
 
 ```go
 package reports
@@ -179,24 +196,27 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-To use another disk, pass the disk's name to `storage.Use`. The disk that `storage.Use` returns has a method for each of the package's functions:
+To target a specific disk, pass its name to `storage.Use`, which returns a disk with a method for each of the package's functions. A call panics when your configuration has no disk with that name:
 
 ```go
 err := storage.Use("s3").Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
 ```
 
-A call panics when no disk has the name, because disk names come from your code rather than from a request. Outside a request, such as in a [command](console.md) or a [queued job](queues.md), pass the `ctx` you received, and you reach the same disks.
+Storage functions work anywhere your application runs, including handlers, [console commands](console.md), and [queued jobs](queues.md). Outside a handler, pass the `ctx` you received. Paths are relative to the disk's root, so `reports/monthly.csv` on the `local` disk maps to `storage/app/private/reports/monthly.csv`. A path that starts with `/` or contains a `..` segment fails with an error that matches `fs.ErrInvalid`.
 
-A few functions take a disk rather than a context, such as `web.DiskDownload`. For those, `storage.From(ctx)` returns the default disk itself, and the disk's `Disk` method returns another disk by its name, as in `storage.From(r).Disk("public")`.
-
-Paths are relative to the disk's root and use slashes, so on the `local` disk, `reports/monthly.csv` is `storage/app/private/reports/monthly.csv`.
+A few functions take a disk rather than a disk's name, such as `web.DiskDownload`. For those, `storage.From(ctx)` returns the default disk, and its `Disk` method returns another disk by name, as in `storage.From(r).Disk("public")`.
 
 <a name="on-demand-disks"></a>
 ### On-demand disks
 
-Sometimes you need a disk that your configuration doesn't define, such as a directory that a console command receives as an argument. Pass the disk's configuration to the `Build` method of `storage.From(ctx)`:
+When you need a disk that isn't defined in your configuration, such as a directory passed to a console command, build one with the `Build` method of `storage.From(ctx)`:
 
 ```go
+import (
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/storage"
+)
+
 imports, err := storage.From(ctx).Build(config.LocalDisk{Root: "/var/imports"})
 if err != nil {
 	return err
@@ -205,14 +225,16 @@ if err != nil {
 orders, err := imports.Get(ctx, "orders.csv")
 ```
 
-Laravel doesn't serve a built local disk, so the disk has no mount and no URLs, though it can still send [downloads](#downloading-files). A built S3 or Laravel Cloud disk has [public](#file-urls) and [temporary](#temporary-urls) URLs, as a disk in your configuration does.
+Laravel doesn't serve a built local disk, so it has no mount and can't generate URLs, though it can still send [downloads](#downloading-files). A built S3 or Laravel Cloud disk generates both public and temporary URLs as usual.
 
 <a name="retrieving-files"></a>
 ## Retrieving files
 
-`Get` reads a file's contents as bytes, and `JSON` decodes a JSON file into a value you pass, such as a struct of your own settings:
+Use `storage.Get` to read a file's bytes, or `storage.JSON` to decode a JSON file into a value you pass, such as a struct of your own settings:
 
 ```go
+import "github.com/laravel/go-framework/storage"
+
 type Settings struct {
 	Theme         string `json:"theme"`
 	Notifications bool   `json:"notifications"`
@@ -224,19 +246,29 @@ var settings Settings
 err = storage.JSON(r, "settings.json", &settings)
 ```
 
-`Get` and `JSON` read the whole file into memory, so they refuse a file over 8 MiB with an error that matches `storage.ErrTooLarge`. To read a larger file, raise the limit with `GetWithLimit`, or [stream](#streaming-large-files) the file:
+Because `Get` and `JSON` read the whole file into memory, they refuse a file larger than 8 MiB with an error that matches `storage.ErrTooLarge`. For a larger file, raise the limit with `GetWithLimit`, or open the file with `ReadStream` and read it as you go. The `*storage.File` that `ReadStream` returns is an `io.ReadSeekCloser`, so you may pass it to anything that reads an `io.Reader`, such as `csv.NewReader`. Close the file when you're done:
 
 ```go
-contents, err := storage.GetWithLimit(r, "exports/orders.csv", 32<<20)
+contents, err := storage.GetWithLimit(ctx, "exports/orders.csv", 32<<20)
+
+file, err := storage.ReadStream(ctx, "exports/orders.csv")
+if err != nil {
+	return err
+}
+defer file.Close()
+
+orders := csv.NewReader(file)
+
+// Read each order...
 ```
 
-`Exists` and `Missing` tell you whether a file is there:
+Check whether a file exists with `storage.Exists` or `storage.Missing`:
 
 ```go
 exists, err := storage.Exists(r, "reports/monthly.csv")
 ```
 
-Reading a missing file fails with an error that matches `fs.ErrNotExist`. When a handler returns that error, the visitor sees a server error, because a file your application expects is usually one it stored itself. When the request names the file, answer with a `404` instead:
+Reading a missing file fails with an error that matches `fs.ErrNotExist`. Returning that error from a handler with `web.Fail` produces a `500` response, since a missing internal file usually means a bug. When the request names the file, answer with a `404` instead:
 
 ```go
 package reports
@@ -263,55 +295,53 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-The disk that `storage.From(ctx)` returns is also an `fs.FS`, so you may pass the disk to `fs.ReadFile` or to anything else that reads from an `fs.FS`, such as a mail attachment. Reads through `fs.FS` have no deadline, so in a handler, prefer the functions above, which take the request's context.
-
 <a name="downloading-files"></a>
 ### Downloading files
 
-To send a file to the user, return `web.DiskDownload` from a handler. The browser saves the file under the name you give it, or under the last segment of its path when the name is `""`. To show the file in the browser instead, such as a PDF or an image, return `web.DiskFile`. Both answer with a `404` when the file is missing:
+Return `web.DiskDownload` from a handler to prompt the browser to save a file. The browser saves the file under the name you pass, or under the path's filename when you pass `""`. To display a file in the browser instead, such as a PDF or an image, return `web.DiskFile`. Both answer with a `404` when the file doesn't exist:
 
 ```go
 package invoices
 
 import (
-	"fmt"
-
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
 
 func Download(r *web.Request) *web.Response {
-	// Check that the user may see the invoice...
+	// Verify that the user is authorized to view this invoice...
 
-	return web.DiskDownload(storage.From(r), fmt.Sprintf("invoices/%s.pdf", r.PathValue("invoice")), "Invoice.pdf")
+	path := "invoices/" + r.PathValue("invoice") + ".pdf"
+
+	return web.DiskDownload(storage.From(r), path, "Invoice.pdf")
 }
 ```
 
-Because every download goes through your handler, you may check the user's permission each time. Use a download for private files, such as invoices, rather than a URL that anyone could share. Both responses support range requests, so a browser can resume a large download or skip ahead in a video.
+Because downloads pass through your handler, you can authorize every request. Use `web.DiskDownload` for private files such as invoices rather than exposing a public URL.
 
 <a name="file-urls"></a>
 ### File URLs
 
-When anyone may download a file, such as a user's avatar, you may link to the file directly. `URL` returns a file's public URL on the `public` disk, on other local disks with `Public` set, on public Laravel Cloud buckets, and on S3 disks:
+Call `URL` to get a file's public URL on the `public` disk, a local disk with `Public` set, a public Laravel Cloud bucket, or an S3 disk:
 
 ```go
 link, err := storage.Use("public").URL(r, "avatars/1.png")
 ```
 
-On the `public` disk, this URL is `https://example.com/storage/avatars/1.png`, on the host the request arrived at. On a public Laravel Cloud bucket, the URL is on the bucket's public domain. On an S3 disk, the URL starts with `AWS_URL` when you set it, and with the bucket's own URL otherwise. A disk without public URLs, such as a private Laravel Cloud bucket, fails with an error that matches `errors.ErrUnsupported`.
+On the `public` disk, this returns `https://example.com/storage/avatars/1.png`. On a public Laravel Cloud bucket, it returns a URL on the bucket's public domain. On an S3 disk, it uses `AWS_URL` if you set it, or the bucket's own URL otherwise.
 
 <a name="temporary-urls"></a>
 ### Temporary URLs
 
-To share a private file for a short time, create a temporary URL. Anyone with the URL may download the file until it expires, so check the user's permission before you give one out:
+To grant time-limited access to a private file, generate a signed temporary URL:
 
 ```go
 link, err := storage.TemporaryURL(r, "invoices/1.pdf", 5*time.Minute)
 ```
 
-On a local disk, Laravel signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3 and Laravel Cloud, the URL takes the browser straight to your bucket, for up to a week.
+On a local disk, Laravel signs the URL with your application key and serves the file from the disk's [mount](#the-public-disk). On S3 and Laravel Cloud, the signed URL sends the browser straight to your bucket.
 
-A browser may also upload a file straight to a disk. On S3 and Laravel Cloud, this keeps large files, such as videos, from passing through your application. `TemporaryUploadURL` returns the URL, along with the method and headers that the browser must send unchanged:
+You may also let browsers upload a file straight to a disk, which keeps large files such as videos from passing through your application on S3 or Laravel Cloud. `TemporaryUploadURL` returns the signed URL, along with the HTTP method and headers the browser must send:
 
 ```go
 upload, err := storage.TemporaryUploadURL(r, "incoming/video.mp4", 5*time.Minute)
@@ -319,58 +349,53 @@ if err != nil {
 	return web.Fail(err)
 }
 
-return web.JSON(map[string]any{"url": upload.URL, "method": upload.Method, "headers": upload.Header})
+return web.JSON(map[string]any{
+	"url":     upload.URL,
+	"method":  upload.Method,
+	"headers": upload.Header,
+})
 ```
-
-On a local disk, the upload counts against the [uploads limit](routing.md#request-limits), 16 MiB by default.
 
 <a name="file-metadata"></a>
 ### File metadata
 
-`Size`, `LastModified`, and `MimeType` each return one of a file's details:
+Use `Size`, `LastModified`, and `MimeType` to read one of a file's details, or a disk's `Metadata` method to read all three in one call. `Metadata` returns a `storage.Metadata` with `Size`, `ContentType`, and `LastModified` fields:
 
 ```go
 size, err := storage.Size(r, "reports/monthly.csv")
-
 modified, err := storage.LastModified(r, "reports/monthly.csv")
-
 mimeType, err := storage.MimeType(r, "reports/monthly.csv")
-```
 
-To read all three in one call, use the `Metadata` method of a disk. It returns a `storage.Metadata` with `Size`, `ContentType`, and `LastModified` fields:
-
-```go
 metadata, err := storage.From(r).Metadata(r, "reports/monthly.csv")
 ```
 
-The MIME type comes from the file's name or from the storage service, not from the file's contents, so don't trust it to tell you what the file holds.
+Because the MIME type comes from the file's name or from the storage service rather than from the file's bytes, don't rely on `MimeType` for security checks.
 
 <a name="storing-files"></a>
 ## Storing files
 
-`Put` writes a file's contents, and replaces any file already at the path:
+Use `storage.Put` to write a file, replacing any file already at that path. For example, this stores a CSV report and an avatar fetched with the [HTTP client](http-client.md), whose response's `Body` holds the bytes:
 
 ```go
+import (
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/storage"
+)
+
 err := storage.Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
-```
 
-The contents may come from anywhere, such as an avatar that the [HTTP client](http-client.md) fetched from another site. A response's `Body` holds its bytes:
-
-```go
 avatar, err := httpclient.EnsureSuccessful().Get(r, "https://example.com/avatars/taylor.png")
 if err != nil {
 	return web.Fail(err)
 }
 
-if err := storage.Put(r, "avatars/1.png", avatar.Body); err != nil {
-	return web.Fail(err)
-}
+err = storage.Put(r, "avatars/1.png", avatar.Body)
 ```
 
 <a name="streaming-large-files"></a>
 ### Streaming large files
 
-`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes the contents of an `io.Reader` as they arrive, so the file never has to fit in memory. For example, this function, which an import command calls, [streams](http-client.md#streaming-responses) a large export from a partner's API to S3:
+`Put` holds the whole file in memory. For large files such as videos or database exports, use `WriteStream`, which writes the contents of an `io.Reader` to storage as they arrive. For example, this function from an import command [streams](http-client.md#streaming-responses) a partner's export to S3:
 
 ```go
 package commands
@@ -384,61 +409,50 @@ import (
 )
 
 func importOrders(ctx context.Context) error {
-	res, err := httpclient.EnsureSuccessful().Stream(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv")
+	export, err := httpclient.EnsureSuccessful().
+		Stream(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv")
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer export.Body.Close()
 
-	return storage.Use("s3").WriteStream(ctx, "exports/orders.csv", res.Body)
+	return storage.Use("s3").WriteStream(ctx, "exports/orders.csv", export.Body)
 }
 ```
 
-To read a large file, open it with `ReadStream`, whatever its size. The `*storage.File` that `ReadStream` returns is an `io.ReadSeekCloser`, so you may pass the file to anything that reads an `io.Reader`, such as `csv.NewReader`, without holding the whole file in memory. Close the file when you're done:
-
-```go
-file, err := storage.ReadStream(ctx, "exports/orders.csv")
-if err != nil {
-	return err
-}
-defer file.Close()
-
-orders := csv.NewReader(file)
-
-// Read each order...
-```
+To stream a file out of storage, open it with [`ReadStream`](#retrieving-files). The file it returns is an `io.Reader`, so you may pass it straight to `WriteStream` on another disk.
 
 <a name="copying-and-moving-files"></a>
 ### Copying and moving files
 
-`Copy` and `Move` copy or move a file within one disk. `CopyToDisk` and `MoveToDisk` copy or move a file to another disk, at the path you give, or at the same path when you give `""`:
+Use `Copy` and `Move` to copy or move a file within one disk, or `CopyToDisk` and `MoveToDisk` to transfer a file to another disk. The last argument of `CopyToDisk` and `MoveToDisk` is the path on the destination disk, or `""` to keep the same path:
 
 ```go
 err := storage.Copy(r, "reports/annual.pdf", "archive/annual.pdf")
 
-err = storage.CopyToDisk(r, "reports/annual.pdf", storage.Use("s3"), "")
-err = storage.Use("local").MoveToDisk(r, "reports/annual.pdf", storage.Use("s3"), "archive/annual.pdf")
+local := storage.Use("local")
+s3 := storage.Use("s3")
+
+err = local.CopyToDisk(r, "reports/annual.pdf", s3, "")
+
+err = local.MoveToDisk(r, "reports/annual.pdf", s3, "archive/annual.pdf")
 ```
 
-Moving a file to another disk copies the file, then deletes the original. If the copy fails, the original stays where it was.
+Moving a file to another disk copies it first and deletes the original only if the copy succeeds.
 
 <a name="file-uploads"></a>
 ### File uploads
 
-Most files that your users send you, such as avatars and documents, arrive as uploads. Declare the upload as a `*web.Upload` field of a [validated struct](validation.md#files), then call `Store` with a disk and a directory. `Store` saves the file in that directory under a random name, and gives the name an extension that matches the file's contents. `Store` returns the file's path on the disk, which you keep in your database. For example, say your `User` model has an `AvatarPath` field for an `avatar_path` column:
+User uploads such as avatars and documents arrive as `*web.Upload` fields on a [validated struct](validation.md#files). Call `Store` with a disk and a directory to save the file under a randomly generated name, with an extension that matches its contents. `Store` returns the stored path so you can save it in your database:
 
 ```go
 package avatars
 
 import (
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
-
-	"app/models"
 )
 
 type UpdateAvatar struct {
@@ -462,39 +476,33 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	user := r.User[models.User]()
-	if err := model.Update(r, user, db.Values{"avatar_path": path}); err != nil {
-		return web.Fail(err)
-	}
+	// Save the path on the user...
 
 	return web.Back()
 }
 ```
 
-To store the file on the default disk, pass `storage.From(r)`, and for another disk, pass `storage.Use` with the disk's name. To choose the file's name yourself, use `StoreAs`. For example, this handler, for the route `POST /users/{user}/avatar`, names each user's avatar after the user's ID:
+To store the file on the default disk, pass `storage.From(r)`. To choose the filename yourself, use `StoreAs`. For example, this handler, on a route that requires a logged-in user, names each avatar after the user's ID:
 
 ```go
 import (
 	"fmt"
-	"net/http"
 
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
 )
 
-func UpdateFor(r *web.Request) *web.Response {
-	// Check that the visitor may change this user's avatar...
-
-	id, err := r.PathInt("user")
-	if err != nil {
-		return web.Abort(http.StatusNotFound)
-	}
+func Update(r *web.Request) *web.Response {
 	var form UpdateAvatar
 	if err := r.Validate(&form); err != nil {
 		return web.Fail(err)
 	}
 
-	name := fmt.Sprintf("%d.%s", id, form.Avatar.Extension())
+	user := r.User[models.User]()
+	name := fmt.Sprintf("%d.%s", user.ID, form.Avatar.Extension())
+
 	if _, err := form.Avatar.StoreAs(r, storage.Use("public"), "avatars", name); err != nil {
 		return web.Fail(err)
 	}
@@ -503,14 +511,14 @@ func UpdateFor(r *web.Request) *web.Response {
 }
 ```
 
-`Extension` comes from the file's bytes, not from the name the user gave the file, so a user can't choose the extension. Once the `Image` rule passes, the extension is always an image type, such as `png` or `jpg`.
+`Extension` inspects the file's bytes rather than the name the client sent, so once the `Image` rule passes, it's always an image extension such as `png` or `jpg`.
 
-Never pass the upload's `Name` to `StoreAs`. The user chooses that name, so one user could name their upload after another user's avatar and replace it. To learn more about reading an upload's other details, check out the requests guide's section on [files](requests.md#files).
+Never pass the upload's `Name` to `StoreAs`, since users control that value and could overwrite another user's file. To learn more about inspecting uploaded files, check out the requests guide's section on [files](requests.md#files).
 
 <a name="deleting-files"></a>
 ## Deleting files
 
-`Delete` removes a file. Deleting a file that isn't there succeeds:
+Use `storage.Delete` to remove a file. Deleting a path that doesn't exist succeeds without error:
 
 ```go
 err := storage.Delete(r, "avatars/1.png")
@@ -519,18 +527,19 @@ err := storage.Delete(r, "avatars/1.png")
 <a name="directories"></a>
 ## Directories
 
-`Files` lists the files in a directory, and `AllFiles` also lists the files in the directory's subdirectories. `Directories` lists a directory's subdirectories, and `AllDirectories` also lists the subdirectories inside them. Each function returns an iterator of paths and errors, which you range over:
+Use `Files` to list the files in a directory, and `AllFiles` to include the files in nested subdirectories. Similarly, `Directories` and `AllDirectories` list subdirectories and nested subdirectories. Each returns an iterator of paths and errors that you range over:
 
 ```go
 for path, err := range storage.Files(r, "reports") {
 	if err != nil {
 		return web.Fail(err)
 	}
-	// ...
+
+	// Use the path...
 }
 ```
 
-`MakeDirectory` creates a directory, `DirectoryExists` tells you whether a directory is there, and `DeleteDirectory` deletes a directory with everything in it:
+Use `MakeDirectory` to create a directory along with any missing parent directories, and `DirectoryExists` to check whether a directory is there. Use `DeleteDirectory` to delete a directory along with all of its contents:
 
 ```go
 err := storage.MakeDirectory(r, "reports/2026")
@@ -543,33 +552,40 @@ err = storage.DeleteDirectory(r, "reports/2025")
 <a name="testing"></a>
 ## Testing
 
-A test shouldn't touch your real files. Pass `laraveltest.FakeDisk` the disks to fake when you build the client, and Laravel replaces them with empty temporary directories for the test, even disks that use S3. `laraveltest.FakeDisk()` without names fakes the default disk. Then `client.Disk` returns a disk with assertions about its files. For example, this test uploads an avatar to the `UpdateFor` handler from [File uploads](#file-uploads):
+Pass `laraveltest.FakeDisk` the disks to fake when you build a test's client, and Laravel replaces each one, including `s3`, with an isolated, empty temporary directory for the duration of the test. `laraveltest.FakeDisk()` without names fakes the default disk. Then `client.Disk` returns the disk with assertions about its files:
 
 ```go
 package feature_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/webtest"
 
+	"app/database/factories"
 	"app/tests"
 )
 
 func TestUsersCanUploadAnAvatar(t *testing.T) {
 	client := tests.New(t, laraveltest.FakeDisk("public"))
+	user := client.Create(factories.User)
 
 	avatar, err := os.ReadFile("testdata/avatar.png")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	client.Upload("/users/1/avatar", nil, webtest.File{Field: "avatar", Name: "avatar.png", Content: avatar})
+	client.ActingAs(&user).Upload("/avatar", nil, webtest.File{
+		Field:   "avatar",
+		Name:    "avatar.png",
+		Content: avatar,
+	})
 
-	client.Disk("public").AssertExists("avatars/1.png")
+	client.Disk("public").AssertExists(fmt.Sprintf("avatars/%d.png", user.ID))
 }
 ```
 
-`AssertMissing` checks that a file isn't there, and `AssertContents` checks a file's contents. A faked disk keeps its mount, so its URLs still work, and a faked S3 disk serves its files at `/<name>`. Each test's fake is a directory of its own, so tests that run at the same time never share files. To learn more about sending other kinds of request, check out the [testing guide](testing.md#making-requests).
+The faked disk also provides `AssertMissing` and `AssertContents` for checking that a file is absent or has exact contents. A faked disk keeps its mount, so its URLs still work, and a faked S3 disk serves its files at `/<name>`. Each test's fake is a directory of its own, so tests that run at the same time never share files. You can learn more about building test requests in the [testing guide](testing.md#making-requests).
