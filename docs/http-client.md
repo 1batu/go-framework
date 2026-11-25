@@ -471,22 +471,6 @@ if err := storage.Use("local").WriteStream(r, "exports/orders.csv", res.Body); e
 
 When you stream, the [timeout](#timeouts) limits each wait for more of the body rather than the whole body, so a long stream that keeps sending never times out. If a stream stops sending, its next read fails with a `*httpclient.ConnectionError`.
 
-To pass a streamed response on to the visitor as it arrives, such as an invoice that a billing API serves, return it with `web.Proxy`. The visitor receives the other service's status, headers, and body, and Laravel closes the body once it's sent. `web.Proxy` leaves out the headers that describe one connection, such as `Transfer-Encoding`, and `Set-Cookie`, which would set the other service's cookies on your domain. You may change the proxied response as you would any other response, such as to name the download:
-
-```go
-func Invoice(r *web.Request) *web.Response {
-	res, err := httpclient.Token(services.From(r).BillingKey).
-		EnsureSuccessful().
-		URLParameters("invoice", r.PathValue("invoice")).
-		Stream(r, http.MethodGet, "https://billing.example.com/invoices/{invoice}.pdf")
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return web.Proxy(res).WithHeader("Content-Disposition", `attachment; filename="invoice.pdf"`)
-}
-```
-
 <a name="server-sent-events"></a>
 ### Server-sent events
 
