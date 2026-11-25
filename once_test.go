@@ -145,3 +145,42 @@ func TestOnceThatCallsItselfPanicsRatherThanWaitingForever(t *testing.T) {
 		t.Fatal("a value that needs itself waited forever")
 	}
 }
+
+func TestOnceValuesThatNeedEachOtherAtTheSameTimePanicRatherThanWaitingForever(t *testing.T) {
+	aStarted, bStarted := make(chan struct{}), make(chan struct{})
+	startA, startB := sync.OnceFunc(func() { close(aStarted) }), sync.OnceFunc(func() { close(bStarted) })
+	var a, b func(ctx context.Context) (int, error)
+	a = laravel.Once(func(ctx context.Context) (int, error) {
+		startA()
+		<-bStarted
+		value, err := b(ctx)
+		return value + 1, err
+	})
+	b = laravel.Once(func(ctx context.Context) (int, error) {
+		startB()
+		<-aStarted
+		value, err := a(ctx)
+		return value + 1, err
+	})
+	ctx := laraveltest.New(t, laravel.Options{}).Context()
+
+	failed := make(chan error, 2)
+	for _, value := range []func(ctx context.Context) (int, error){a, b} {
+		go func() {
+			failed <- task.Run(ctx, func(ctx context.Context) error {
+				_, err := value(ctx)
+				return err
+			})
+		}()
+	}
+	for range 2 {
+		select {
+		case err := <-failed:
+			if err == nil || !strings.Contains(err.Error(), "laravel.Once") {
+				t.Errorf("a value that needs one that needs it returned %v, want the panic that names laravel.Once", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("two values that need each other waited forever")
+		}
+	}
+}
