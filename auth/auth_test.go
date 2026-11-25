@@ -210,6 +210,15 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 
 			return web.Text("view")
 		})
+		route.Post("/posts/{owner}/publish", func(r *web.Request) *web.Response {
+			owner, _ := r.PathInt("owner")
+			post := &Post{UserID: int64(owner)}
+			if err := auth.Authorize(auth.WithUser(r, &User{ID: post.UserID}), UpdatePost(post)); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("published")
+		})
 		route.Middleware(middleware.Throttle{Limit: rate.PerMinute(2)}).Get("/limited", func(*web.Request) *web.Response { return web.Text("ok") })
 
 		route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
@@ -487,6 +496,16 @@ func TestWithUserLogsAUserInForCodeOutsideARequest(t *testing.T) {
 	if err := auth.Authorize(ctx, UpdatePost(&Post{UserID: 8})); err == nil {
 		t.Error("Taylor may update another user's post")
 	}
+}
+
+func TestWithUserLogsItsUserInInsideARequest(t *testing.T) {
+	client, _ := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	author := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
+
+	client.Post("/posts/"+itoa(author.ID)+"/publish", nil).AssertOK().AssertSee("published")
+	client.Get("/whoami").AssertSee("Taylor")
 }
 
 func TestRequestGuardsAuthenticateAPIRequests(t *testing.T) {
