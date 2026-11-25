@@ -2,8 +2,10 @@
 
 - [Introduction](#introduction)
 - [Writing seeders](#writing-seeders)
-    - [Writing many rows](#writing-many-rows)
+    - [Where seeders live](#where-seeders-live)
+    - [Using model factories](#using-model-factories)
     - [Calling other seeders](#calling-other-seeders)
+    - [Muting model events](#muting-model-events)
     - [Seeders you can run again](#seeders-you-can-run-again)
 - [Running seeders](#running-seeders)
     - [Seeding after migrating](#seeding-after-migrating)
@@ -14,33 +16,38 @@
 <a name="introduction"></a>
 ## Introduction
 
-A fresh database is empty, so a new teammate who clones your application has nothing to work with, and every page that lists products shows an empty state. Laravel lets you fill the database with seeders. For example, one seeder might create the roles your application expects, and another might add a catalog of products for you to browse while you develop.
+Laravel includes the ability to seed your database with test data using seeders, giving you a test account, sample records, and baseline reference data right after running migrations.
 
-A seeder is a named function that writes rows. Like [migrations](migrations.md), seeders are listed in one place, `database/seeders/seeders.go`, and the `db:seed` command runs them in the order of the list:
+A seeder is a named function that writes rows. New applications list their seeders in `database/seeders/seeders.go`, and `db:seed` runs every seeder in the list, in order. For example, this seeder creates a test user with the `User` [factory](factories.md) that new applications include:
 
 ```go
 // database/seeders/seeders.go
 package seeders
 
-import laravel "github.com/laravel/go-framework"
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/database/factories"
+	"app/models"
+)
 
 var All = []laravel.Seeder{
-	{Name: "roles", Run: roles},
-	{Name: "products", Run: products},
+	{Name: "users", Run: users},
+}
+
+func users(ctx context.Context) error {
+	_, err := factories.User.Create(ctx, func(user *models.User) {
+		user.Name = "Test User"
+		user.Email = "test@example.com"
+	})
+
+	return err
 }
 ```
 
-New applications pass the list to Laravel in `bootstrap/app.go`:
-
-```go
-return laravel.Options{
-	// ...
-	Migrations: migrations.All,
-	Seeders:    seeders.All,
-}
-```
-
-To run every seeder in the list, use the `db:seed` command:
+To populate your database with every seeder in the list, run the `db:seed` command:
 
 ```shell
 laravel db:seed
@@ -49,7 +56,7 @@ laravel db:seed
 <a name="writing-seeders"></a>
 ## Writing seeders
 
-A seeder's `Run` function takes a context and returns an error. The context carries the seeding run's transaction, so every row you write with that context commits or rolls back with the rest of the run. You may write rows with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. For example, this seeder creates the roles your application expects:
+A seeder's `Run` function takes a context and returns an error. The context carries the seeding run's transaction, so every row you write with that `ctx` commits or rolls back with the rest of the run. Inside a seeder, you may write rows with [models](models.md), the [query builder](queries.md), raw SQL, or [model factories](factories.md). The seeder's `Name` is the name you pass to `db:seed` to run it alone. For example, this seeder creates your application's default roles:
 
 ```go
 // database/seeders/roles.go
@@ -72,81 +79,73 @@ func roles(ctx context.Context) error {
 }
 ```
 
-Then add the seeder to `All`, as `{Name: "roles", Run: roles}`. If you call a helper function of your own with `ctx`, the helper's writes join the run's transaction too.
+Because `InsertOrIgnore` skips a row that already exists (assuming a unique index on `name`), running this seeder again won't insert duplicate roles.
 
-A seeder's `ctx` reaches the rest of your application, as a [console command's](console.md) does, so you may call `config.From(ctx)` or `storage.From(ctx)` in a seeder.
-
-When a seeder writes through the `model` package, Laravel runs the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set on seeded rows too. Laravel also dispatches model events, and a listener might send a welcome email to every seeded user. To write without events, pass the writes `event.Muted(ctx)`. For example, this seeder creates a user without dispatching events, and hashes the user's password with your application's [hasher](hashing.md), so the hash uses the rounds that `BCRYPT_ROUNDS` sets:
+A seeder's `ctx` reaches the rest of your application, as a [console command's](console.md) does, so you may call `config.From(ctx)`, `storage.From(ctx)`, and your models in a seeder:
 
 ```go
-// database/seeders/users.go
+disk := storage.From(ctx)
+```
+
+<a name="where-seeders-live"></a>
+### Where seeders live
+
+New applications give each seeder a file of its own in `database/seeders`, and list them in `All` in `database/seeders/seeders.go`. Adding a seeder takes two steps: write its function, and add it to `All`. `db:seed` runs the seeders in the order of the list, so put a seeder after the seeders whose rows it needs:
+
+```go
+// database/seeders/seeders.go
+var All = []laravel.Seeder{
+	{Name: "users", Run: users},
+	{Name: "roles", Run: roles},
+	{Name: "posts", Run: posts},
+}
+```
+
+New applications pass the list to Laravel in `bootstrap/app.go`:
+
+```go
+// bootstrap/app.go
+return laravel.Options{
+	// ...
+	Migrations: migrations.All,
+	Seeders:    seeders.All,
+}
+```
+
+An installed [package](packages.md#seeders) may add seeders of its own, such as a billing package's plans. `db:seed` runs the package's seeders before yours, so your seeders may use their rows.
+
+<a name="using-model-factories"></a>
+### Using model factories
+
+Writing out columns for dozens of records by hand quickly becomes tedious. You may use [model factories](factories.md#using-factories-in-seeders) inside seeders to generate realistic test data. For example, this seeder uses the `User` factory and a `Post` factory like the one in the factories guide to create ten users with five published posts each:
+
+```go
+// database/seeders/posts.go
 package seeders
 
 import (
 	"context"
 
-	"github.com/laravel/go-framework/event"
-	"github.com/laravel/go-framework/hash"
-	"github.com/laravel/go-framework/model"
-
-	"app/models"
+	"app/database/factories"
 )
 
-func users(ctx context.Context) error {
-	password, err := hash.Make(ctx, "password")
-	if err != nil {
-		return err
-	}
+func posts(ctx context.Context) error {
+	published := factories.Post.State(factories.Published)
 
-	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: password}
+	_, err := factories.User.Has("posts", 5, published).CreateMany(ctx, 10)
 
-	return model.Create(event.Muted(ctx), &user)
+	return err
 }
 ```
 
-<a name="writing-many-rows"></a>
-### Writing many rows
-
-Writing out fifty products by hand is tedious, so build them in a loop instead. For example, this seeder creates fifty products with the `Product` model from the [models guide](models.md#upserts), each with a random price:
-
-```go
-// database/seeders/products.go
-package seeders
-
-import (
-	"context"
-	"fmt"
-	"math/rand/v2"
-
-	"github.com/laravel/go-framework/model"
-
-	"app/models"
-)
-
-func products(ctx context.Context) error {
-	for i := range 50 {
-		product := models.Product{
-			SKU:   fmt.Sprintf("SKU-%03d", i+1),
-			Name:  fmt.Sprintf("Product %d", i+1),
-			Price: rand.Int64N(10_000) + 100,
-		}
-		if err := model.Create(ctx, &product); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-```
-
-If you'd like realistic values in each column, such as names and email addresses, use [model factories](factories.md#using-factories-in-seeders). A user factory also hashes the password once and reuses the hash for every user it creates.
-
-`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and pass it to [`model.InsertMany`](models.md#creating-many-models), which writes many rows in each statement. `InsertMany` sets the timestamps, but runs no hooks and dispatches no events.
+When seeding thousands of rows that you don't need back as models, call [`InsertMany`](factories.md#inserting-many-rows) on the factory instead of `CreateMany`, which writes many rows in each statement rather than one insert per model.
 
 <a name="calling-other-seeders"></a>
 ### Calling other seeders
 
-When a seeder needs rows that another seeder writes, you may run the other seeder first. For example, comments need posts to belong to. Call `laravel.CallSeeder` with your `ctx` and the other seeder's name. The other seeder's rows join the run's transaction:
+When a seeder needs rows that another seeder writes, you may run the other seeder first. Call `laravel.CallSeeder` with the `ctx` your seeder received and the other seeder's name. The other seeder's rows join the run's transaction.
+
+Each seeder runs at most once per `db:seed` run, even when `All` lists it and other seeders call it too. That means a seeder can safely call the seeders it depends on without creating duplicate records. For example, `comments` calls the `posts` seeder, so running `db:seed comments` on its own still has posts to comment on. It then uses a `Comment` factory like the one in the [factories guide's section on recycling models](factories.md#recycling-models) to spread three hundred comments over the existing users and posts:
 
 ```go
 // database/seeders/comments.go
@@ -156,7 +155,10 @@ import (
 	"context"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+
+	"app/database/factories"
+	"app/models"
 )
 
 func comments(ctx context.Context) error {
@@ -164,78 +166,106 @@ func comments(ctx context.Context) error {
 		return err
 	}
 
-	posts, err := db.Table("posts").Pluck[int64](ctx, "id")
+	users, err := model.Query[models.User]().Get(ctx)
 	if err != nil {
 		return err
 	}
-	for _, post := range posts {
-		if err := db.Table("comments").Insert(ctx, db.Values{"post_id": post, "body": "First!"}); err != nil {
-			return err
-		}
+
+	posts, err := model.Query[models.Post]().Get(ctx)
+	if err != nil {
+		return err
 	}
 
-	return nil
+	return factories.Comment.Recycle(users, posts).InsertMany(ctx, 300)
 }
 ```
 
-Each seeder runs at most once each time you seed, even when `All` lists the seeder and other seeders call it too. So `laravel db:seed comments` seeds the posts first, and `laravel db:seed` with `posts` and `comments` both in `All` still writes the posts only once. The seeder you call runs with the `ctx` you pass, so passing `event.Muted(ctx)` mutes that seeder's events too.
+If you need a reusable helper that runs more than once with different arguments, such as creating two teams of different sizes, write a plain function that takes `ctx` and those values instead of a seeder, and call it from your seeders. Its writes join the run's transaction too.
 
-`CallSeeder` returns an error for a name that isn't one of your seeders. It needs a seeding run's `ctx`, so call it from a seeder, not from a command or a handler.
+<a name="muting-model-events"></a>
+### Muting model events
 
-When two seeders need similar rows with different values, such as two teams of different sizes, write a plain function that takes those values as arguments, and call the function from both seeders.
+When seeding development data, you typically don't want model events firing side effects such as welcome emails. To mute [model events](models.md#muting-events), pass the writes `event.Muted(ctx)` in place of `ctx`, so listeners for the `User` model's events won't run:
+
+```go
+// database/seeders/users.go
+package seeders
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/event"
+
+	"app/database/factories"
+)
+
+func users(ctx context.Context) error {
+	_, err := factories.User.CreateMany(event.Muted(ctx), 50)
+
+	return err
+}
+```
+
+Model [hooks](models.md#hooks) still run, so fields set in a `Creating` hook (such as slugs) are still set. To mute the seeders that a seeder calls as well, pass `event.Muted(ctx)` to `laravel.CallSeeder`.
 
 <a name="seeders-you-can-run-again"></a>
 ### Seeders you can run again
 
-Running the products seeder twice fails on the `sku` column's unique index, because the products already exist. During development, that's rarely a problem, because `migrate:fresh --seed` starts from an empty database.
+Running the `users` seeder from the introduction twice fails on the `email` column's unique index, because the test user already exists. During local development, `migrate:fresh --seed` avoids this by starting from an empty database. For a seeder you intend to run in production, such as one that adds default roles, make it safe to run again with [`model.FirstOrCreate`](models.md#finding-or-creating-models), `model.UpdateOrCreate`, `model.Upsert`, or `InsertOrIgnore` (as in the `roles` seeder above).
 
-A seeder you run in production, such as one that adds new roles, should be safe to run again. Find or create its rows with [`model.FirstOrCreate`](models.md#finding-or-creating-models), `model.UpdateOrCreate`, or `model.Upsert`, or insert them with `InsertOrIgnore`, as the `roles` seeder on this page does. Each of these functions needs a unique index on the columns that identify a row.
+For example, this version of the `users` seeder looks up the test user by email address, and creates the user from both sets of values only when no row matches:
 
-Rows that your code needs before it can run, such as a setting it reads on every request, belong in a [migration](migrations.md) instead. A migration runs once on every database, as part of every deploy.
+```go
+password, err := hash.Make(ctx, "password")
+if err != nil {
+	return err
+}
+
+_, _, err = model.FirstOrCreate[models.User](ctx,
+	db.Values{"email": "test@example.com"},
+	db.Values{"name": "Test User", "password": password},
+)
+```
+
+Rows that your application needs before it can handle requests belong in a [migration](migrations.md) instead, so they're written once on every database, as part of every deployment.
 
 <a name="running-seeders"></a>
 ## Running seeders
 
-`db:seed` runs every seeder in `All`, in order. To run only one seeder, pass its name:
+Run `db:seed` to run every seeder in `All`, or pass a seeder's name to run only that seeder:
 
 ```shell
 laravel db:seed
-laravel db:seed roles
+laravel db:seed posts
 ```
 
 `db:seed` prints each seeder as it finishes, with how long it took. A seeder that [calls another](#calling-other-seeders) finishes after the seeder it calls:
 
 ```text
 ◆ roles  2.1ms
-◆ products  118.0ms
+◆ posts  118.0ms
+◆ comments  41.6ms
 ◆ Database seeded.
 ```
 
-When you run one seeder alone, the seeders listed before it don't run, so the rows it needs, such as the users that posts belong to, must already exist. To make a seeder bring its own dependencies, call them with [`CallSeeder`](#calling-other-seeders).
+Laravel wraps each `db:seed` run in a single transaction, so if any seeder fails, Laravel rolls back everything the run wrote. On MySQL and MariaDB, statements that change a table, such as `TRUNCATE` or `CREATE TABLE`, commit the transaction early, so the rows written before them are kept.
 
-An installed [package](packages.md#seeders) may add seeders of its own, such as a billing package's plans. `db:seed` runs the package's seeders before yours, so your seeders may use their rows.
-
-Every seeder in a run shares one transaction, so if one seeder fails, Laravel keeps nothing that any seeder wrote. Fix the seeder, and run `db:seed` again. On MySQL and MariaDB, a statement that changes a table, such as `truncate`, commits the transaction early, so the rows written before that statement stay.
+If foreign key constraints make the order of your inserts difficult, wrap the writes in [`schema.WithoutForeignKeyConstraints`](schema.md#turning-foreign-key-checks-off). On PostgreSQL, this applies only to foreign keys created with `.Deferrable()`.
 
 <a name="seeding-after-migrating"></a>
 ### Seeding after migrating
 
-To rebuild your development database and seed it in one step, pass `--seed` to `migrate:fresh`. `migrate` takes `--seed` too, and seeds the database after it runs the pending migrations:
+To rebuild and seed your development database in one command, pass `--seed` to `migrate:fresh`, or pass `--seeder` with a seeder's name to run only that seeder. The `migrate` command accepts the same options:
 
 ```shell
 laravel migrate:fresh --seed
-```
-
-To run one seeder instead of every seeder in `All`, such as the seeder that fills your posts, pass its name to `--seeder`. Laravel checks the name before it migrates, so a misspelled seeder doesn't leave you with an empty database:
-
-```shell
 laravel migrate:fresh --seeder posts
 ```
 
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-Seeders write to the default database. To seed another [connection](database.md#using-more-than-one-database), such as a reporting database, pass its name to `--database`. The seeders' `ctx` then carries a transaction on that connection:
+Seeders write to your default database unless you name another [connection](database.md#using-more-than-one-database) with `--database`. While the command runs, the seeders' `ctx` carries a transaction on that connection, so your models and queries write to it:
 
 ```shell
 laravel db:seed --database reporting
@@ -244,7 +274,7 @@ laravel db:seed --database reporting
 <a name="forcing-seeders-to-run-in-production"></a>
 ### Forcing seeders to run in production
 
-Seeding can change or replace data, so `db:seed` asks for confirmation in production, as `migrate` does. To seed without the prompt, such as in a deploy script, pass `--force`. On a server, run your compiled binary instead of `laravel`:
+Because seeding can change or replace data, `db:seed` asks for confirmation in production. Pass `--force` to run without the prompt, such as in a deployment script. On a server, run your compiled binary instead of `laravel`:
 
 ```shell
 ./app db:seed roles --force
@@ -253,24 +283,4 @@ Seeding can change or replace data, so `db:seed` asks for confirmation in produc
 <a name="seeding-in-tests"></a>
 ## Seeding in tests
 
-A test that checks a page of products needs products in the database. The test client's `Seed` method runs your seeders by name in the test's transaction. With [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), Laravel rolls back that transaction when the test ends, so the seeded rows disappear. With no names, `Seed` runs every seeder, as `db:seed` does:
-
-```go
-// tests/feature/products_test.go
-package feature_test
-
-import (
-	"testing"
-
-	"app/tests"
-)
-
-func TestTheCatalogListsTheProducts(t *testing.T) {
-	client := tests.New(t)
-
-	client.Seed("products").Get("/products").AssertOK()
-	client.AssertDatabaseCount("products", 50)
-}
-```
-
-When most of your tests need the same rows, such as your roles, you may seed each copy of the test database once, right after its migrations, with `laraveltest.SeedOnce("roles")`. To learn where to pass that option, check out the [testing guide's section on seeding the database](testing.md#seeding-the-database).
+To run seeders inside your test suite (for a single test, or once for each copy of the test database), check out the [testing guide's section on seeding the database](testing.md#seeding-the-database).
