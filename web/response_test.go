@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/laravel/go-framework/broadcast"
+	"github.com/laravel/go-framework/broadcasttest"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/viewset"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
@@ -173,3 +177,24 @@ func TestTestsSeeTheErrorAResponseWasRenderedFromAndWhatWasReported(t *testing.T
 	c.Get("/").AssertOK().AssertReported(recommendations)
 	c.Get("/missing").AssertOK().AssertNothingReported()
 }
+
+func TestABareKernelRecordsBroadcastsInATestsFake(t *testing.T) {
+	k, _ := kernel(func(r *web.Request) *web.Response {
+		if err := broadcast.Send(r, broadcast.Public("orders"), "OrderShipped", map[string]any{"id": 7}); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	})
+	broadcasts := broadcasttest.New(testContext{fake.WithTest(k.Context(t.Context()), t)})
+
+	webtest.New(t, k).Post("/", nil).AssertNoContent()
+	if got := len(broadcasts.Named("OrderShipped")); got != 1 {
+		t.Errorf("the fake recorded %d OrderShipped broadcasts, want 1", got)
+	}
+}
+
+// testContext is a test client's context, for the fakes of a bare kernel.
+type testContext struct{ ctx context.Context }
+
+func (c testContext) Context() context.Context { return c.ctx }
