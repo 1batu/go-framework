@@ -13,6 +13,7 @@ import (
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/str"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -207,21 +208,9 @@ func (d *storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 	write := session.Write{
 		Existing:  d.found != "" && d.found == s.ID(),
 		IP:        r.IP(),
-		UserAgent: truncate(r.UserAgent(), 500),
+		UserAgent: str.Take(r.UserAgent(), 500),
 	}
 	write.UserID, _ = session.Value[string](s, session.UserIDKey)
 
 	return s.ID(), d.store.Write(r.Context(), s.ID(), payload, write)
-}
-
-// truncate returns text's first n characters.
-func truncate(text string, n int) string {
-	for i := range text {
-		if n == 0 {
-			return text[:i]
-		}
-		n--
-	}
-
-	return text
 }
