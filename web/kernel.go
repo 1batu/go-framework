@@ -401,7 +401,7 @@ func (k *Kernel) init() {
 			k.Features, _ = feature.New(feature.NewMemoryStore())
 		}
 		if k.Broadcast == nil {
-			k.Broadcast = &broadcast.Broadcaster{Default: "discard", Connections: map[string]broadcast.Connection{"discard": broadcast.Discard{}}}
+			k.Broadcast = broadcast.New("discard", map[string]broadcast.Connection{"discard": broadcast.Discard{}})
 		}
 		if k.Queue == nil {
 			k.Queue, _ = queue.New(queue.Config{Default: "sync", Connections: map[string]queue.Connection{"sync": {Driver: queue.SyncDriver}}})
