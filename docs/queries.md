@@ -102,8 +102,6 @@ Once you've built a query, you need a method that runs it and hands you the rows
 | `First(ctx, &row)` | The first row. No row is a `*db.NotFoundError` |
 | `Find(ctx, &row, id)` | The row whose `id` column equals `id`. No row is a `*db.NotFoundError` |
 | `Sole(ctx, &row)` | The only matching row. No row is a `*db.NotFoundError`, and several are a `*db.MultipleRowsError` |
-| `Value(ctx, column, &value)` | One column of the first row. No row is a `*db.NotFoundError` |
-| `Pluck(ctx, column, &values)` | One column of every row, into a slice |
 
 A `*db.NotFoundError` responds with a `404`, so a handler that shows one record passes the error to `web.Fail` and needs no check of its own:
 
@@ -125,17 +123,15 @@ func Show(r *web.Request) *web.Response {
 
 Pass `Find` an integer from `r.PathInt`, not the string from `r.PathValue`. PostgreSQL refuses a string such as `hello` for an integer column, and the request fails with a `500` instead of a `404`.
 
-Sometimes you need only one column, such as a user's email address or the titles of the featured posts. `Value` reads one column of the first row, and `Pluck` reads one column of every row:
+Sometimes you need only one column, such as a user's email address or the titles of the featured posts. `Value` reads one column of the first row, and no row is a `*db.NotFoundError`. `Pluck` reads one column of every row:
 
 ```go
-var email string
-err := db.Table("users").Where("name", "=", "Taylor").Value(ctx, "email", &email)
+email, err := db.Table("users").Where("name", "=", "Taylor").Value[string](ctx, "email")
 
-var titles []string
-err = db.Table("posts").Where("featured", "=", true).OrderBy("title").Pluck(ctx, "title", &titles)
+titles, err := db.Table("posts").Where("featured", "=", true).OrderBy("title").Pluck[string](ctx, "title")
 ```
 
-To read a column that may be `NULL` with `Value`, pass a pointer to a pointer, such as a `**string`, which is `nil` for `NULL`.
+The type in brackets is the type you read the column as. For a column that may be `NULL`, read a pointer, such as `Value[*string]`, which is `nil` for `NULL`.
 
 When you only need to know whether a row exists, such as whether an email address is already registered, call `Exists`:
 
@@ -146,23 +142,20 @@ exists, err := db.Table("users").Where("email", "=", "taylor@laravel.com").Exist
 <a name="aggregates"></a>
 ### Aggregates
 
-Dashboards and reports often need a single number, such as how many users signed up or how many votes an author's posts received. `Count` returns how many rows match. `Sum`, `Min`, `Max`, and `Avg` scan a column's aggregate into the value you pass:
+Dashboards and reports often need a single number, such as how many users signed up or how many votes an author's posts received. `Count` returns how many rows match. `Sum`, `Min`, `Max`, and `Avg` return a column's aggregate as the type in brackets:
 
 ```go
 users, err := db.Table("users").Count(ctx)
 
-var votes int64
-err = db.Table("posts").Where("user_id", "=", 42).Sum(ctx, "votes", &votes)
+votes, err := db.Table("posts").Where("user_id", "=", 42).Sum[int64](ctx, "votes")
 
-var average float64
-err = db.Table("posts").Avg(ctx, "votes", &average)
+average, err := db.Table("posts").Avg[float64](ctx, "votes")
 ```
 
-When no row matches, `Sum` scans `0`, but `Min`, `Max`, and `Avg` scan `NULL`. If the query might match no rows, pass those methods a pointer to a pointer, which is `nil` for `NULL`:
+When no row matches, `Sum` returns `0`, but `Min`, `Max`, and `Avg` read `NULL`. If the query might match no rows, read a pointer from those methods, which is `nil` for `NULL`:
 
 ```go
-var highest *int64
-err := db.Table("posts").Where("user_id", "=", 42).Max(ctx, "votes", &highest)
+highest, err := db.Table("posts").Where("user_id", "=", 42).Max[*int64](ctx, "votes")
 ```
 
 Sum a `decimal` column, such as an order's total, into a [`numeric.Decimal`](database.md#dates-times-and-decimals), which keeps every digit that a `float64` would round:
@@ -170,8 +163,7 @@ Sum a `decimal` column, such as an order's total, into a [`numeric.Decimal`](dat
 ```go
 import "github.com/laravel/go-framework/numeric"
 
-var revenue numeric.Decimal
-err := db.Table("orders").Where("status", "=", "paid").Sum(ctx, "total", &revenue)
+revenue, err := db.Table("orders").Where("status", "=", "paid").Sum[numeric.Decimal](ctx, "total")
 ```
 
 `CountDistinct` counts the different values a column holds, such as how many customers placed this month's orders. It leaves out `NULL`:
@@ -253,8 +245,7 @@ var authors []struct {
 }
 err := db.Table("users").Select("id", "users.name as author").Get(ctx, &authors)
 
-var roles []string
-err = db.Table("users").Distinct().Pluck(ctx, "role", &roles)
+roles, err := db.Table("users").Distinct().Pluck[string](ctx, "role")
 ```
 
 PostgreSQL can't compare values in a `json` column, so `Distinct` and [`Union`](#unions) fail on a query that reads one. Create the column with [`table.JSONB`](schema.md#column-types) instead, or leave it out of the select.
@@ -616,19 +607,18 @@ To sort rows by a list of values in an order you choose, such as ticket statuses
 db.Table("tickets").InOrderOf("status", "escalated", "open", "pending").OrderBy("id")
 ```
 
-Sometimes the value to sort by lives in another table, such as the time each user last logged in. `OrderBySub` sorts by a subquery that reads one value for each row, in the direction you give it. For example, this query lists the users who logged in most recently first:
+Sometimes the value to sort by lives in another table, such as the time each user last logged in. `OrderBySub` sorts by a subquery that reads one value for each row, smallest first, and `OrderBySubDesc` sorts largest first. For example, this query lists the users who logged in most recently first:
 
 ```go
 lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
 
-err := db.Table("users").OrderBySub(lastLogin, db.Desc).Get(ctx, &users)
+err := db.Table("users").OrderBySubDesc(lastLogin).Get(ctx, &users)
 ```
 
 `InRandomOrder` sorts rows in a random order, such as to show a random quote. When you reuse a query that already has an order, such as a shared feed query, `Reorder` removes every order, so the `OrderBy` calls after it start a new one:
 
 ```go
-var quote string
-err := db.Table("quotes").InRandomOrder().Value(ctx, "body", &quote)
+quote, err := db.Table("quotes").InRandomOrder().Value[string](ctx, "body")
 
 newest := db.Table("posts").Latest("created_at")
 byTitle := newest.Reorder().OrderBy("title")
@@ -813,8 +803,7 @@ To filter or aggregate a query's results again, such as to find the customers wh
 ```go
 totals := db.Table("orders").Select("user_id").SelectRaw("sum(total) as spent").GroupBy("user_id")
 
-var bigSpenders []int64
-err := db.TableSub(totals, "totals").Where("spent", ">", 1000).Pluck(ctx, "user_id", &bigSpenders)
+bigSpenders, err := db.TableSub(totals, "totals").Where("spent", ">", 1000).Pluck[int64](ctx, "user_id")
 ```
 
 <a name="unions"></a>
@@ -1061,8 +1050,7 @@ var ErrInsufficientFunds = errors.New("the account's balance is too low")
 
 func Withdraw(ctx context.Context, id, amount int64) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		var balance int64
-		err := db.Table("accounts").Where("id", "=", id).LockForUpdate().Value(ctx, "balance", &balance)
+		balance, err := db.Table("accounts").Where("id", "=", id).LockForUpdate().Value[int64](ctx, "balance")
 		if err != nil {
 			return err
 		}
@@ -1084,8 +1072,7 @@ Normally a query waits for rows that another transaction has locked. `SkipLocked
 ```go
 func ClaimExport(ctx context.Context, worker string) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		var id int64
-		err := db.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().Value(ctx, "id", &id)
+		id, err := db.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().Value[int64](ctx, "id")
 		if err != nil {
 			return err // a *db.NotFoundError when every export is taken
 		}

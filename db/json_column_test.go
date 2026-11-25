@@ -30,8 +30,8 @@ func TestJSONColumnsBindScanAndEncodeTheirValue(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var dark []string
-		if err := db.Table("jsontest_accounts").On(conn).Where("preferences->theme", "=", "dark").Pluck(ctx, "name", &dark); err != nil {
+		dark, err := db.Table("jsontest_accounts").On(conn).Where("preferences->theme", "=", "dark").Pluck[string](ctx, "name")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if len(dark) != 1 || dark[0] != "taylor" {

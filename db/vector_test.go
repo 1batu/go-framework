@@ -48,8 +48,8 @@ func TestVectorSearchesFindTheNearestRowsByDirection(t *testing.T) {
 
 		titles := func(q *db.Query) []string {
 			t.Helper()
-			var titles []string
-			if err := q.Pluck(ctx, "title", &titles); err != nil {
+			titles, err := q.Pluck[string](ctx, "title")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return titles

@@ -453,16 +453,26 @@ func (q *Query) Sole(ctx context.Context, dst any) error {
 	return &MultipleRowsError{Table: q.table}
 }
 
-// Value scans one column of the first row into dst. No row is a
-// [*NotFoundError]. Pass a pointer to a pointer for a column that may be
-// null.
-func (q *Query) Value(ctx context.Context, column string, dst any) error {
-	return q.only(column).First(ctx, dst)
+// Value returns one column of the first row, as V. No row is a
+// [*NotFoundError]. For a column that may be null, V is a pointer, such as
+// *string, which is then nil:
+//
+//	email, err := db.Table("users").Where("name", "=", "Taylor").Value[string](ctx, "email")
+func (q *Query) Value[V any](ctx context.Context, column string) (V, error) {
+	var value V
+	err := q.only(column).First(ctx, &value)
+
+	return value, err
 }
 
-// Pluck scans one column of every row into dst, a pointer to a slice.
-func (q *Query) Pluck(ctx context.Context, column string, dst any) error {
-	return q.only(column).Get(ctx, dst)
+// Pluck returns one column of every row, as V:
+//
+//	titles, err := db.Table("posts").OrderBy("title").Pluck[string](ctx, "title")
+func (q *Query) Pluck[V any](ctx context.Context, column string) ([]V, error) {
+	values := []V{}
+	err := q.only(column).Get(ctx, &values)
+
+	return values, err
 }
 
 // only returns the query that reads column of q's rows. Each query of a
@@ -536,28 +546,40 @@ func (q *Query) CountDistinct(ctx context.Context, column string) (int, error) {
 	return count, err
 }
 
-// Sum scans the sum of the column into dst. With no matching rows the sum
-// is 0.
-func (q *Query) Sum(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "coalesce(sum(%s), 0)", column, dst)
+// Sum returns the sum of the column, as V, which is 0 when no row matches:
+//
+//	votes, err := db.Table("posts").Where("user_id", "=", 42).Sum[int64](ctx, "votes")
+//
+// Sum a decimal column into a numeric.Decimal, which keeps every digit.
+func (q *Query) Sum[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "coalesce(sum(%s), 0)", column)
 }
 
-// Avg scans the average of the column into dst. Pass a pointer to a pointer,
-// such as **float64, when no row may match, which averages to null.
-func (q *Query) Avg(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "avg(%s)", column, dst)
+// Avg returns the average of the column, as V. When no row may match, which
+// averages to null, V is a pointer, such as *float64, which is then nil.
+func (q *Query) Avg[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "avg(%s)", column)
 }
 
-// Min scans the column's smallest value into dst. Pass a pointer to a
-// pointer when no row may match.
-func (q *Query) Min(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "min(%s)", column, dst)
+// Min returns the column's smallest value, as V. When no row may match, V
+// is a pointer, which is then nil.
+func (q *Query) Min[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "min(%s)", column)
 }
 
-// Max scans the column's largest value into dst. Pass a pointer to a
-// pointer when no row may match.
-func (q *Query) Max(ctx context.Context, column string, dst any) error {
-	return q.aggregate(ctx, "max(%s)", column, dst)
+// Max returns the column's largest value, as V. When no row may match, V
+// is a pointer, which is then nil:
+//
+//	highest, err := db.Table("posts").Max[*int64](ctx, "votes")
+func (q *Query) Max[V any](ctx context.Context, column string) (V, error) {
+	return aggregated[V](ctx, q, "max(%s)", column)
+}
+
+func aggregated[V any](ctx context.Context, q *Query, format, column string) (V, error) {
+	var value V
+	err := q.aggregate(ctx, format, column, &value)
+
+	return value, err
 }
 
 // aggregate runs the function that format writes, with column in place of

@@ -155,8 +155,8 @@ func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var runs []string
-		if err := db.Table("runs").On(conn).OrderBy("migration").Pluck(ctx, "migration", &runs); err != nil {
+		runs, err := db.Table("runs").On(conn).OrderBy("migration").Pluck[string](ctx, "migration")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"2026_11_10_120000_a", "2026_11_10_120000_b"}, runs); diff != "" {

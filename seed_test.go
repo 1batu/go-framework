@@ -55,8 +55,8 @@ func seedingApp(t *testing.T, dir string, env config.Environment, seeders []Seed
 func userNames(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 
-	var names []string
-	if err := db.Table("users").OrderBy("id").Pluck(ctx, "name", &names); err != nil {
+	names, err := db.Table("users").OrderBy("id").Pluck[string](ctx, "name")
+	if err != nil {
 		t.Fatal(err)
 	}
 

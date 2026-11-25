@@ -471,8 +471,8 @@ func TestSQLiteRebuildsKeepTheRowsThatReferToTheTable(t *testing.T) {
 	if _, err := db.Table("posts").On(conn).Where("id", "=", 1).Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var parent *int64
-	if err := db.Table("posts").On(conn).Where("id", "=", 2).Value(ctx, "parent_id", &parent); err != nil || parent != nil {
+	parent, err := db.Table("posts").On(conn).Where("id", "=", 2).Value[*int64](ctx, "parent_id")
+	if err != nil || parent != nil {
 		t.Errorf("the second post's parent is %v (%v), want it set to NULL", parent, err)
 	}
 }
@@ -784,8 +784,8 @@ func TestSetAndSpatialColumns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var amenities string
-		if err := db.Table("dbtest_places").On(conn).Value(ctx, "amenities", &amenities); err != nil || amenities != "parking,wifi" {
+		amenities, err := db.Table("dbtest_places").On(conn).Value[string](ctx, "amenities")
+		if err != nil || amenities != "parking,wifi" {
 			t.Errorf("amenities = %q (%v), want parking,wifi in the set's order", amenities, err)
 		}
 		if err := db.Table("dbtest_places").On(conn).Insert(ctx, db.Values{"amenities": "spa", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")}); err == nil {

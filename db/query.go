@@ -1165,14 +1165,29 @@ func (q *Query) Reorder() *Query {
 }
 
 // OrderBySub sorts the rows by a subquery's value, which reads one column
-// of one row, such as each user's most recent login, newest first:
+// of one row, smallest first.
+func (q *Query) OrderBySub(sub *Query) *Query {
+	return q.orderBySub(sub, false)
+}
+
+// OrderBySubDesc sorts the rows by a subquery's value, largest first, such
+// as each user's most recent login, newest first:
 //
 //	lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
-//	err := db.Table("users").OrderBySub(lastLogin, db.Desc).Get(ctx, &users)
-func (q *Query) OrderBySub(sub *Query, direction Direction) *Query {
-	return q.order(order{desc: direction == Desc, sql: func(conn *DB) (Expr, error) {
+//	err := db.Table("users").OrderBySubDesc(lastLogin).Get(ctx, &users)
+func (q *Query) OrderBySubDesc(sub *Query) *Query {
+	return q.orderBySub(sub, true)
+}
+
+func (q *Query) orderBySub(sub *Query, desc bool) *Query {
+	direction := " asc"
+	if desc {
+		direction = " desc"
+	}
+
+	return q.order(order{desc: desc, sql: func(conn *DB) (Expr, error) {
 		sql, args, err := sub.compileSelect(conn)
-		return Expr{SQL: "(" + sql + ") " + direction.String(), Args: args}, err
+		return Expr{SQL: "(" + sql + ")" + direction, Args: args}, err
 	}})
 }
 

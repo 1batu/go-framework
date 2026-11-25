@@ -164,8 +164,8 @@ func comments(ctx context.Context) error {
 		return err
 	}
 
-	var posts []int64
-	if err := db.Table("posts").Pluck(ctx, "id", &posts); err != nil {
+	posts, err := db.Table("posts").Pluck[int64](ctx, "id")
+	if err != nil {
 		return err
 	}
 	for _, post := range posts {

@@ -59,8 +59,8 @@ func TestPaginateCountsEveryRowAndReadsOnePage(t *testing.T) {
 func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
-		var user int64
-		if err := db.Table("dbtest_users").On(conn).Value(ctx, "id", &user); err != nil {
+		user, err := db.Table("dbtest_users").On(conn).Value[int64](ctx, "id")
+		if err != nil {
 			t.Fatal(err)
 		}
 		for _, post := range []struct {

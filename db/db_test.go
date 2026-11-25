@@ -225,8 +225,8 @@ func TestLimitPerLimitsEachGroupOfRows(t *testing.T) {
 		// Hello and Popular share a published_at, and Draft has none.
 		top := db.Table("dbtest_posts").On(conn).OrderByDesc("votes").Limit(1).LimitPer("published_at")
 
-		var titles []string
-		if err := top.Pluck(ctx, "title", &titles); err != nil {
+		titles, err := top.Pluck[string](ctx, "title")
+		if err != nil {
 			t.Fatal(err)
 		}
 		slices.Sort(titles)
@@ -281,14 +281,13 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 		ctx := conn.Context(t.Context())
 		posts := db.Table("dbtest_posts").On(conn)
 
-		var titles []string
-		err := posts.
+		titles, err := posts.
 			WhereNotNull("published_at").
 			WhereGroup(func(q *db.Query) *db.Query {
 				return q.Where("votes", ">", 50).OrWhere("title", "like", "Hel%")
 			}).
 			OrderByDesc("votes").
-			Pluck(ctx, "title", &titles)
+			Pluck[string](ctx, "title")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,20 +323,21 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			}
 		}
 
-		var none []string
-		if err := posts.OrderBy("id").Limit(0).Pluck(ctx, "title", &none); err != nil || len(none) != 0 {
+		none, err := posts.OrderBy("id").Limit(0).Pluck[string](ctx, "title")
+		if err != nil || len(none) != 0 {
 			t.Errorf("Limit(0) read %v (%v), want no rows", none, err)
 		}
 
-		var total int64
-		if err := posts.WhereNotNull("published_at").Sum(ctx, "votes", &total); err != nil || total != 111 {
+		total, err := posts.WhereNotNull("published_at").Sum[int64](ctx, "votes")
+		if err != nil || total != 111 {
 			t.Errorf("sum is %d (%v), want 111", total, err)
 		}
-		if err := posts.Where("votes", ">", 1000).Sum(ctx, "votes", &total); err != nil || total != 0 {
+		total, err = posts.Where("votes", ">", 1000).Sum[int64](ctx, "votes")
+		if err != nil || total != 0 {
 			t.Errorf("sum of no rows is %d (%v), want 0", total, err)
 		}
-		var highest *int64
-		if err := posts.Where("votes", ">", 1000).Max(ctx, "votes", &highest); err != nil || highest != nil {
+		highest, err := posts.Where("votes", ">", 1000).Max[*int64](ctx, "votes")
+		if err != nil || highest != nil {
 			t.Errorf("max of no rows is %v (%v), want nil", highest, err)
 		}
 
@@ -428,8 +428,8 @@ func TestTheBuilderWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var names []string
-		if err := users.OrderBy("email").Pluck(ctx, "name", &names); err != nil {
+		names, err := users.OrderBy("email").Pluck[string](ctx, "name")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"Abigail", "Jess", "Mohamed", "Nuno", "Taylor Otwell"}, names); diff != "" {
@@ -440,8 +440,8 @@ func TestTheBuilderWrites(t *testing.T) {
 		if err != nil {
 			t.Errorf("an upsert with nothing to update returned %v", err)
 		}
-		var name string
-		if err := users.Where("email", "=", "taylor@laravel.com").Value(ctx, "name", &name); err != nil || name != "Taylor Otwell" {
+		name, err := users.Where("email", "=", "taylor@laravel.com").Value[string](ctx, "name")
+		if err != nil || name != "Taylor Otwell" {
 			t.Errorf("after an upsert with nothing to update, the name is %q (%v), want Taylor Otwell", name, err)
 		}
 
@@ -487,8 +487,8 @@ func TestUpdatesSetColumnsNamedWithTheirTable(t *testing.T) {
 		if _, err := aliased.Increment(ctx, "p.votes", 1); err != nil {
 			t.Fatal(err)
 		}
-		var votes []int64
-		if err := posts.OrderBy("id").Pluck(ctx, "votes", &votes); err != nil {
+		votes, err := posts.OrderBy("id").Pluck[int64](ctx, "votes")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]int64{1, 100, 500}, votes); diff != "" {
@@ -592,8 +592,8 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
 		titles := func(conn *db.DB) []string {
-			var titles []string
-			if err := db.Table("dbtest_posts").On(conn).OrderBy("id").Pluck(ctx, "title", &titles); err != nil {
+			titles, err := db.Table("dbtest_posts").On(conn).OrderBy("id").Pluck[string](ctx, "title")
+			if err != nil {
 				t.Fatal(err)
 			}
 			return titles
@@ -861,8 +861,7 @@ func TestQueriesWithoutADatabaseExplainWhy(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn := db.Unavailable(errors.New("set DATABASE_URL"))
 
-		var titles []string
-		err := db.Table("posts").On(conn).Pluck(context.Background(), "title", &titles)
+		_, err := db.Table("posts").On(conn).Pluck[string](context.Background(), "title")
 		if err == nil || err.Error() != "set DATABASE_URL" {
 			t.Errorf("got %v, want the unavailable database's error", err)
 		}
@@ -906,8 +905,8 @@ func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var stored time.Time
-			if err := draft.Value(t.Context(), "published_at", &stored); err != nil {
+			stored, err := draft.Value[time.Time](t.Context(), "published_at")
+			if err != nil {
 				t.Fatal(err)
 			}
 			if !stored.Equal(local) {
@@ -936,10 +935,12 @@ func TestTimesCompareWithTimesThatSQLWrote(t *testing.T) {
 		posts := db.Table("dbtest_posts").On(conn)
 
 		var equal, before []string
-		if err := posts.Where("published_at", "=", at).Pluck(ctx, "title", &equal); err != nil {
+		equal, err := posts.Where("published_at", "=", at).Pluck[string](ctx, "title")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := posts.Where("published_at", "<", at).Where("title", "=", "Draft").Pluck(ctx, "title", &before); err != nil {
+		before, err = posts.Where("published_at", "<", at).Where("title", "=", "Draft").Pluck[string](ctx, "title")
+		if err != nil {
 			t.Fatal(err)
 		}
 		if !cmp.Equal(equal, []string{"Draft"}) || len(before) != 0 {
@@ -1169,8 +1170,8 @@ func TestRawQueriesSpreadListsAndRows(t *testing.T) {
 		}
 
 		titles := db.Table("dbtest_posts").On(conn).WhereRaw("title in (?)", db.In([]string{"Hello", "Popular"})).OrderBy("id")
-		var built []string
-		if err := titles.Pluck(ctx, "title", &built); err != nil || len(built) != 2 {
+		built, err := titles.Pluck[string](ctx, "title")
+		if err != nil || len(built) != 2 {
 			t.Errorf("WhereRaw with In read %v (%v), want Hello and Popular", built, err)
 		}
 	})
@@ -1295,10 +1296,12 @@ func TestDecimalsKeepEveryDigitInColumnsAndSums(t *testing.T) {
 			return
 		}
 		var small, all numeric.Decimal
-		if err := orders.Where("total", "<", 1).Sum(ctx, "total", &small); err != nil || !small.Equal(numeric.MustParse("0.3")) {
+		small, err = orders.Where("total", "<", 1).Sum[numeric.Decimal](ctx, "total")
+		if err != nil || !small.Equal(numeric.MustParse("0.3")) {
 			t.Errorf("Sum = %s (%v), want exactly 0.3", small, err)
 		}
-		if err := orders.Sum(ctx, "total", &all); err != nil || !all.Equal(numeric.MustParse("10000000000.29")) {
+		all, err = orders.Sum[numeric.Decimal](ctx, "total")
+		if err != nil || !all.Equal(numeric.MustParse("10000000000.29")) {
 			t.Errorf("Sum = %s (%v), want 10000000000.29", all, err)
 		}
 	})
@@ -1414,8 +1417,8 @@ func TestConcurrentWorkInATransactionTakesTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		var votes int64
-		if err := db.Table("dbtest_posts").Sum(ctx, "votes", &votes); err != nil || votes != 611+40 {
+		votes, err := db.Table("dbtest_posts").Sum[int64](ctx, "votes")
+		if err != nil || votes != 611+40 {
 			t.Errorf("the posts have %d votes, %v, want each of the 40 increments", votes, err)
 		}
 		nested, err := db.Table("dbtest_users").Where("name", "=", "Nested").Count(ctx)
