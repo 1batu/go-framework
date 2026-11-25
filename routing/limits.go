@@ -8,9 +8,9 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// DefaultTimeout is how long a route may take to answer unless it or its
+// defaultTimeout is how long a route may take to answer unless it or its
 // router says otherwise.
-const DefaultTimeout = 30 * time.Second
+const defaultTimeout = 30 * time.Second
 
 // noTimeout marks a route that may take as long as it likes. Zero is taken:
 // it means the route inherits its router's timeout.
@@ -80,7 +80,7 @@ func override(base, limits web.Limits) web.Limits {
 // within returns handler, answering with a 503 when it takes longer than
 // the route's timeout or is still running at the server's shutdown deadline.
 func (route *Route) within(handler web.Handler) web.Handler {
-	timeout := cmp.Or(route.timeout, DefaultTimeout)
+	timeout := cmp.Or(route.timeout, defaultTimeout)
 	if timeout == noTimeout {
 		return handler
 	}

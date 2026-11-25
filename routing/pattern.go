@@ -27,7 +27,7 @@ func expand(uri string) (paths, params []string, err error) {
 	segments := strings.Split(strings.TrimPrefix(uri, "/"), "/")
 	required := len(segments)
 	for i, segment := range segments {
-		name, kind, err := parseSegment(segment)
+		name, _, kind, err := parseSegment(segment)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -76,15 +76,17 @@ const (
 	wildcard
 )
 
-func parseSegment(segment string) (name string, k kind, err error) {
+// parseSegment parses one segment of a route's path: the parameter's name,
+// the field after its colon, as slug in {post:slug}, and its kind.
+func parseSegment(segment string) (name, field string, k kind, err error) {
 	if segment == "" {
-		return "", literal, errors.New("a path can't have an empty segment")
+		return "", "", literal, errors.New("a path can't have an empty segment")
 	}
 	if !strings.ContainsAny(segment, "{}") {
-		return "", literal, nil
+		return "", "", literal, nil
 	}
 	if !strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "}") {
-		return "", literal, fmt.Errorf("%q mixes text and a parameter: a parameter fills a whole segment, as in /users/{user}", segment)
+		return "", "", literal, fmt.Errorf("%q mixes text and a parameter: a parameter fills a whole segment, as in /users/{user}", segment)
 	}
 
 	name, k = segment[1:len(segment)-1], parameter
@@ -95,27 +97,27 @@ func parseSegment(segment string) (name string, k kind, err error) {
 	}
 	name, field, hasField := strings.Cut(name, ":")
 	if !identifier.MatchString(name) || hasField && (k == wildcard || !identifier.MatchString(field)) {
-		return "", literal, fmt.Errorf("%q isn't a parameter: write {name}, {name?}, {name...}, or {name:field}, where name and field have letters, digits, and underscores", segment)
+		return "", "", literal, fmt.Errorf("%q isn't a parameter: write {name}, {name?}, {name...}, or {name:field}, where name and field have letters, digits, and underscores", segment)
 	}
 
-	return name, k, nil
+	return name, field, k, nil
 }
 
 // fields returns the field each parameter of uri names after a colon, as
 // slug in {post:slug}, or nil when none does.
 func fields(uri string) map[string]string {
 	var named map[string]string
-	for _, groups := range fieldPlaceholder.FindAllStringSubmatch(uri, -1) {
-		if named == nil {
-			named = map[string]string{}
+	for segment := range strings.SplitSeq(uri, "/") {
+		if name, field, _, err := parseSegment(segment); err == nil && field != "" {
+			if named == nil {
+				named = map[string]string{}
+			}
+			named[name] = field
 		}
-		named[groups[1]] = groups[2]
 	}
 
 	return named
 }
-
-var fieldPlaceholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)\??\}`)
 
 // A domain is a host pattern, such as {account}.example.com.
 type domain struct {

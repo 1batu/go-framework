@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +45,25 @@ type NamedRoute struct {
 	// Domain is the route's host, such as {account}.example.com, or "" for a
 	// route that answers on any host.
 	Domain string
+}
+
+// Params returns the names of the route's parameters, those of its domain
+// first: account and user for {account}.example.com and /users/{user:slug}.
+func (route NamedRoute) Params() []string {
+	var names []string
+	for _, part := range route.parts() {
+		if name, _, kind := parsePart(part); kind != literal {
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+
+// parts returns the labels of the route's domain and the segments of its
+// path.
+func (route NamedRoute) parts() []string {
+	return slices.Concat(strings.Split(route.Domain, "."), strings.Split(route.URI, "/"))
 }
 
 // A Generator builds URLs.
@@ -87,12 +106,18 @@ type application interface {
 	URLs() *Generator
 }
 
+// generatorOf returns the generator of the application that ctx carries.
+// function names the exported function that needed it, for the panic.
+func generatorOf(ctx context.Context, function string) *Generator {
+	return scope.Get[application](ctx, function).URLs()
+}
+
 // To returns the URL to path, as [Generator.To] does, with the generator
 // of the application that ctx carries:
 //
 //	link := urls.To(r, "/about")
 func To(ctx context.Context, path string) string {
-	return scope.Get[application](ctx, "urls.To").URLs().To(path)
+	return generatorOf(ctx, "urls.To").To(path)
 }
 
 // Route returns the URL to the named route, as [Generator.Route] does,
@@ -100,7 +125,7 @@ func To(ctx context.Context, path string) string {
 //
 //	link, err := urls.Route(r, "posts.show", "post", &post)
 func Route(ctx context.Context, name string, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.Route").URLs().Route(name, params...)
+	return generatorOf(ctx, "urls.Route").Route(name, params...)
 }
 
 // Has reports whether the application that ctx carries has a route named
@@ -110,11 +135,7 @@ func Route(ctx context.Context, name string, params ...any) (string, error) {
 //		return web.RedirectRoute("dashboard")
 //	}
 func Has(ctx context.Context, name string) bool {
-	lookup := scope.Get[application](ctx, "urls.Has").URLs().Lookup
-	if lookup == nil {
-		return false
-	}
-	_, ok := lookup(name)
+	_, ok := generatorOf(ctx, "urls.Has").lookup(name)
 
 	return ok
 }
@@ -125,7 +146,7 @@ func Has(ctx context.Context, name string) bool {
 //
 //	link, err := urls.SignedRoute(ctx, "unsubscribe", "user", user.ID)
 func SignedRoute(ctx context.Context, name string, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.SignedRoute").URLs().SignedRoute(name, params...)
+	return generatorOf(ctx, "urls.SignedRoute").SignedRoute(name, params...)
 }
 
 // TemporarySignedRoute returns a signed URL to the named route that stops
@@ -134,7 +155,7 @@ func SignedRoute(ctx context.Context, name string, params ...any) (string, error
 //
 //	link, err := urls.TemporarySignedRoute(ctx, "invitations.accept", 7*24*time.Hour, "event", event.ID)
 func TemporarySignedRoute(ctx context.Context, name string, lifetime time.Duration, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedRoute").URLs().TemporarySignedRoute(name, lifetime, params...)
+	return generatorOf(ctx, "urls.TemporarySignedRoute").TemporarySignedRoute(name, lifetime, params...)
 }
 
 // TemporarySignedRouteUntil returns a signed URL to the named route that
@@ -143,21 +164,21 @@ func TemporarySignedRoute(ctx context.Context, name string, lifetime time.Durati
 //
 //	link, err := urls.TemporarySignedRouteUntil(ctx, "invoices.pay", invoice.DueAt, "invoice", invoice.ID)
 func TemporarySignedRouteUntil(ctx context.Context, name string, expires time.Time, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedRouteUntil").URLs().TemporarySignedRouteUntil(name, expires, params...)
+	return generatorOf(ctx, "urls.TemporarySignedRouteUntil").TemporarySignedRouteUntil(name, expires, params...)
 }
 
 // TemporarySignedURL returns the URL to path, with query, signed so that it
 // stops working after lifetime, as [Generator.TemporarySignedURL] does,
 // with the generator of the application that ctx carries.
 func TemporarySignedURL(ctx context.Context, path string, lifetime time.Duration, query url.Values) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedURL").URLs().TemporarySignedURL(path, lifetime, query)
+	return generatorOf(ctx, "urls.TemporarySignedURL").TemporarySignedURL(path, lifetime, query)
 }
 
 // TemporarySignedURLUntil returns the URL to path, with query, signed so
 // that it stops working at expires, as [Generator.TemporarySignedURLUntil]
 // does, with the generator of the application that ctx carries.
 func TemporarySignedURLUntil(ctx context.Context, path string, expires time.Time, query url.Values) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedURLUntil").URLs().TemporarySignedURLUntil(path, expires, query)
+	return generatorOf(ctx, "urls.TemporarySignedURLUntil").TemporarySignedURLUntil(path, expires, query)
 }
 
 // Verify checks the signature of the URL a request arrived with, as
@@ -168,7 +189,7 @@ func TemporarySignedURLUntil(ctx context.Context, path string, expires time.Time
 //		return web.Abort(http.StatusForbidden)
 //	}
 func Verify(ctx context.Context, link *url.URL, ignore ...string) error {
-	return scope.Get[application](ctx, "urls.Verify").URLs().Verify(link, ignore...)
+	return generatorOf(ctx, "urls.Verify").Verify(link, ignore...)
 }
 
 // To returns the URL to path. A path that is already a URL, such as
@@ -225,24 +246,30 @@ func paramsOf(params []any) (Params, error) {
 	return values, nil
 }
 
+// lookup finds the route named name.
+func (g *Generator) lookup(name string) (NamedRoute, bool) {
+	if g.Lookup == nil {
+		return NamedRoute{}, false
+	}
+
+	return g.Lookup(name)
+}
+
 // route returns the URL to the named route with its parameters.
 func (g *Generator) route(name string, params Params) (string, error) {
-	var route NamedRoute
-	ok := false
-	if g.Lookup != nil {
-		route, ok = g.Lookup(name)
-	}
+	route, ok := g.lookup(name)
 	if !ok {
 		return "", fmt.Errorf("urls: no route is named %q", name)
 	}
-	params, err := g.keys(route.Domain+route.URI, params)
+	fields := fieldsOf(route)
+	params, err := g.keys(fields, params)
 	if err != nil {
 		return "", fmt.Errorf("urls: route %q: %w", name, err)
 	}
 
 	query := url.Values{}
 	for key, value := range params {
-		if value != nil && !hasParameter(route.Domain+route.URI, key) {
+		if _, isParameter := fields[key]; value != nil && !isParameter {
 			addQuery(query, key, value)
 		}
 	}
@@ -270,8 +297,8 @@ func (g *Generator) route(name string, params Params) (string, error) {
 }
 
 // keys returns params with each value replaced by what the URL holds for
-// it, as RouteKey decides.
-func (g *Generator) keys(pattern string, params Params) (Params, error) {
+// it, as RouteKey decides from the field its parameter names.
+func (g *Generator) keys(fields map[string]string, params Params) (Params, error) {
 	if g.RouteKey == nil {
 		return params, nil
 	}
@@ -281,7 +308,7 @@ func (g *Generator) keys(pattern string, params Params) (Params, error) {
 		if value == nil {
 			continue
 		}
-		key, err := g.RouteKey(value, column(pattern, name))
+		key, err := g.RouteKey(value, fields[name])
 		if err != nil {
 			return nil, fmt.Errorf("the %q parameter: %w", name, err)
 		}
@@ -291,17 +318,17 @@ func (g *Generator) keys(pattern string, params Params) (Params, error) {
 	return keyed, nil
 }
 
-// column returns the column that a route's parameter names, as slug in
-// {post:slug}, or "".
-func column(pattern, name string) string {
-	for _, part := range placeholders.FindAllString(pattern, -1) {
-		param, field, _ := strings.Cut(strings.TrimRight(part[1:len(part)-1], "?."), ":")
-		if param == name {
-			return field
+// fieldsOf returns the parameters of a route's domain and path by name,
+// each with the field it names after a colon, as slug in {post:slug}, or "".
+func fieldsOf(route NamedRoute) map[string]string {
+	fields := map[string]string{}
+	for _, part := range route.parts() {
+		if name, field, kind := parsePart(part); kind != literal {
+			fields[name] = field
 		}
 	}
 
-	return ""
+	return fields
 }
 
 // normalizeRoot lowercases the scheme and host and drops the scheme's default
@@ -347,7 +374,7 @@ func fill(pattern string, params Params) (string, error) {
 	leftOut := ""
 
 	for _, segment := range segments {
-		name, kind := parameter(segment)
+		name, _, kind := parsePart(segment)
 		if kind == literal {
 			filled = append(filled, segment)
 			continue
@@ -380,7 +407,7 @@ func fill(pattern string, params Params) (string, error) {
 func fillDomain(pattern string, params Params) (string, error) {
 	labels := strings.Split(pattern, ".")
 	for i, label := range labels {
-		name, kind := parameter(label)
+		name, _, kind := parsePart(label)
 		if kind == literal {
 			continue
 		}
@@ -418,39 +445,28 @@ type kind int
 
 const (
 	literal kind = iota
-	required
+	parameter
 	optional
 	wildcard
 )
 
-func parameter(part string) (string, kind) {
+// parsePart parses one segment of a route's path or one label of its
+// domain: the parameter's name, the field after its colon, and its kind.
+func parsePart(part string) (name, field string, k kind) {
 	if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
-		return "", literal
+		return "", "", literal
 	}
 
-	name, k := part[1:len(part)-1], required
+	name, k = part[1:len(part)-1], parameter
 	if trimmed, ok := strings.CutSuffix(name, "?"); ok {
 		name, k = trimmed, optional
 	} else if trimmed, ok := strings.CutSuffix(name, "..."); ok {
 		name, k = trimmed, wildcard
 	}
-	// A field, as slug in {post:slug}, doesn't change the parameter's name.
-	name, _, _ = strings.Cut(name, ":")
+	name, field, _ = strings.Cut(name, ":")
 
-	return name, k
+	return name, field, k
 }
-
-func hasParameter(pattern, name string) bool {
-	for _, part := range placeholders.FindAllString(pattern, -1) {
-		if found, _ := parameter(part); found == name {
-			return true
-		}
-	}
-
-	return false
-}
-
-var placeholders = regexp.MustCompile(`\{[^{}]*\}`)
 
 // addQuery adds a value to the query string, repeating a slice's items
 // under key[]. A slice type with a String method, such as net.IP, is one
