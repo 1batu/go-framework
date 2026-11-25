@@ -1,10 +1,11 @@
 // Package redis holds an application's Redis connections, and the Redis
 // stores of the cache and sessions, through [github.com/redis/go-redis/v9].
 //
-// [Connection] returns the client of one of the application's connections,
-// from the context of a request, job, command, or test:
+// [Default] returns the client of the application's default connection,
+// and [Connection] the client of another one, from the context of a
+// request, job, command, or test:
 //
-//	views, err := redis.Connection(r, "default").Incr(r, "post:42:views").Result()
+//	views, err := redis.Default(r).Incr(r, "post:42:views").Result()
 //
 // The client runs every Redis command, pipeline, Lua script, and
 // subscription.
@@ -105,6 +106,23 @@ func (c *Connections) Add(name string, server config.RedisConnection) {
 	c.servers[name] = server
 }
 
+// Remove removes the connection named name, such as a team's connection
+// once the team is deleted, and closes its client. A command still running
+// on the client fails, so remove a connection once nothing uses it.
+func (c *Connections) Remove(name string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	delete(c.servers, name)
+	client, ok := c.clients[name]
+	if !ok {
+		return nil
+	}
+	delete(c.clients, name)
+
+	return client.Close()
+}
+
 func sameServer(a, b config.RedisConnection) bool {
 	return a.URL == b.URL && a.DB == b.DB && slices.Equal(a.Cluster, b.Cluster)
 }
@@ -121,17 +139,29 @@ func From(ctx context.Context) *Connections {
 	return scope.Get[application](ctx, "redis.From").Redis()
 }
 
+// Default returns the client of the application's default connection, as
+// Connection(ctx, "default") does:
+//
+//	views, err := redis.Default(r).Incr(r, "post:42:views").Result()
+func Default(ctx context.Context) Client {
+	return client(ctx, "redis.Default", "default")
+}
+
 // Connection returns the client of the application's Redis connection
 // named name, one of the connections in config.Redis.Connections, such as
-// default:
+// a reports connection of your own:
 //
-//	views, err := redis.Connection(r, "default").Incr(r, "post:42:views").Result()
+//	err := redis.Connection(r, "reports").HSet(r, "report:42", "status", "done").Err()
 //
 // Every call for a name returns the same client, which connects on its
 // first command. It panics when there's no connection named name, or when
 // the connection's settings are invalid.
 func Connection(ctx context.Context, name string) Client {
-	client, err := scope.Get[application](ctx, "redis.Connection").Redis().Client(name)
+	return client(ctx, "redis.Connection", name)
+}
+
+func client(ctx context.Context, function, name string) Client {
+	client, err := scope.Get[application](ctx, function).Redis().Client(name)
 	if err != nil {
 		panic(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/redis"
+	"github.com/laravel/go-framework/web"
 )
 
 // each runs test on a memory store, and on a database store on SQLite, and
@@ -504,6 +506,47 @@ func TestFlexibleRefreshesOutsideTheCallersTransaction(t *testing.T) {
 	}
 }
 
+func TestDatabaseCacheWritesJoinTheCallersTransaction(t *testing.T) {
+	for _, u := range []struct{ name, url string }{
+		{"sqlite", "sqlite:" + t.TempDir() + "/database.sqlite"},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
+	} {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+			conn := open(t, u.url)
+			c := cache.New(cache.NewDatabaseStore(conn, "cachetest_cache", "cachetest_locks"), "app_")
+			rolledBack := errors.New("rolled back")
+
+			err := db.Transaction(conn.Context(t.Context()), func(ctx context.Context) error {
+				if _, err := db.Exec(ctx, "insert into cachetest_locks values ('held', 'someone', 0)"); err != nil {
+					return err
+				}
+				if err := c.Put(ctx, "user:1", "Taylor", time.Minute); err != nil {
+					return err
+				}
+				if hits, err := c.IncrementOrAdd(ctx, "hits", 1, time.Minute); err != nil || hits != 1 {
+					return fmt.Errorf("hits = %d, %v; want 1", hits, err)
+				}
+				if has, err := c.Has(ctx, "user:1"); err != nil || !has {
+					return fmt.Errorf("the transaction doesn't see its own write (%v)", err)
+				}
+
+				return rolledBack
+			})
+			if !errors.Is(err, rolledBack) {
+				t.Fatal(err)
+			}
+
+			if has, err := c.Has(t.Context(), "user:1"); err != nil || has {
+				t.Errorf("the value outlived the rolled back transaction (%v)", err)
+			}
+		})
+	}
+}
+
 func TestAFailedRefreshKeepsTheStaleValue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -715,4 +758,58 @@ func TestTheApplicationsCacheIsReachedFromACommandAndATestsContext(t *testing.T)
 		}
 	}()
 	_, _, _ = cache.Get[string](t.Context(), "greeting")
+}
+
+func TestTheCacheLogsEachKeyWithoutItsPrefixOrValue(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
+	ctx := (&web.Kernel{Cache: cache.New(cache.NewMemoryStore(), "app_"), Logger: logger}).Context(t.Context())
+
+	if _, err := cache.Remember(ctx, "users:count", time.Minute, func(context.Context) (int, error) { return 42, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cache.Get[int](ctx, "users:count"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Forget(ctx, "users:count"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := `level=DEBUG msg="cache missed" store=memory key=users:count
+level=DEBUG msg="cache written" store=memory key=users:count
+level=DEBUG msg="cache hit" store=memory key=users:count
+level=DEBUG msg="cache forgotten" store=memory key=users:count
+`
+	if logs.String() != want {
+		t.Errorf("the cache logged\n%s\nwant\n%s", logs.String(), want)
+	}
+}
+
+func TestCacheStoreAndNamedReachTheApplicationsOwnStores(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Cache.Store = "memcached"
+	memcached, reports := cache.NewMemoryStore(), cache.NewMemoryStore()
+	ctx := laraveltest.New(t, laravel.Options{Config: cfg, CacheStores: map[string]cache.Store{"memcached": memcached, "reports": reports}}).Context()
+
+	if err := cache.Put(ctx, "theme", "dark", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Named(ctx, "reports").Put(ctx, "monthly", "ready", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	if raw, _ := memcached.Get(t.Context(), cfg.Cache.Prefix+"theme"); string(raw) != `"dark"` {
+		t.Errorf("the store CACHE_STORE names holds %s, want \"dark\"", raw)
+	}
+	if raw, _ := reports.Get(t.Context(), cfg.Cache.Prefix+"monthly"); string(raw) != `"ready"` {
+		t.Errorf("the store Named(reports) reached holds %s, want \"ready\"", raw)
+	}
 }

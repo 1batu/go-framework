@@ -23,6 +23,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -149,6 +150,11 @@ type Options struct {
 	// Cache is the store the cache keeps its values in, such as a store of
 	// your own. Nil uses the store that CACHE_STORE names.
 	Cache cache.Store
+	// CacheStores are the application's own cache stores, by name, such as
+	// a Memcached store. CACHE_STORE, CACHE_FAILOVER_STORES, and
+	// cache.Named may name one, and one with the name of a built-in store,
+	// such as redis, replaces it.
+	CacheStores map[string]cache.Store
 	// Migrations are the application's migrations, which the migrate
 	// commands run. The skeleton lists them in database/migrations.
 	Migrations []db.Migration
@@ -349,8 +355,11 @@ func New(options Options) (*App, error) {
 
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
 	redisConnections := redis.New(cfg.Redis)
-	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, packages.cacheStores, options.Cache)
-	namedCache := namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache)
+	cacheStores := map[string]cache.Store{}
+	maps.Copy(cacheStores, packages.cacheStores)
+	maps.Copy(cacheStores, options.CacheStores)
+	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, cacheStores, options.Cache)
+	namedCache := namedCaches(cfg, cacheConn, redisConnections, cacheStores, appCache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
 	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.sessionStores, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)

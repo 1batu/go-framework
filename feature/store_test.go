@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -25,38 +26,51 @@ func eachStore(t *testing.T, test func(t *testing.T, store feature.Store)) {
 
 	t.Run("memory", func(t *testing.T) { test(t, feature.NewMemoryStore()) })
 
-	for _, u := range []struct{ name, url string }{
-		{"sqlite", "sqlite://" + t.TempDir() + "/features.sqlite"},
-		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
-	} {
+	for _, u := range databases(t) {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {
 				t.Skip("no database URL is set")
 			}
-			conn, err := db.Open(db.Config{URL: u.url}, postgres.Driver, mysql.Driver, sqlite.Driver)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = conn.Close() })
-			if err := conn.Schema().DropIfExists(t.Context(), "featuretest_features"); err != nil {
-				t.Fatal(err)
-			}
-			err = conn.Schema().Create(t.Context(), "featuretest_features", func(table *db.Blueprint) {
-				table.ID()
-				table.String("name")
-				table.String("scope")
-				table.Text("value")
-				table.Timestamps()
-				table.Unique("name", "scope")
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			test(t, feature.NewDatabaseStore(conn, "featuretest_features"))
+			_, store := databaseStore(t, u.url)
+			test(t, store)
 		})
 	}
+}
+
+func databases(t *testing.T) []struct{ name, url string } {
+	return []struct{ name, url string }{
+		{"sqlite", "sqlite://" + t.TempDir() + "/features.sqlite"},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
+	}
+}
+
+// databaseStore returns a database store in a fresh copy of the table the
+// guide's migration creates, with its connection.
+func databaseStore(t *testing.T, url string) (*db.DB, *feature.DatabaseStore) {
+	t.Helper()
+
+	conn, err := db.Open(db.Config{URL: url}, postgres.Driver, mysql.Driver, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.Schema().DropIfExists(t.Context(), "featuretest_features"); err != nil {
+		t.Fatal(err)
+	}
+	err = conn.Schema().Create(t.Context(), "featuretest_features", func(table *db.Blueprint) {
+		table.ID()
+		table.String("name")
+		table.String("scope")
+		table.Text("value")
+		table.Timestamps()
+		table.Unique("name", "scope")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return conn, feature.NewDatabaseStore(conn, "featuretest_features")
 }
 
 func TestTheFirstAddWinsAndLaterAddsReturnIt(t *testing.T) {
@@ -157,5 +171,35 @@ func must(t *testing.T, err error) {
 
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDatabaseStoreWritesJoinTheCallersTransaction(t *testing.T) {
+	for _, u := range databases(t) {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+			conn, store := databaseStore(t, u.url)
+			rolledBack := errors.New("rolled back")
+
+			err := db.Transaction(conn.Context(t.Context()), func(ctx context.Context) error {
+				if err := db.Table("featuretest_features").Insert(ctx, db.Values{"name": "billing_v2", "scope": "Team|1", "value": "true"}); err != nil {
+					return err
+				}
+				if _, err := store.Add(ctx, "new_api", "User|1", []byte("true")); err != nil {
+					return err
+				}
+
+				return rolledBack
+			})
+			if !errors.Is(err, rolledBack) {
+				t.Fatal(err)
+			}
+
+			if stored := get(t, store, []string{"new_api"}, []string{"User|1"}); len(stored) != 0 {
+				t.Errorf("the value outlived the rolled back transaction: %s", stored)
+			}
+		})
 	}
 }

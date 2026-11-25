@@ -2,23 +2,30 @@ package cache
 
 import (
 	"context"
+	"log/slog"
 	"path"
 	"reflect"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/telemetry"
 )
 
 // traced runs a cache's operations on its store, each in a span of the
-// context's span.
-type traced struct{ store Store }
+// context's span, and logs each key it reads, writes, or removes at the
+// debug level, without the key's prefix or its value.
+type traced struct {
+	store  Store
+	prefix string
+}
 
-// ops returns the cache's store, with its operations traced.
+// ops returns the cache's store, with its operations traced and logged.
 func (c *Cache) ops() traced {
-	return traced{c.store}
+	return traced{c.store, c.prefix}
 }
 
 func (t traced) Get(ctx context.Context, key string) ([]byte, error) {
@@ -28,14 +35,46 @@ func (t traced) Get(ctx context.Context, key string) ([]byte, error) {
 		span.SetAttributes(attribute.Bool("cache.hit", value != nil))
 		telemetry.End(span, err)
 	}
+	if err == nil {
+		t.log(ctx, read(value), key)
+	}
 
 	return value, err
+}
+
+func (t traced) GetMany(ctx context.Context, keys []string) ([][]byte, error) {
+	ctx, span := t.start(ctx, "cache.get", "")
+	values, err := t.store.(ManyStore).GetMany(ctx, keys)
+	t.end(span, err)
+	if err == nil {
+		for i, key := range keys {
+			t.log(ctx, read(values[i]), key)
+		}
+	}
+
+	return values, err
 }
 
 func (t traced) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	ctx, span := t.start(ctx, "cache.put", key)
 	err := t.store.Put(ctx, key, value, ttl)
 	t.end(span, err)
+	if err == nil {
+		t.log(ctx, "cache written", key)
+	}
+
+	return err
+}
+
+func (t traced) PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error {
+	ctx, span := t.start(ctx, "cache.put", "")
+	err := t.store.(ManyStore).PutMany(ctx, values, ttl)
+	t.end(span, err)
+	if err == nil {
+		for key := range values {
+			t.log(ctx, "cache written", key)
+		}
+	}
 
 	return err
 }
@@ -44,6 +83,9 @@ func (t traced) CompareAndSwap(ctx context.Context, key string, old, value []byt
 	ctx, span := t.start(ctx, "cache.put", key)
 	swapped, err := t.store.CompareAndSwap(ctx, key, old, value, ttl)
 	t.end(span, err)
+	if swapped {
+		t.log(ctx, "cache written", key)
+	}
 
 	return swapped, err
 }
@@ -52,6 +94,9 @@ func (t traced) Increment(ctx context.Context, key string, by int64) (int64, boo
 	ctx, span := t.start(ctx, "cache.increment", key)
 	n, ok, err := t.store.Increment(ctx, key, by)
 	t.end(span, err)
+	if ok {
+		t.log(ctx, "cache written", key)
+	}
 
 	return n, ok, err
 }
@@ -60,6 +105,9 @@ func (t traced) Forget(ctx context.Context, key string) error {
 	ctx, span := t.start(ctx, "cache.remove", key)
 	err := t.store.Forget(ctx, key)
 	t.end(span, err)
+	if err == nil {
+		t.log(ctx, "cache forgotten", key)
+	}
 
 	return err
 }
@@ -68,8 +116,37 @@ func (t traced) Flush(ctx context.Context) error {
 	ctx, span := t.start(ctx, "cache.flush", "")
 	err := t.store.Flush(ctx)
 	t.end(span, err)
+	if err == nil {
+		t.log(ctx, "cache flushed", "")
+	}
 
 	return err
+}
+
+// read returns the log message of a read that found value.
+func read(value []byte) string {
+	if value == nil {
+		return "cache missed"
+	}
+
+	return "cache hit"
+}
+
+// log logs message for the key, without its prefix, on the logger of the
+// application that ctx carries.
+func (t traced) log(ctx context.Context, message, key string) {
+	logger := slog.Default()
+	if app, found := scope.Find[interface{ Logger() *slog.Logger }](ctx); found {
+		logger = app.Logger()
+	}
+	if !logger.Enabled(ctx, slog.LevelDebug) {
+		return
+	}
+	attrs := []any{"store", storeName(t.store)}
+	if key != "" {
+		attrs = append(attrs, "key", strings.TrimPrefix(key, t.prefix))
+	}
+	logger.DebugContext(ctx, message, attrs...)
 }
 
 // start starts an operation's span, or returns a nil span when ctx has no

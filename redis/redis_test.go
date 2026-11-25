@@ -80,7 +80,7 @@ func TestHandlersCommandsAndTestsShareAConnectionsClient(t *testing.T) {
 		Commands: []laravel.Command{countView{key}},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/views", func(r *web.Request) *web.Response {
-				views, err := redis.Connection(r, "default").Incr(r, key).Result()
+				views, err := redis.Default(r).Incr(r, key).Result()
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -92,9 +92,9 @@ func TestHandlersCommandsAndTestsShareAConnectionsClient(t *testing.T) {
 	client.Command("views:count").AssertSuccessful()
 
 	ctx := client.Context()
-	first, second := redis.Connection(ctx, "default"), redis.Connection(ctx, "default")
+	first, second := redis.Default(ctx), redis.Connection(ctx, "default")
 	if first != second {
-		t.Error("two calls for one name returned different clients")
+		t.Error("Default and Connection(default) returned different clients")
 	}
 	if views, err := first.Get(ctx, key).Int(); views != 2 || err != nil {
 		t.Errorf("the test's client read %d views (%v), want the handler's and the command's 2", views, err)
@@ -309,6 +309,30 @@ func TestAddingAConnectionAtRuntime(t *testing.T) {
 	}
 	if redis.Connection(ctx, "default") == before {
 		t.Error("Connection returned the replaced client after Add")
+	}
+}
+
+func TestRemovingAConnectionClosesItsClient(t *testing.T) {
+	connections := redis.New(config.Redis{Connections: map[string]config.RedisConnection{"team:acme": {URL: "redis://127.0.0.1:6379"}}})
+	t.Cleanup(func() { _ = connections.Close() })
+	removed, err := connections.Client("team:acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := connections.Remove("team:acme"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := removed.Ping(t.Context()).Err(); err != goredis.ErrClosed {
+		t.Errorf("the removed connection's client pinged with %v, want ErrClosed", err)
+	}
+	if _, err := connections.Client("team:acme"); err == nil || !strings.Contains(err.Error(), `no connection named "team:acme"`) {
+		t.Errorf("Client after Remove returned %v, want an error naming the connection", err)
+	}
+	connections.Add("team:acme", config.RedisConnection{URL: "redis://127.0.0.1:6379"})
+	if again, err := connections.Client("team:acme"); err != nil || again == removed {
+		t.Errorf("adding the connection again returned the removed client (%v)", err)
 	}
 }
 

@@ -19,16 +19,23 @@
 // PerHour(1) gets its next attempt exactly an hour later. An attempt over
 // the limit doesn't count, so retrying doesn't make the wait longer.
 //
+// A key has one count for each span it's limited over. When its limit
+// changes, such as when a team's plan changes, the share of the limit it
+// used carries over, so a key that used half of 4 a minute has used half of
+// 2 a minute.
+//
 // To limit the requests to a route, use the middleware.Throttle middleware.
 package rate
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -154,42 +161,21 @@ func (e *TooManyAttempts) Header() http.Header {
 //
 // With more limits, the attempt must be within every one, such as
 // PerMinute(10) and PerDay(100), and it counts against all of them or none.
-// The quota is the one with the fewest attempts left. The same key with
-// different limits has separate counts.
+// The quota is the one with the fewest attempts left, and the refusal is the
+// one with the longest wait. Give each limit of one key its own span.
 func Attempt(ctx context.Context, key string, limit Limit, more ...Limit) (Quota, error) {
-	c := cacheOf(ctx, "rate.Attempt")
-	var counted []bucket
-	var fewest Quota
-	for i, l := range append([]Limit{limit}, more...) {
-		b := newBucket(key, l)
-		quota, err := b.take(ctx, c, ifAllowed)
-		if err != nil {
-			// Give back what the earlier limits counted. Their counts are
-			// a cache's, so a failure to give one back only leaves it a
-			// little lower until it refills.
-			for _, earlier := range counted {
-				_ = earlier.giveBack(context.WithoutCancel(ctx), c)
-			}
-			return Quota{}, err
-		}
-		counted = append(counted, b)
-		if i == 0 || quota.Remaining < fewest.Remaining {
-			fewest = quota
-		}
-	}
-
-	return fewest, nil
+	return count(ctx, cacheOf(ctx, "rate.Attempt"), key, append([]Limit{limit}, more...), ifAllowed)
 }
 
 // Check reports whether an attempt for key would be within limit, without
 // counting one. Count it afterward with [Hit].
 func Check(ctx context.Context, key string, limit Limit) (Quota, error) {
-	return newBucket(key, limit).take(ctx, cacheOf(ctx, "rate.Check"), never)
+	return count(ctx, cacheOf(ctx, "rate.Check"), key, []Limit{limit}, never)
 }
 
 // Hit counts an attempt for key, even when it's over limit.
 func Hit(ctx context.Context, key string, limit Limit) error {
-	_, err := newBucket(key, limit).take(ctx, cacheOf(ctx, "rate.Hit"), always)
+	_, err := count(ctx, cacheOf(ctx, "rate.Hit"), key, []Limit{limit}, always)
 	if _, over := err.(*TooManyAttempts); over {
 		return nil
 	}
@@ -197,9 +183,9 @@ func Hit(ctx context.Context, key string, limit Limit) error {
 	return err
 }
 
-// Clear forgets key's attempts within limit.
-func Clear(ctx context.Context, key string, limit Limit) error {
-	return cacheOf(ctx, "rate.Clear").Forget(ctx, newBucket(key, limit).key)
+// Clear forgets key's attempts, such as after a successful login.
+func Clear(ctx context.Context, key string) error {
+	return cacheOf(ctx, "rate.Clear").Forget(ctx, cacheKey(key))
 }
 
 // application is what package rate reads from the application that a
@@ -226,87 +212,93 @@ const (
 	always
 )
 
-// A bucket is a key's count within one limit. The cache holds the time at
-// which the bucket is full again, in Unix nanoseconds: each attempt moves
-// it an interval later, and an attempt is allowed while that time is at
-// most a span away.
-type bucket struct {
-	key   string
-	limit Limit
-}
-
-func newBucket(key string, limit Limit) bucket {
+// cacheKey is where the cache keeps a key's buckets. The limits aren't part
+// of it, so a key keeps its count when its limit changes.
+func cacheKey(key string) string {
 	hash := sha256.Sum256([]byte(key))
 
-	return bucket{
-		key:   fmt.Sprintf("rate_limit:%s:%d/%d", hex.EncodeToString(hash[:16]), limit.max, limit.span.Milliseconds()),
-		limit: limit,
-	}
+	return "rate_limit:" + hex.EncodeToString(hash[:16])
 }
 
-func (b bucket) take(ctx context.Context, c *cache.Cache, take take) (Quota, error) {
+// A bucket is a key's count over one span. Full is the time at which the
+// bucket is full again, in Unix nanoseconds: each attempt moves it a
+// limit's interval later, and an attempt is allowed while that time is at
+// most a span away. A key keeps a bucket for each span it's limited over,
+// in order of span, so one compare and swap counts an attempt against all
+// of them.
+type bucket struct {
+	Span int64 `json:"span"`
+	Full int64 `json:"full"`
+}
+
+// count takes an attempt for key from a bucket for each of the limits, as
+// take says, and returns the quota that's left or the refusal.
+func count(ctx context.Context, c *cache.Cache, key string, limits []Limit, take take) (Quota, error) {
+	key = cacheKey(key)
 	for lost := range tries {
 		now := scope.Now(ctx).UnixNano()
-		stored, found, err := c.Get[int64](ctx, b.key)
+		stored, found, err := c.Get[[]bucket](ctx, key)
 		if err != nil {
 			return Quota{}, err
 		}
-		if !found {
-			stored = 0
-		}
 
-		full, wait := b.decide(stored, now)
-		allowed := wait == 0
-		if take == never || take == ifAllowed && !allowed {
-			return b.result(stored, now, wait)
+		// A bucket that's full again is the same as none.
+		buckets := slices.DeleteFunc(slices.Clone(stored), func(b bucket) bool { return b.Full <= now })
+		var fewest Quota
+		var refused *TooManyAttempts
+		for i, limit := range limits {
+			span := limit.span.Milliseconds()
+			at, ok := slices.BinarySearchFunc(buckets, span, func(b bucket, span int64) int { return cmp.Compare(b.Span, span) })
+			if !ok {
+				buckets = slices.Insert(buckets, at, bucket{Span: span, Full: now})
+			}
+
+			full, wait := limit.decide(buckets[at].Full, now)
+			if wait > 0 && (refused == nil || wait > refused.RetryAfter) {
+				refused = &TooManyAttempts{Limit: limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
+			}
+			if take != never {
+				buckets[at].Full = full
+			}
+			if quota := limit.quota(buckets[at].Full, now); i == 0 || quota.Remaining < fewest.Remaining {
+				fewest = quota
+			}
+		}
+		if take == never || take == ifAllowed && refused != nil {
+			if refused != nil {
+				return Quota{}, refused
+			}
+			return fewest, nil
 		}
 
 		var old any
 		if found {
 			old = stored
 		}
-		swapped, err := c.CompareAndSwap(ctx, b.key, old, full, lifetime(full, now))
+		swapped, err := c.CompareAndSwap(ctx, key, old, buckets, lifetime(buckets, now))
 		if err != nil {
 			return Quota{}, err
 		}
 		if swapped {
-			return b.result(full, now, wait)
+			if refused != nil {
+				return Quota{}, refused
+			}
+			return fewest, nil
 		}
 		if err := backOff(ctx, lost); err != nil {
 			return Quota{}, err
 		}
 	}
 
-	return Quota{}, b.contended()
+	return Quota{}, fmt.Errorf("rate: the count %s kept changing while it was counted", key)
 }
 
-// giveBack returns one attempt, for an attempt that a later limit refused.
-func (b bucket) giveBack(ctx context.Context, c *cache.Cache) error {
-	for lost := range tries {
-		now := scope.Now(ctx).UnixNano()
-		stored, found, err := c.Get[int64](ctx, b.key)
-		if err != nil || !found {
-			return err
-		}
-
-		full := max(stored-int64(b.limit.interval()), now)
-		swapped, err := c.CompareAndSwap(ctx, b.key, stored, full, lifetime(full, now))
-		if err != nil || swapped {
-			return err
-		}
-		if err := backOff(ctx, lost); err != nil {
-			return err
-		}
-	}
-
-	return b.contended()
-}
-
-// decide returns when the bucket is full again after one more attempt, and
-// how long the attempt must wait, which is zero when it's allowed.
-func (b bucket) decide(stored, now int64) (full int64, wait time.Duration) {
-	full = max(stored, now) + int64(b.limit.interval())
-	latest := now + int64(b.limit.span)
+// decide returns when a bucket that's full again at stored is full again
+// after one more attempt, and how long the attempt must wait, which is
+// zero when it's allowed.
+func (l Limit) decide(stored, now int64) (full int64, wait time.Duration) {
+	full = max(stored, now) + int64(l.interval())
+	latest := now + int64(l.span)
 	if full <= latest {
 		return full, 0
 	}
@@ -314,25 +306,20 @@ func (b bucket) decide(stored, now int64) (full int64, wait time.Duration) {
 	return full, time.Duration(full - latest)
 }
 
-func (b bucket) result(stored, now int64, wait time.Duration) (Quota, error) {
-	if wait > 0 {
-		return Quota{}, &TooManyAttempts{Limit: b.limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
-	}
+// quota returns the attempts left in a bucket that's full again at full.
+func (l Limit) quota(full, now int64) Quota {
+	used := max(full-now, 0)
+	left := (int64(l.span) - used) / int64(l.interval())
 
-	used := max(stored-now, 0)
-	left := (int64(b.limit.span) - used) / int64(b.limit.interval())
-
-	return Quota{Limit: b.limit.max, Remaining: int(min(max(left, 0), int64(b.limit.max)))}, nil
+	return Quota{Limit: l.max, Remaining: int(min(max(left, 0), int64(l.max)))}
 }
 
-func (b bucket) contended() error {
-	return fmt.Errorf("rate: the count %s kept changing while it was counted", b.key)
-}
+// lifetime keeps a key's buckets in the cache until the last of them is
+// full again, when no buckets mean the same.
+func lifetime(buckets []bucket, now int64) time.Duration {
+	latest := slices.MaxFunc(buckets, func(a, b bucket) int { return cmp.Compare(a.Full, b.Full) })
 
-// lifetime keeps a bucket in the cache until it's full again, when a
-// missing bucket means the same.
-func lifetime(full, now int64) time.Duration {
-	return max(time.Duration(full-now), time.Millisecond)
+	return max(time.Duration(latest.Full-now), time.Millisecond)
 }
 
 // backOff waits a random time that grows with each lost race, so attempts
