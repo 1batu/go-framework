@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
@@ -1424,6 +1425,62 @@ func TestConcurrentWorkInATransactionTakesTurns(t *testing.T) {
 		nested, err := db.Table("dbtest_users").Where("name", "=", "Nested").Count(ctx)
 		if err != nil || nested != 20 {
 			t.Errorf("%d nested inserts committed, %v, want the 20 whose savepoints were released", nested, err)
+		}
+	})
+}
+
+// TestDatabaseSQLMethodsTakeTurnsInATransaction runs the queries that code
+// sqlc generates, with database/sql's methods, at the same time in one
+// transaction, so each one's rows must be read before another's query runs.
+func TestDatabaseSQLMethodsTakeTurnsInATransaction(t *testing.T) {
+	read := func(ctx context.Context) error {
+		for range 10 {
+			var count int
+			if err := db.From(ctx).QueryRowContext(ctx, "select count(*) from dbtest_posts").Scan(&count); err != nil || count != 3 {
+				return fmt.Errorf("QueryRowContext counted %d posts, %w", count, err)
+			}
+			rows, err := db.From(ctx).QueryContext(ctx, "select title from dbtest_posts order by id")
+			if err != nil {
+				return err
+			}
+			var titles []string
+			for rows.Next() {
+				var title string
+				if err := rows.Scan(&title); err != nil {
+					return err
+				}
+				titles = append(titles, title)
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(titles) != 3 {
+				return fmt.Errorf("QueryContext read %q, %w", titles, err)
+			}
+		}
+
+		return nil
+	}
+
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
+		defer cancel()
+
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			var wg sync.WaitGroup
+			errs := make(chan error, 8)
+			for range 8 {
+				wg.Go(func() { errs <- read(db.Concurrent(ctx)) })
+			}
+			wg.Wait()
+			close(errs)
+
+			var failures []error
+			for err := range errs {
+				failures = append(failures, err)
+			}
+
+			return errors.Join(failures...)
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 }
