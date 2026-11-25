@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
@@ -948,4 +950,48 @@ func TestAStepFailsWhenItOutlivesItsTimeout(t *testing.T) {
 	if got := strings.Join(noted(t.Name()), ","); got != "call the slow API try 1" {
 		t.Errorf("the step noted %q", got)
 	}
+}
+
+func TestStartingAndResumingARunContinueTheCallersTrace(t *testing.T) {
+	options := laravel.Options{Workflows: []any{approvalFlow{}}}
+	options.Routes.Web = func(route *routing.Router, _ *config.Config) {
+		route.Post("/expenses", func(r *web.Request) *web.Response {
+			if _, err := workflow.Start(r, approvalFlow{Key: t.Name(), Expense: 9}); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.NoContent()
+		})
+		route.Post("/expenses/approve", func(r *web.Request) *web.Response {
+			if _, err := workflow.Resume(r, decisionToken(9), "approved"); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.NoContent()
+		})
+	}
+	exporter := traced(&options)
+	client := laraveltest.New(t, options)
+
+	client.Post("/expenses", nil).AssertNoContent()
+	client.Post("/expenses/approve", nil).AssertNoContent()
+
+	spans := exporter.GetSpans()
+	var advances []tracetest.SpanStub
+	for _, span := range spans {
+		if span.Name == "workflow github.com/laravel/go-framework_test.approvalFlow" {
+			advances = append(advances, span)
+		}
+	}
+	if len(advances) != 2 {
+		t.Fatalf("got %d advance spans, want one for the start and one for the resume", len(advances))
+	}
+	started, approved := spanNamed(t, spans, "POST /expenses"), spanNamed(t, spans, "POST /expenses/approve")
+	if advances[0].SpanContext.TraceID() != started.SpanContext.TraceID() {
+		t.Errorf("the first advance is in trace %s, want the starting request's %s", advances[0].SpanContext.TraceID(), started.SpanContext.TraceID())
+	}
+	if advances[1].SpanContext.TraceID() != approved.SpanContext.TraceID() {
+		t.Errorf("the resumed advance is in trace %s, want the resuming request's %s", advances[1].SpanContext.TraceID(), approved.SpanContext.TraceID())
+	}
+	assertChild(t, spanNamed(t, spans, "step notify approver"), advances[0])
 }
