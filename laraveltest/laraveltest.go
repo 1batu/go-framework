@@ -20,9 +20,37 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/factory"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
+
+// An Option changes the application that [New] builds, such as
+// [RefreshDatabase] or [FakeDisk]:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.FakeDisk("public"))
+//
+// Fakes of the application's services, such as a queuetest.Fake, aren't
+// options: install them on the client New returns.
+type Option interface {
+	// Install changes the options that New builds the application from.
+	Install(t testing.TB, options *laravel.Options)
+}
+
+// OptionFunc adapts a function to an [Option].
+type OptionFunc func(t testing.TB, options *laravel.Options)
+
+// Install calls f.
+func (f OptionFunc) Install(t testing.TB, options *laravel.Options) {
+	f(t, options)
+}
+
+// afterBuild is an [Option] that also changes the application once New
+// has built it, as [FakeFeature] does to pin a flag.
+type afterBuild interface {
+	built(client *Client)
+}
 
 // New returns a client that sends requests to the application that options
 // describe. Each call builds a new application, so tests share no sessions
@@ -82,6 +110,41 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 
 	return client
+}
+
+// A Client sends requests to an application under test, as a
+// [webtest.Client] does, runs its commands, and checks what the application
+// wrote to its database.
+type Client struct {
+	*webtest.Client
+
+	t        testing.TB
+	cfg      *config.Config
+	sessions sessionMiddleware
+	app      *laravel.App
+	reported *reports
+	// contexts change Context's context as they change each request's,
+	// such as to log in the user that ActingAs names.
+	contexts []func(ctx context.Context) context.Context
+}
+
+// Context returns the test's context, carrying the application under test,
+// for code that the test calls itself, such as a job's Handle or a
+// function of your own:
+//
+//	posts, err := digest.PopularPosts(client.Context(), user)
+//
+// Its queries run in the client's transaction under [RefreshDatabase], and
+// its factories use the test's [Client.Faker]. A client from ActingAs gives
+// a context in which its user is logged in, for code that reads the user
+// with auth.User. It ends when the test does.
+func (c *Client) Context() context.Context {
+	ctx := fake.WithTest(factory.WithFaker(c.app.Context(c.t.Context()), c.Faker()), c.t)
+	for _, change := range c.contexts {
+		ctx = change(ctx)
+	}
+
+	return ctx
 }
 
 // waitingHandler waits for the background work a request starts before it
