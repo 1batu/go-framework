@@ -773,6 +773,18 @@ INERTIA_SSR=true
 
 While `npm run dev` runs, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run the SSR server alongside your application with `node bootstrap/ssr/app.js`. Laravel sends each page to the SSR server at `http://127.0.0.1:13714`. If your SSR server runs elsewhere, set `INERTIA_SSR_URL` to its address.
 
+The SSR server's port is part of the bundle, so `node bootstrap/ssr/app.js` doesn't read a `--port` flag or a `PORT` variable. To run it on another port, such as for a second application on the same machine, give the Inertia plugin the port in `vite.config.ts` and build the bundle again:
+
+```ts
+inertia({ ssr: { port: 13715 } }),
+```
+
+Then set `INERTIA_SSR_URL` to the same port:
+
+```ini
+INERTIA_SSR_URL=http://127.0.0.1:13715
+```
+
 If the SSR server is down or fails to render a page, Laravel logs the failure and the page renders in the browser instead.
 
 Some pages can't render on the server, such as a map that reads the browser's `window` as it renders. To render one page in the browser alone, call `inertia.WithoutSSR(r)` in its handler:
