@@ -999,7 +999,7 @@ func TestAttachDetachAndSyncWriteJoinRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.php.ID}, Detached: []int64{b.golang.ID}}, changes); diff != "" {
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.php.ID}, Detached: []int64{b.golang.ID}, Updated: []int64{}}, changes); diff != "" {
 			t.Errorf("Sync's changes differ (-want +got):\n%s", diff)
 		}
 		if diff := cmp.Diff([]string{"php", "rust"}, tags(&b.hello, "tags")); diff != "" {
@@ -1023,7 +1023,7 @@ func TestAttachDetachAndSyncWriteJoinRows(t *testing.T) {
 
 		// Toggle detaches the linked keys it's given, and attaches the others.
 		changes, err = model.Toggle(ctx, &b.guest, "tags", []int64{b.golang.ID, b.rust.ID, b.rust.ID})
-		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}}, changes); err != nil || diff != "" {
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}, Updated: []int64{}}, changes); err != nil || diff != "" {
 			t.Errorf("Toggle's changes differ (%v) (-want +got):\n%s", err, diff)
 		}
 		if diff := cmp.Diff([]string{"rust"}, tags(&b.guest, "tags")); diff != "" {
@@ -1083,7 +1083,7 @@ func TestJoinRowWritesSetTheirColumns(t *testing.T) {
 			b.php.ID:  {"pinned": false, "note": "Kept"},
 			b.rust.ID: {"pinned": true},
 		})
-		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}}, changes); err != nil || diff != "" {
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}, Updated: []int64{b.php.ID}}, changes); err != nil || diff != "" {
 			t.Errorf("SyncWith's changes differ (%v) (-want +got):\n%s", err, diff)
 		}
 		want = []joinRow{{b.rust.ID, true, nil}, {b.php.ID, false, note("Kept")}}

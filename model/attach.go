@@ -84,10 +84,12 @@ func Detach[T, K any](ctx context.Context, m *T, relation string, keys ...K) (in
 	return rows.WhereIn(join.relatedColumn, keys).Delete(ctx)
 }
 
-// Changes are the keys that [Sync] or [Toggle] linked and unlinked.
+// Changes are the keys that [Sync], [SyncWith], or [Toggle] linked and
+// unlinked, and the already linked keys whose join rows [SyncWith] wrote.
 type Changes[K any] struct {
 	Attached []K `json:"attached"`
 	Detached []K `json:"detached"`
+	Updated  []K `json:"updated"`
 }
 
 // Sync links the model to exactly the related models whose keys are given,
@@ -99,7 +101,7 @@ type Changes[K any] struct {
 // An empty list unlinks every related model. To set the join rows' other
 // columns, use [SyncWith].
 func Sync[T, K any](ctx context.Context, m *T, relation string, keys []K) (Changes[K], error) {
-	return relink(ctx, m, relation, "Sync", syncing(keys), nil)
+	return relink(ctx, m, relation, "Sync", syncing(keys, nil), nil)
 }
 
 // SyncWith links the model to exactly the related models whose keys are
@@ -111,15 +113,17 @@ func Sync[T, K any](ctx context.Context, m *T, relation string, keys []K) (Chang
 //		member.ID: {"level": "member"},
 //	})
 func SyncWith[T any, K comparable](ctx context.Context, m *T, relation string, links map[K]db.Values) (Changes[K], error) {
-	return relink(ctx, m, relation, "SyncWith", syncing(sortedKeys(links)), func(key K) db.Values { return links[key] })
+	values := func(key K) db.Values { return links[key] }
+
+	return relink(ctx, m, relation, "SyncWith", syncing(sortedKeys(links), values), values)
 }
 
 // syncing returns the change that links exactly keys: it detaches the
 // linked keys that aren't in keys, attaches the keys that aren't linked,
-// and keeps the rest.
-func syncing[K any](keys []K) func(linked []K) (Changes[K], []K) {
-	return func(linked []K) (Changes[K], []K) {
-		changes := Changes[K]{Attached: []K{}, Detached: []K{}}
+// and keeps the rest, which it updates when values gives them any.
+func syncing[K any](keys []K, values func(K) db.Values) func(linked []K) Changes[K] {
+	return func(linked []K) Changes[K] {
+		changes := Changes[K]{Attached: []K{}, Detached: []K{}, Updated: []K{}}
 		wanted := map[string]bool{}
 		for _, key := range keys {
 			wanted[keyString(key)] = true
@@ -132,20 +136,21 @@ func syncing[K any](keys []K) func(linked []K) (Changes[K], []K) {
 				changes.Detached = append(changes.Detached, key)
 			}
 		}
-		var kept []K
 		handled := map[string]bool{}
 		for _, key := range keys {
 			switch {
 			case handled[keyString(key)]:
 			case isLinked[keyString(key)]:
-				kept = append(kept, key)
+				if values != nil && len(values(key)) > 0 {
+					changes.Updated = append(changes.Updated, key)
+				}
 			default:
 				changes.Attached = append(changes.Attached, key)
 			}
 			handled[keyString(key)] = true
 		}
 
-		return changes, kept
+		return changes
 	}
 }
 
@@ -155,8 +160,8 @@ func syncing[K any](keys []K) func(linked []K) (Changes[K], []K) {
 //
 //	changes, err := model.Toggle(ctx, &post, "tags", []int64{tag.ID})
 func Toggle[T, K any](ctx context.Context, m *T, relation string, keys []K) (Changes[K], error) {
-	return relink(ctx, m, relation, "Toggle", func(linked []K) (Changes[K], []K) {
-		changes := Changes[K]{Attached: []K{}, Detached: []K{}}
+	return relink(ctx, m, relation, "Toggle", func(linked []K) Changes[K] {
+		changes := Changes[K]{Attached: []K{}, Detached: []K{}, Updated: []K{}}
 		isLinked := map[string]bool{}
 		for _, key := range linked {
 			isLinked[keyString(key)] = true
@@ -174,16 +179,15 @@ func Toggle[T, K any](ctx context.Context, m *T, relation string, keys []K) (Cha
 			}
 		}
 
-		return changes, nil
+		return changes
 	}, nil)
 }
 
-// relink reads the keys the model links to, and attaches and detaches the
-// keys that change returns for them, in a transaction. With values, the
-// rows it inserts and the rows of the keys that change keeps get each
-// key's values.
-func relink[T, K any](ctx context.Context, m *T, relation, operation string, change func(linked []K) (Changes[K], []K), values func(K) db.Values) (Changes[K], error) {
-	none := Changes[K]{Attached: []K{}, Detached: []K{}}
+// relink reads the keys the model links to, and attaches, detaches, and
+// updates the keys that change returns for them, in a transaction. The
+// rows it inserts and updates get each key's values.
+func relink[T, K any](ctx context.Context, m *T, relation, operation string, change func(linked []K) Changes[K], values func(K) db.Values) (Changes[K], error) {
+	none := Changes[K]{Attached: []K{}, Detached: []K{}, Updated: []K{}}
 	join, err := joinOf(m, relation, operation)
 	if err != nil {
 		return none, err
@@ -199,8 +203,7 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 		if err := rows.OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked); err != nil {
 			return err
 		}
-		var kept []K
-		changes, kept = change(linked)
+		changes = change(linked)
 
 		if _, err := Detach(ctx, m, relation, changes.Detached...); err != nil {
 			return err
@@ -208,10 +211,7 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 		if err := join.insert(ctx, changes.Attached, values); err != nil {
 			return err
 		}
-		for _, key := range kept {
-			if values == nil || len(values(key)) == 0 {
-				continue
-			}
+		for _, key := range changes.Updated {
 			if err := join.update(ctx, key, values(key)); err != nil {
 				return err
 			}
