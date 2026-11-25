@@ -117,19 +117,13 @@ func (c *Channels) add(kind broadcast.Kind, pattern string, authorize func(r *we
 			continue
 		}
 		name, closed := strings.CutSuffix(name, "}")
-		if !closed || !isParameterName(name) || seen[name] {
+		if !closed || !identifier.MatchString(name) || seen[name] {
 			panic(fmt.Sprintf("routing: the broadcast channel %s has an invalid or repeated parameter %s", pattern, part))
 		}
 		seen[name] = true
 	}
 
 	c.routes = append(c.routes, channelRoute{kind: kind, pattern: pattern, parts: parts, authorize: authorize})
-}
-
-func isParameterName(name string) bool {
-	return name != "" && !strings.ContainsFunc(name, func(r rune) bool {
-		return !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '_')
-	})
 }
 
 // Authorize answers a browser's request to subscribe to a channel, which
