@@ -82,15 +82,6 @@ func (b *Builder[T]) findBy(ctx context.Context, f field, text string) (T, error
 	return b.Where(f.Column, "=", key).First(ctx)
 }
 
-// RouteKey returns the value of the model's route key, which a URL to the
-// model's page holds, such as its slug when the model has a RouteKeyName
-// method that names the slug column:
-//
-//	return web.RedirectRoute("posts.show", "post", model.RouteKey(&post))
-func RouteKey[T any](m *T) any {
-	return schemaOf[T]().routeKey().Value(reflect.ValueOf(m).Elem()).Interface()
-}
-
 // routeKey returns the field that a route parameter finds the model by.
 func (s *schema) routeKey() field {
 	if s.routeColumn == "" {

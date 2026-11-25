@@ -492,10 +492,10 @@ A blog may link to its posts by slug, such as `/blog/hello-world`, rather than b
 func (Post) RouteKeyName() string { return "slug" }
 ```
 
-To link to the post, pass `model.RouteKey`, which returns the value of the column that `RouteKeyName` names, or the ID for a model without the method:
+To link to the post, pass the post itself. The URL holds the column that `RouteKeyName` names, or the ID for a model without the method:
 
 ```go
-return web.RedirectRoute("posts.show", "post", model.RouteKey(&post)) // /posts/hello-world
+return web.RedirectRoute("posts.show", "post", &post) // /posts/hello-world
 ```
 
 Sometimes only one route finds the model by another column, such as a public blog page that finds posts by slug while the admin pages keep using the ID. Name the column after a colon in the route's path, and `model.FromRoute` finds the model by that column automatically:

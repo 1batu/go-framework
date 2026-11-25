@@ -49,12 +49,6 @@ func TestFromRouteFindsTheModelByItsRouteKey(t *testing.T) {
 		if _, err := model.FromRoute[SluggedPost](request{ctx, map[string]string{"post": "1"}}, "post"); !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("FromRoute by an ID of a slugged post returned %v, want not found", err)
 		}
-		if key := model.RouteKey(&bySlug); key != "hello" {
-			t.Errorf("RouteKey returned %v, want hello", key)
-		}
-		if key := model.RouteKey(&byID); key != int64(1) {
-			t.Errorf("RouteKey of a post without RouteKeyName returned %#v, want its ID", key)
-		}
 
 		// FromRouteBy picks another column for one route, and parses the
 		// parameter to the column's type.
