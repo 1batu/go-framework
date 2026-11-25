@@ -39,6 +39,9 @@ func OnQueue(name string) *PendingStart { return new(PendingStart).OnQueue(name)
 // Delay starts a run that first advances after d.
 func Delay(d time.Duration) *PendingStart { return new(PendingStart).Delay(d) }
 
+// DelayUntil starts a run that first advances at t.
+func DelayUntil(t time.Time) *PendingStart { return new(PendingStart).DelayUntil(t) }
+
 // Attribute starts a run with a label, as [PendingStart.Attribute] does.
 func Attribute(name, value string) *PendingStart { return new(PendingStart).Attribute(name, value) }
 

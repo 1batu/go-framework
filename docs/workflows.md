@@ -362,6 +362,12 @@ id, err := workflow.OnConnection("redis").
 	Start(r, workflows.OnboardUser{UserID: user.ID})
 ```
 
+To start the run at a set time, such as when a team's trial ends, use `DelayUntil`:
+
+```go
+id, err := workflow.DelayUntil(team.TrialEndsAt).Start(r, workflows.ConvertTrial{TeamID: team.ID})
+```
+
 A run started inside `db.Transaction` waits for the transaction to commit, and doesn't start at all if it rolls back, as [dispatching a job](queues.md#jobs-and-database-transactions) does. Laravel also keeps the request's [context values](context.md), such as the active tenant, and restores them on every advance of the run.
 
 <a name="starting-a-run-once"></a>

@@ -517,6 +517,14 @@ func TestADelayedStartWaitsForRecover(t *testing.T) {
 	if info.Status != workflow.Pending {
 		t.Fatalf("the delayed run is %s, want pending", info.Status)
 	}
+	trialEnds := client.Now().Add(48 * time.Hour)
+	later, err := workflow.DelayUntil(trialEnds).Start(ctx, signupFlow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _, _ := workflow.Find(ctx, later); !info.WakeAt.Equal(trialEnds) {
+		t.Errorf("the run delayed until %s wakes at %s", trialEnds, info.WakeAt)
+	}
 	client.Command("workflow:recover").AssertSuccessful().AssertOutputContains("No overdue workflow runs found.")
 
 	client.Travel(time.Hour + time.Second)
