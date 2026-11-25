@@ -174,35 +174,14 @@ func (b *Builder[T]) ForPage(page, perPage int) *Builder[T] {
 // highest to lowest, as ChunkByID does.
 func (b *Builder[T]) ChunkByIDDesc(ctx context.Context, size int) iter.Seq2[[]T, error] {
 	ctx = b.context(ctx)
-	return func(yield func([]T, error) bool) {
-		for models, err := range b.query.ChunkByIDDescFunc(ctx, size, b.schema.key.Column, b.get) {
-			if err == nil {
-				err = b.loadAll(ctx, models)
-			}
-			if !yield(models, err) || err != nil {
-				return
-			}
-		}
-	}
+
+	return b.loaded(ctx, b.query.ChunkByIDDescFunc(ctx, size, b.schema.key.Column, b.get))
 }
 
 // LazyByIDDesc reads the models a page at a time, as ChunkByIDDesc does,
 // and yields them one at a time.
 func (b *Builder[T]) LazyByIDDesc(ctx context.Context, size int) iter.Seq2[T, error] {
-	return func(yield func(T, error) bool) {
-		for models, err := range b.ChunkByIDDesc(ctx, size) {
-			if err != nil {
-				var zero T
-				yield(zero, err)
-				return
-			}
-			for _, m := range models {
-				if !yield(m, nil) {
-					return
-				}
-			}
-		}
-	}
+	return oneByOne(b.ChunkByIDDesc(ctx, size))
 }
 
 // Cursor runs one query and yields its models one at a time as the

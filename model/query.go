@@ -645,8 +645,21 @@ func (b *Builder[T]) Chunk(ctx context.Context, size int) iter.Seq2[[]T, error] 
 // Each page loads the relationships that With names.
 func (b *Builder[T]) ChunkByID(ctx context.Context, size int) iter.Seq2[[]T, error] {
 	ctx = b.context(ctx)
+
+	return b.loaded(ctx, b.query.ChunkByIDFunc(ctx, size, b.schema.key.Column, b.get))
+}
+
+// LazyByID reads the models a page at a time, as ChunkByID does, and
+// yields them one at a time.
+func (b *Builder[T]) LazyByID(ctx context.Context, size int) iter.Seq2[T, error] {
+	return oneByOne(b.ChunkByID(ctx, size))
+}
+
+// loaded yields each page of pages with the relationships that With names
+// loaded into it.
+func (b *Builder[T]) loaded(ctx context.Context, pages iter.Seq2[[]T, error]) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
-		for models, err := range b.query.ChunkByIDFunc(ctx, size, b.schema.key.Column, b.get) {
+		for models, err := range pages {
 			if err == nil {
 				err = b.loadAll(ctx, models)
 			}
@@ -657,11 +670,10 @@ func (b *Builder[T]) ChunkByID(ctx context.Context, size int) iter.Seq2[[]T, err
 	}
 }
 
-// LazyByID reads the models a page at a time, as ChunkByID does, and
-// yields them one at a time.
-func (b *Builder[T]) LazyByID(ctx context.Context, size int) iter.Seq2[T, error] {
+// oneByOne yields the models of each page of pages, one at a time.
+func oneByOne[T any](pages iter.Seq2[[]T, error]) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		for models, err := range b.ChunkByID(ctx, size) {
+		for models, err := range pages {
 			if err != nil {
 				var zero T
 				yield(zero, err)
