@@ -266,7 +266,7 @@ func TestTheNotificationFakeRecordsTexts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sent.AssertSentToWhere(customer{Phone: "+15555550123"}, func(shipped notificationtest.Sent[orderShipped]) bool {
+	sent.AssertSentTo(customer{Phone: "+15555550123"}, func(shipped notificationtest.Sent[orderShipped]) bool {
 		text, ok := notificationtest.Message[sms.Text](shipped)
 		return ok && text.Body == "Order #42 has shipped."
 	})

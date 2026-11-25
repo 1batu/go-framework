@@ -91,7 +91,7 @@ func TestTheFakeRecordsWhatAHandlerSent(t *testing.T) {
 
 	notifications.AssertSent[invoicePaid]()
 	notifications.AssertSentTo[invoicePaid](&user{ID: 1, Email: "taylor@laravel.com"})
-	notifications.AssertSentToWhere(users["1"], func(sent notificationtest.Sent[invoicePaid]) bool {
+	notifications.AssertSentTo(users["1"], func(sent notificationtest.Sent[invoicePaid]) bool {
 		message, ok := sent.Mail.Mailable.(mail.Message)
 
 		return sent.Notification.Invoice == 7 && sent.Mail.Subject == "Invoice #7 is paid" && ok && message.Text == "Thanks."
@@ -124,9 +124,11 @@ func TestFailingAssertionsListWhatWasSent(t *testing.T) {
 	notifications.AssertSentTimes[invoicePaid](2)
 	notifications.AssertSent[invoiceOverdue]()
 	notifications.AssertNothingSent()
+	notifications.AssertSent(func(sent notificationtest.Sent[invoicePaid]) bool { return sent.Queued })
+	notifications.AssertSentTo(users["1"], func(sent notificationtest.Sent[invoicePaid]) bool { return sent.Notification.Invoice == 8 })
 
-	if len(failing.failures) != 5 {
-		t.Fatalf("%d assertions failed, want 5: %q", len(failing.failures), failing.failures)
+	if len(failing.failures) != 7 {
+		t.Fatalf("%d assertions failed, want 7: %q", len(failing.failures), failing.failures)
 	}
 	for _, failure := range failing.failures {
 		if !strings.Contains(failure, `notificationtest_test.invoicePaid by mail to taylor@laravel.com: "Invoice #7 is paid"`) {

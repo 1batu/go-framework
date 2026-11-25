@@ -94,7 +94,7 @@ func Message[M, T any](sent Sent[T]) (M, bool) {
 	return zero, false
 }
 
-// SentOf returns each notification of type T, one for each notifiable that
+// Sent returns each notification of type T, one for each notifiable that
 // received it, in order.
 func (f *Fake) Sent[T any]() []Sent[T] {
 	var sent []Sent[T]
@@ -107,48 +107,58 @@ func (f *Fake) Sent[T any]() []Sent[T] {
 	return sent
 }
 
-// AssertSent checks that a notification of type T was sent at least once.
-func (f *Fake) AssertSent[T any]() {
-	f.t.Helper()
-
-	if len(f.Sent[T]()) == 0 {
-		f.fail("no %s was sent", typeName[T]())
-	}
-}
-
-// AssertSentWhere checks that a notification of type T, for one
-// notifiable, matches match.
-func (f *Fake) AssertSentWhere[T any](match func(sent Sent[T]) bool) {
+// AssertSent checks that a notification of type T was sent at least once,
+// to one notifiable that every match, when there are any, accepts:
+//
+//	fake.AssertSent[notifications.InvoicePaid]()
+//	fake.AssertSent(func(sent notificationtest.Sent[notifications.InvoicePaid]) bool { return sent.Queued })
+func (f *Fake) AssertSent[T any](match ...func(sent Sent[T]) bool) {
 	f.t.Helper()
 
 	for _, sent := range f.Sent[T]() {
-		if match(sent) {
+		if matches(sent, match) {
 			return
 		}
 	}
-	f.fail("no matching %s was sent", typeName[T]())
+	if len(match) > 0 {
+		f.fail("no matching %s was sent", typeName[T]())
+		return
+	}
+	f.fail("no %s was sent", typeName[T]())
 }
 
 // AssertSentTo checks that a notification of type T was sent to
-// notifiable. Notifiables are told apart by their address and routes, so
-// the test's own copy of a user matches the one the handler loaded.
-func (f *Fake) AssertSentTo[T any](notifiable any) {
-	f.t.Helper()
-
-	f.AssertSentToWhere(notifiable, func(Sent[T]) bool { return true })
-}
-
-// AssertSentToWhere checks that a notification of type T, sent to
-// notifiable, matches match.
-func (f *Fake) AssertSentToWhere[T any](notifiable any, match func(sent Sent[T]) bool) {
+// notifiable, and that every match, when there are any, accepts it.
+// Notifiables are told apart by their address and routes, so the test's
+// own copy of a user matches the one the handler loaded:
+//
+//	fake.AssertSentTo[notifications.InvoicePaid](customer)
+//	fake.AssertSentTo(customer, func(sent notificationtest.Sent[notifications.InvoicePaid]) bool {
+//		return sent.Mail.Subject == "Invoice #1 is paid"
+//	})
+func (f *Fake) AssertSentTo[T any](notifiable any, match ...func(sent Sent[T]) bool) {
 	f.t.Helper()
 
 	for _, sent := range f.Sent[T]() {
-		if sent.To(notifiable) && match(sent) {
+		if sent.To(notifiable) && matches(sent, match) {
 			return
 		}
 	}
-	f.fail("no matching %s was sent to the %T", typeName[T](), notifiable)
+	if len(match) > 0 {
+		f.fail("no matching %s was sent to the %T", typeName[T](), notifiable)
+		return
+	}
+	f.fail("no %s was sent to the %T", typeName[T](), notifiable)
+}
+
+func matches[T any](sent Sent[T], match []func(Sent[T]) bool) bool {
+	for _, m := range match {
+		if !m(sent) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // AssertNotSentTo checks that no notification of type T was sent to

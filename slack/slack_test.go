@@ -285,7 +285,7 @@ func TestTheFakesRecordSlackMessages(t *testing.T) {
 	if err := notification.Send(client.Context(), deployed{slack.Message{Text: "forge was deployed"}}, ops); err != nil {
 		t.Fatal(err)
 	}
-	notifications.AssertSentToWhere(ops, func(sent notificationtest.Sent[deployed]) bool {
+	notifications.AssertSentTo(ops, func(sent notificationtest.Sent[deployed]) bool {
 		message, ok := notificationtest.Message[slack.Message](sent)
 		return ok && strings.Contains(string(message.Text), "was deployed")
 	})
