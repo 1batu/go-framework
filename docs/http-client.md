@@ -394,45 +394,72 @@ When a handler returns `web.Fail(err)`, Laravel [reports](errors.md) the error a
 httpclient: the request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
 ```
 
-<a name="concurrent-requests"></a>
-## Concurrent requests
-
-Sometimes you need several responses that don't depend on each other, such as a repository and its latest release. Sending the requests one after another makes your user wait for each in turn. The client is safe to use from several goroutines, so send each request in its own goroutine:
+Some failures won't go away when you try again, such as a `404` from a webhook that someone deleted. A `*httpclient.StatusError`'s `Permanent` method reports `true` for a 4xx status other than `408`, `409`, and `429`, which mean a timeout, a conflict, and a rate limit. When a [notification channel of your own](notifications.md#writing-a-channel) returns that error, the queued notification fails at once rather than trying twice more. You may also check it yourself, such as to stop retrying a job of your own:
 
 ```go
-var repo, release *httpclient.Response
-var repoErr, releaseErr error
-var requests sync.WaitGroup
-requests.Go(func() {
-	repo, repoErr = httpclient.Get(r, "https://api.github.com/repos/laravel/framework")
-})
-requests.Go(func() {
-	release, releaseErr = httpclient.Get(r, "https://api.github.com/repos/laravel/framework/releases/latest")
-})
-requests.Wait()
-
-if err := errors.Join(repoErr, releaseErr); err != nil {
-	return web.Fail(err)
+if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Permanent() {
+	return queue.Fail(err)
 }
 ```
 
-When you send many requests, you may want to limit how many run at once, so you don't flood the API. Give each goroutine a slot in a buffered channel. In this example, at most five requests run at the same time:
+<a name="concurrent-requests"></a>
+## Concurrent requests
+
+Sometimes you need several responses that don't depend on each other, such as a repository and its latest release. Sending the requests one after another makes your user wait for each in turn. Instead, pass a function for each request to [`task.Run`](tasks.md#running-work-concurrently), which runs the functions at once and returns when they've all returned. Each function sends its request with the `ctx` it receives:
+
+```go
+package releases
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/task"
+	"github.com/laravel/go-framework/web"
+)
+
+func Show(r *web.Request) *web.Response {
+	var repo, release *httpclient.Response
+	err := task.Run(r,
+		func(ctx context.Context) (err error) {
+			repo, err = httpclient.EnsureSuccessful().Get(ctx, "https://api.github.com/repos/laravel/framework")
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			release, err = httpclient.EnsureSuccessful().Get(ctx, "https://api.github.com/repos/laravel/framework/releases/latest")
+			return err
+		},
+	)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// ...
+}
+```
+
+When one request fails, `task.Run` ends the other function's context, so a request that's still waiting stops early rather than finishing for nothing. `task.Run` then returns the failed request's error.
+
+When you send many requests, you may want to limit how many run at once, so you don't flood the API. Give each function a slot in a buffered channel. In this example, at most five requests run at the same time, and each response lands at its organization's index in `responses`:
 
 ```go
 orgs := []string{"laravel", "golang", "kubernetes"}
 responses := make([]*httpclient.Response, len(orgs))
-errs := make([]error, len(orgs))
 slots := make(chan struct{}, 5)
 
-var requests sync.WaitGroup
+requests := make([]func(ctx context.Context) error, len(orgs))
 for i, org := range orgs {
-	requests.Go(func() {
+	requests[i] = func(ctx context.Context) (err error) {
 		slots <- struct{}{}
 		defer func() { <-slots }()
-		responses[i], errs[i] = httpclient.URLParameters("org", org).Get(r, "https://api.github.com/orgs/{org}")
-	})
+
+		responses[i], err = httpclient.URLParameters("org", org).Get(ctx, "https://api.github.com/orgs/{org}")
+		return err
+	}
 }
-requests.Wait()
+if err := task.Run(r, requests...); err != nil {
+	return web.Fail(err)
+}
 ```
 
 <a name="streaming-responses"></a>
@@ -474,13 +501,34 @@ func Invoice(r *web.Request) *web.Response {
 <a name="server-sent-events"></a>
 ### Server-sent events
 
-Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). `httpclient.Events` reads the events from a body and gives you each event once it's complete. Each event holds its `Data`, and its `JSON` method decodes the data. For example, this handler reads a reply from OpenAI. Your services read the API key from `OPENAI_API_KEY`:
+Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events), so a chat page can show each word as the model writes it. `httpclient.Events` reads the events from a body and gives you each event once it's complete. Each event holds its `Data`, and its `JSON` method decodes the data.
+
+For example, this handler asks OpenAI for a haiku and passes each piece of the reply on to the browser as it arrives, as an [event stream](responses.md#event-streams) of its own. Your services read the API key from `OPENAI_API_KEY`. The handler returns before the events are sent, so the function it gives `web.Events` closes OpenAI's body once the reply is done:
 
 ```go
-func Chat(r *web.Request) *web.Response {
+package chat
+
+import (
+	"net/http"
+
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/web"
+
+	"app/services"
+)
+
+type completionChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+	} `json:"choices"`
+}
+
+func Show(r *web.Request) *web.Response {
 	res, err := httpclient.Token(services.From(r).OpenAIKey).
 		JSON(map[string]any{
-			"model":    "gpt-4o-mini",
+			"model":    "gpt-6.2-sol",
 			"stream":   true,
 			"messages": []map[string]string{{"role": "user", "content": "Write a haiku about Go."}},
 		}).
@@ -489,29 +537,23 @@ func Chat(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	defer res.Body.Close()
 
-	var reply strings.Builder
-	for event, err := range httpclient.Events(res.Body) {
-		if err != nil {
-			return web.Fail(err)
-		}
-		if event.Data == "[DONE]" {
-			break
-		}
-		var delta struct {
-			Choices []struct {
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if err := event.JSON(&delta); err == nil && len(delta.Choices) > 0 {
-			reply.WriteString(delta.Choices[0].Delta.Content)
-		}
-	}
+	return web.Events(func(yield func(web.Event) bool) {
+		defer res.Body.Close()
 
-	return web.Text(reply.String())
+		for event, err := range httpclient.Events(res.Body) {
+			if err != nil || event.Data == "[DONE]" {
+				return
+			}
+			var chunk completionChunk
+			if event.JSON(&chunk) != nil || len(chunk.Choices) == 0 {
+				continue
+			}
+			if !yield(web.Event{Data: chunk.Choices[0].Delta.Content}) {
+				return
+			}
+		}
+	})
 }
 ```
 
@@ -687,7 +729,7 @@ api := httpclienttest.New(client).Respond("api.example.com/*", httpclienttest.An
 <a name="faking-streamed-responses"></a>
 ### Faking streamed responses
 
-A fake answers `Stream` as it answers other requests, by sending the whole body at once. To fake a stream of server-sent events, give the response a body in the event stream format. For example, this test fakes OpenAI's reply for the [chat handler](#server-sent-events):
+A fake answers `Stream` as it answers other requests, by sending the whole body at once. To fake a stream of server-sent events, give the response a body in the event stream format. For example, this test fakes OpenAI's reply for the [chat handler](#server-sent-events). The handler sends each piece of the reply to the browser as an event of its own, so the test looks for each event's `data:` line:
 
 ```go
 client := tests.New(t)
@@ -697,7 +739,7 @@ httpclienttest.New(client).Respond("api.openai.com/*", httpclienttest.Text(
 		"data: [DONE]\n\n",
 ).WithHeader("Content-Type", "text/event-stream"))
 
-client.Get("/chat").AssertOK().AssertSee("Hello!")
+client.Get("/chat").AssertOK().AssertSee("data: Hel").AssertSee("data: lo!")
 ```
 
 To test a stream that stalls or breaks part way, send the request to a server your test starts, and allow it as a [stray request](#stray-requests).

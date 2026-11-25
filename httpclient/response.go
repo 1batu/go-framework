@@ -118,6 +118,17 @@ func (e *StatusError) Error() string {
 	return message
 }
 
+// Permanent reports whether sending the request again can't succeed: a 4xx
+// status other than 408, 409, and 429, which mean a timeout, a conflict,
+// and a rate limit. A queued email, text message, or notification whose
+// sending fails with it isn't tried again, such as a custom channel's post
+// to a webhook that no longer exists.
+func (e *StatusError) Permanent() bool {
+	status := e.Response.Status
+
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusConflict && status != http.StatusTooManyRequests
+}
+
 // A DecodeError is the error of a response whose body isn't JSON that fits
 // the value it was decoded into.
 type DecodeError struct {

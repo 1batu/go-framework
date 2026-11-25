@@ -320,26 +320,26 @@ On Unix, signals, `Stop`, timeouts, and the end of the context also reach the pr
 <a name="concurrent-processes"></a>
 ## Concurrent processes
 
-Sometimes you have several processes that don't depend on each other, such as two import scripts. The runner is safe to use from several goroutines, so run each process in its own goroutine and wait for all of them:
+Sometimes you have several processes that don't depend on each other, such as two import scripts. Running them one after another takes as long as both together. Instead, pass a function for each process to [`task.Run`](tasks.md#running-work-concurrently), which runs the functions at once and returns when they've all returned. Each function runs its process with the `ctx` it receives:
 
 ```go
 var users, posts *process.Result
-var usersErr, postsErr error
-var imports sync.WaitGroup
-imports.Go(func() {
-	users, usersErr = process.EnsureSuccessful().Run(ctx, "bash", "import-users.sh")
-})
-imports.Go(func() {
-	posts, postsErr = process.EnsureSuccessful().Run(ctx, "bash", "import-posts.sh")
-})
-imports.Wait()
-
-if err := errors.Join(usersErr, postsErr); err != nil {
+err := task.Run(ctx,
+	func(ctx context.Context) (err error) {
+		users, err = process.EnsureSuccessful().Run(ctx, "bash", "import-users.sh")
+		return err
+	},
+	func(ctx context.Context) (err error) {
+		posts, err = process.EnsureSuccessful().Run(ctx, "bash", "import-posts.sh")
+		return err
+	},
+)
+if err != nil {
 	return err
 }
 ```
 
-If you'd rather stop the other processes when one fails, run them with a context that you cancel when a process returns an error.
+When one process fails, `task.Run` ends the other function's context, so Laravel kills the other process rather than letting it run for nothing. `task.Run` then returns the failed process's error.
 
 <a name="logging"></a>
 ## Logging

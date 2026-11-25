@@ -181,6 +181,31 @@ func TestStatusesAreResponsesUnlessEnsuredSuccessful(t *testing.T) {
 	}
 }
 
+func TestStatusErrorsSayWhetherSendingAgainCanSucceed(t *testing.T) {
+	for status, permanent := range map[int]bool{
+		http.StatusBadRequest:          true,
+		http.StatusNotFound:            true,
+		http.StatusGone:                true,
+		http.StatusUnprocessableEntity: true,
+		http.StatusRequestTimeout:      false,
+		http.StatusConflict:            false,
+		http.StatusTooManyRequests:     false,
+		http.StatusInternalServerError: false,
+		http.StatusServiceUnavailable:  false,
+	} {
+		err := (&httpclient.Response{Status: status, URL: &url.URL{Scheme: "https", Host: "discord.com"}}).EnsureSuccessful()
+
+		// A queued delivery stops retrying on an error with this method.
+		refused, ok := errors.AsType[interface {
+			error
+			Permanent() bool
+		}](err)
+		if got := ok && refused.Permanent(); got != permanent {
+			t.Errorf("a %d response is permanent = %v, want %v", status, got, permanent)
+		}
+	}
+}
+
 func TestJSONFailuresNameTheBody(t *testing.T) {
 	res := &httpclient.Response{Status: 200, Body: []byte("<html>"), URL: &url.URL{Scheme: "https", Host: "example.com", RawQuery: "key=secret"}}
 	var user struct{ Login string }
