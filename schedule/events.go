@@ -42,7 +42,8 @@ type Result struct {
 	Err error
 	// Duration is how long the Before hooks and the task took.
 	Duration time.Duration
-	// Output is the file that the task's output went to, or "".
+	// Output is the path of the file that the task's output went to, with
+	// a relative path joined to the application's base path, or "".
 	Output string
 }
 

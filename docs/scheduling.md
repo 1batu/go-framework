@@ -296,6 +296,24 @@ s.Command("emails:send").Daily().
 
 Here, `notifications.TaskFailed` and `admin` stand for a notification and a notifiable of your own. Hooks run in the order you add them, and a hook that fails doesn't stop the hooks after it.
 
+When a task sends its output to a file with `SendOutputTo` or `AppendOutputTo`, `result.Output` holds the file's path, joined to your application's base directory, so a hook may read the file. For example, this hook copies a report's output to [file storage](filesystem.md), streaming the file rather than reading it into memory:
+
+```go
+s.Command("reports:generate").Daily().
+	SendOutputTo("storage/logs/report.log").
+	OnSuccess(func(ctx context.Context, result schedule.Result) error {
+		output, err := os.Open(result.Output)
+		if err != nil {
+			return err
+		}
+		defer output.Close()
+
+		return storage.Use("s3").WriteStream(ctx, "logs/report.log", output)
+	})
+```
+
+To attach the output to an email instead, pass the path to [`mail.AttachFile`](mail.md#attachments). `result.Succeeded()` reports whether the task finished cleanly, for an `After` hook that handles both outcomes.
+
 <a name="events"></a>
 ## Events
 
