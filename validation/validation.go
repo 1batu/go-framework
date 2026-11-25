@@ -199,33 +199,22 @@ type Validator struct {
 // checks its fields with those rules too, and its Labels and Messages
 // methods apply to them. Its rules name its fields, and [Field.Other] reads
 // fields of the same struct. A struct behind a pointer is checked only when
-// the input sends it. The zero Validator checks only that the input fits
-// in.Type, as the request's Bind method does, so it leaves these rules out.
+// the input sends it.
 //
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
-	run := &run{
-		rules:    map[string][]group{},
-		labels:   Labels{},
-		messages: Messages{},
-		data:     withFiles(in),
-		root:     in.Type,
-		counts:   map[string]map[string]int{},
-	}
+	run := newRun(in)
 	for pattern, rules := range v.Rules {
 		run.rules[pattern] = []group{{rules: rules}}
 	}
-	if in.Type != nil && (v.Rules != nil || v.Labels != nil || v.Messages != nil) {
+	if in.Type != nil {
 		run.gather(in.Type, "", nil, false, map[reflect.Type]int{})
 	}
 	maps.Copy(run.labels, v.Labels)
 	maps.Copy(run.messages, v.Messages)
 
-	failed := map[string][]string{}
-	for path, failure := range in.Invalid {
-		failed[path] = []string{run.message(run.field(path), &failure)}
-	}
+	failed := run.mismatches(in)
 
 	for _, pattern := range slices.Sorted(maps.Keys(run.rules)) {
 		place, ok := walk(in.Type, pattern)
@@ -254,6 +243,37 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	}
 
 	return run.ordered(failed), nil
+}
+
+// Mismatches returns the fields of in whose values don't fit in.Type, as
+// in.Invalid holds them, in the order of the struct's fields, with their
+// messages. It runs no rules, as the request's Bind method does.
+func (in Input) Mismatches() Errors {
+	run := newRun(in)
+
+	return run.ordered(run.mismatches(in))
+}
+
+// newRun returns a run over in with no rules yet.
+func newRun(in Input) *run {
+	return &run{
+		rules:    map[string][]group{},
+		labels:   Labels{},
+		messages: Messages{},
+		data:     withFiles(in),
+		root:     in.Type,
+		counts:   map[string]map[string]int{},
+	}
+}
+
+// mismatches returns the message of each value in in.Invalid, by path.
+func (r *run) mismatches(in Input) map[string][]string {
+	failed := map[string][]string{}
+	for path, failure := range in.Invalid {
+		failed[path] = []string{r.message(r.field(path), &failure)}
+	}
+
+	return failed
 }
 
 // run is one call to Validate.

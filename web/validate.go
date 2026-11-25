@@ -172,7 +172,7 @@ func Invalid(field, message string) *Response {
 
 // check binds the input into dst and runs the validator that validator
 // returns once the input is bound, and reports every problem as one
-// InputError.
+// InputError. A nil validator checks only that the input fits dst.
 func (r *Request) check(bag string, dst any, validator func() (validation.Validator, error)) error {
 	if err := r.ParseInput(); err != nil {
 		return err
@@ -186,10 +186,6 @@ func (r *Request) check(bag string, dst any, validator func() (validation.Valida
 	in := r.state.input
 	b := binder{files: in.files, failed: map[string]validation.Failure{}}
 	b.decode(target.Elem(), in.data, "")
-	v, err := validator()
-	if err != nil {
-		return err
-	}
 
 	files := make(map[string][]validation.File, len(in.files))
 	for path, uploads := range in.files {
@@ -198,14 +194,18 @@ func (r *Request) check(bag string, dst any, validator func() (validation.Valida
 		}
 	}
 
-	failed, err := v.Validate(r.Context(), validation.Input{
-		Data:    in.data,
-		Files:   files,
-		Type:    target.Elem().Type(),
-		Invalid: b.failed,
-	})
-	if err != nil {
-		return err
+	input := validation.Input{Data: in.data, Files: files, Type: target.Elem().Type(), Invalid: b.failed}
+	var failed validation.Errors
+	if validator == nil {
+		failed = input.Mismatches()
+	} else {
+		v, err := validator()
+		if err != nil {
+			return err
+		}
+		if failed, err = v.Validate(r.Context(), input); err != nil {
+			return err
+		}
 	}
 	if len(failed) == 0 {
 		return nil
