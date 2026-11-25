@@ -691,6 +691,18 @@ popular, err := model.Query[models.User]().
 
 The operator may be `=`, `<>`, `<`, `<=`, `>`, or `>=`. If zero meets the comparison, as in `HasCount("posts", "<", 3)`, the query also keeps the users who have no posts at all.
 
+A leaderboard also lists its most prolific authors first. `OrderByCountDesc` sorts the models by how many related models each one has, and `OrderByCount` sorts fewest first. A user without posts counts as zero. This query retrieves the ten users with the most posts, and sorts users with the same count by name:
+
+```go
+busiest, err := model.Query[models.User]().
+	OrderByCountDesc("posts").
+	OrderBy("name").
+	Limit(10).
+	Get(r)
+```
+
+A [filtered relationship](#filtered-relationships) counts only the rows its scope keeps, so `OrderByCountDesc("published_posts")` ranks users by their published posts.
+
 <a name="creating-related-models"></a>
 ## Creating related models
 

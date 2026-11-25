@@ -1573,3 +1573,90 @@ func TestJoinRowTimestampsAreSetWhenTheJoinRowDeclaresThem(t *testing.T) {
 		}
 	})
 }
+
+type Section struct {
+	ID       int64
+	ParentID *int64
+	Name     string
+
+	Children []Section `model:"has_many,foreign_key=parent_id"`
+}
+
+func (Section) TableName() string { return "modeltest_sections" }
+
+func TestOrderBySortsByASubqueryOrARelationshipCount(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		users, err := model.Query[User]().OrderByCountDesc("articles").OrderBy("name").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Taylor", "Abigail", "Nuno"}, titlesOf(users, userName)); diff != "" {
+			t.Errorf("users by articles, most first (-want +got):\n%s", diff)
+		}
+		articles, err := model.Query[Article]().OrderByCount("tags").Limit(2).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Second", "Guest"}, titlesOf(articles, articleTitle)); diff != "" {
+			t.Errorf("the two articles with the fewest tags (-want +got):\n%s", diff)
+		}
+		popular, err := model.Query[User]().OrderByCountDesc("popular_articles").OrderByDesc("name").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Taylor", "Nuno", "Abigail"}, titlesOf(popular, userName)); diff != "" {
+			t.Errorf("users by popular articles, which the scope counts (-want +got):\n%s", diff)
+		}
+
+		topVotes := db.Table("modeltest_articles").SelectRaw("max(votes)").WhereColumn("modeltest_articles.user_id", "=", "modeltest_users.id")
+		writers := model.Query[User]().Has("articles")
+		for _, order := range []struct {
+			query *model.Builder[User]
+			want  []string
+		}{
+			{writers.OrderBySub(topVotes), []string{"Abigail", "Taylor"}},
+			{writers.OrderBySubDesc(topVotes), []string{"Taylor", "Abigail"}},
+		} {
+			users, err := order.query.Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(order.want, titlesOf(users, userName)); diff != "" {
+				t.Errorf("writers by their top article's votes (-want +got):\n%s", diff)
+			}
+		}
+
+		// A section's children are sections too, in the same table.
+		for _, statement := range []string{"drop table if exists modeltest_sections", "create table modeltest_sections (id bigint primary key, parent_id bigint null, name varchar(255) not null)"} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		books, music := int64(1), int64(2)
+		for _, c := range []Section{{ID: books, Name: "Books"}, {ID: music, Name: "Music"}, {ID: 3, ParentID: &music, Name: "Jazz"}, {ID: 4, ParentID: &music, Name: "Rock"}, {ID: 5, ParentID: &books, Name: "Poetry"}} {
+			if err := model.Create(ctx, &c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sections, err := model.Query[Section]().OrderByCountDesc("children").OrderBy("name").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Music", "Books", "Jazz", "Poetry", "Rock"}, titlesOf(sections, func(c Section) string { return c.Name })); diff != "" {
+			t.Errorf("sections by children, most first (-want +got):\n%s", diff)
+		}
+	})
+}
+
+// titlesOf returns each model's name, in the order of models.
+func titlesOf[M any](models []M, name func(M) string) []string {
+	out := make([]string, len(models))
+	for i, m := range models {
+		out[i] = name(m)
+	}
+
+	return out
+}

@@ -365,6 +365,16 @@ To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sor
 posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r)
 ```
 
+Sometimes the order depends on another table's rows, such as listing users by when they last logged in. Pass `OrderBySub` a [`db.Table` query](queries.md) that reads one value for each model, and compare the subquery's column with the model's table to tie the two together. `OrderBySubDesc` sorts largest first:
+
+```go
+lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+
+users, err := model.Query[models.User]().OrderBySubDesc(lastLogin).Get(r)
+```
+
+To sort by how many related models each model has, such as the users with the most posts, check out [ordering by a relationship count](model-relationships.md#filtering-by-the-number-of-related-models).
+
 To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query with `Paginate` in place of `Get`.
 
 <a name="scopes"></a>
