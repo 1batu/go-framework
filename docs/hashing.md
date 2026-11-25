@@ -86,9 +86,9 @@ A handler passes `r`. A [seeder](seeding.md), a [command](console.md), or a [que
 <a name="password-length"></a>
 #### Password length
 
-Bcrypt uses only the first 72 bytes of a password, so `Make` refuses a longer one with `hash.ErrTooLong`, which responds with a `422` error page rather than sending the user back to the form. Give your password fields the `hash.Password` rule, as the sign-up form above does. A long password then fails validation instead, and the user sees "The password field must not be greater than 72 bytes." on the password field.
+Bcrypt uses only the first 72 bytes of a password, so `Make` rejects longer passwords with `hash.ErrTooLong`, which responds with a `422` error page rather than sending the user back to the form. Give your password fields the `hash.Password` rule, as the sign-up form above does. A long password then fails validation instead, and the user sees "The password field must not be greater than 72 bytes." on the password field.
 
-`rule.Max(72)` isn't enough, because it counts characters, and a character outside ASCII takes more than one byte. For example, a passphrase of 25 Japanese characters passes `rule.Max(72)`, but it takes 75 bytes.
+`rule.Max(72)` isn't enough because it counts characters, and non-ASCII characters take more than one byte. For example, a passphrase of 25 Japanese characters passes `rule.Max(72)` even though it encodes to 75 bytes.
 
 <a name="storing-hashes"></a>
 ### Storing hashes
