@@ -365,23 +365,12 @@ func (q *Query) where(boolean, column, operator string, value any) *Query {
 	}
 
 	return q.add(boolean, func(conn *DB) (Expr, error) {
-		d := conn.dialect
-		left, bind, err := d.compared(column, value)
+		left, bind, err := conn.dialect.compared(column, value)
 		if err != nil {
 			return Expr{}, err
 		}
-		if value == nil {
-			switch op {
-			case "=":
-				return Expr{SQL: left + " is null"}, nil
-			case "<>", "!=":
-				return Expr{SQL: left + " is not null"}, nil
-			}
-		}
 
-		operand, err := conn.operand(bind(value))
-
-		return Expr{SQL: left + " " + op + " " + operand.SQL, Args: operand.Args}, err
+		return comparison(conn, Expr{SQL: left}, op, bind(value))
 	})
 }
 
