@@ -206,29 +206,29 @@ type Validator struct {
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
-	data := withFiles(in)
-	p := plan{rules: map[string][]group{}, labels: Labels{}, messages: Messages{}, data: data}
+	run := &run{
+		rules:    map[string][]group{},
+		labels:   Labels{},
+		messages: Messages{},
+		data:     withFiles(in),
+		root:     in.Type,
+		counts:   map[string]map[string]int{},
+	}
 	for pattern, rules := range v.Rules {
-		p.rules[pattern] = []group{{rules: rules}}
+		run.rules[pattern] = []group{{rules: rules}}
 	}
 	if in.Type != nil && (v.Rules != nil || v.Labels != nil || v.Messages != nil) {
-		p.gather(in.Type, "", nil, false, map[reflect.Type]int{})
+		run.gather(in.Type, "", nil, false, map[reflect.Type]int{})
 	}
-	maps.Copy(p.labels, v.Labels)
-	maps.Copy(p.messages, v.Messages)
+	maps.Copy(run.labels, v.Labels)
+	maps.Copy(run.messages, v.Messages)
 
-	run := &run{
-		validator: Validator{Messages: p.messages, Labels: p.labels},
-		data:      data,
-		root:      in.Type,
-		counts:    map[string]map[string]int{},
-	}
 	failed := map[string][]string{}
 	for path, failure := range in.Invalid {
 		failed[path] = []string{run.message(run.field(path), &failure)}
 	}
 
-	for _, pattern := range slices.Sorted(maps.Keys(p.rules)) {
+	for _, pattern := range slices.Sorted(maps.Keys(run.rules)) {
 		place, ok := walk(in.Type, pattern)
 		if !ok {
 			panic(fmt.Sprintf("validation: the rules name %q, which isn't a field of %s: rule keys are the fields' json names", pattern, in.Type))
@@ -240,7 +240,7 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 			}
 
 			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: place.typ, run: run}
-			messages, err := run.check(ctx, field, p.rules[pattern])
+			messages, err := run.check(ctx, field, run.rules[pattern])
 			if err != nil {
 				return nil, err
 			}
@@ -257,15 +257,18 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	return run.ordered(failed), nil
 }
 
-// A plan is every rule that one call to Validate runs: the form's own, and
-// those of the structs inside it, with their labels and messages.
-type plan struct {
+// run is one call to Validate.
+type run struct {
+	// rules are every rule the call runs, by pattern: the form's own, and
+	// those of the structs inside it.
 	rules    map[string][]group
 	labels   Labels
 	messages Messages
-	// data is the input, which decides how deep a struct that holds its
-	// own type, such as a tree's node, is followed.
-	data map[string]any
+	data     map[string]any
+	root     reflect.Type
+	// counts holds each pattern's values, counted the first time a rule
+	// asks whether one is repeated.
+	counts map[string]map[string]int
 }
 
 // A group is the rules that one struct's Rules method gives a pattern.
@@ -283,10 +286,10 @@ type group struct {
 var rulesType = reflect.TypeFor[interface{ Rules() Rules }]()
 
 // gather adds the rules of the structs inside t, which input fills at
-// prefix, to the plan. The form at the top keeps its own rules, labels, and
+// prefix, to the run. The form at the top keeps its own rules, labels, and
 // messages, which Validate adds, so only the structs below it are gathered.
 // seen counts the structs on the way to prefix.
-func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bool, seen map[reflect.Type]int) {
+func (r *run) gather(t reflect.Type, prefix string, optional []int, embedded bool, seen map[reflect.Type]int) {
 	depth := 0
 	if prefix != "" {
 		depth = strings.Count(prefix, ".") + 1
@@ -308,27 +311,27 @@ func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bo
 
 	switch t.Kind() {
 	case reflect.Slice, reflect.Array:
-		p.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
+		r.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
 	case reflect.Map:
 		if t.Key().Kind() == reflect.String {
-			p.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
+			r.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
 		}
 	case reflect.Struct:
 		// A struct inside itself, as a tree's node holds its children, is
 		// followed only as deep as the input sends it.
-		if seen[t] > 0 && (embedded || !p.sends(prefix)) {
+		if seen[t] > 0 && (embedded || !r.sends(prefix)) {
 			return
 		}
 		seen[t]++
 		defer func() { seen[t]-- }()
 
 		if prefix != "" && !embedded && reflect.PointerTo(t).Implements(rulesType) {
-			p.add(t, prefix, optional)
+			r.add(t, prefix, optional)
 		}
 		for i := range t.NumField() {
 			field := t.Field(i)
 			if name, ok := dot.Name(field); ok {
-				p.gather(field.Type, join(prefix, name), optional, name == "", seen)
+				r.gather(field.Type, join(prefix, name), optional, name == "", seen)
 			}
 		}
 	}
@@ -336,7 +339,7 @@ func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bo
 
 // add adds the rules, labels, and messages of the struct t, which input
 // fills at prefix.
-func (p *plan) add(t reflect.Type, prefix string, optional []int) {
+func (r *run) add(t reflect.Type, prefix string, optional []int) {
 	form := reflect.New(t).Interface()
 	rules := form.(interface{ Rules() Rules }).Rules()
 	for key, list := range rules {
@@ -344,24 +347,24 @@ func (p *plan) add(t reflect.Type, prefix string, optional []int) {
 			panic(fmt.Sprintf("validation: the rules of %s name %q, which isn't a field of it: rule keys are the fields' json names", t, key))
 		}
 		pattern := prefix + "." + key
-		p.rules[pattern] = append(p.rules[pattern], group{scope: prefix, optional: optional, rules: list})
+		r.rules[pattern] = append(r.rules[pattern], group{scope: prefix, optional: optional, rules: list})
 	}
 	if form, ok := form.(interface{ Labels() Labels }); ok {
 		for key, label := range form.Labels() {
-			p.labels[prefix+"."+key] = label
+			r.labels[prefix+"."+key] = label
 		}
 	}
 	if form, ok := form.(interface{ Messages() Messages }); ok {
 		for key, message := range form.Messages() {
 			if strings.Contains(key, ".") {
-				p.messages[prefix+"."+key] = message
+				r.messages[prefix+"."+key] = message
 				continue
 			}
 			// A rule's name alone applies to every field of the struct
 			// that a message for the field and rule doesn't replace.
 			for field := range rules {
-				if _, ok := p.messages[prefix+"."+field+"."+key]; !ok {
-					p.messages[prefix+"."+field+"."+key] = message
+				if _, ok := r.messages[prefix+"."+field+"."+key]; !ok {
+					r.messages[prefix+"."+field+"."+key] = message
 				}
 			}
 		}
@@ -370,8 +373,8 @@ func (p *plan) add(t reflect.Type, prefix string, optional []int) {
 
 // sends reports whether the input holds a value other than null at the
 // fields that pattern names.
-func (p *plan) sends(pattern string) bool {
-	return slices.ContainsFunc(expand(p.data, pattern), func(found match) bool { return found.value != nil })
+func (r *run) sends(pattern string) bool {
+	return slices.ContainsFunc(expand(r.data, pattern), func(found match) bool { return found.value != nil })
 }
 
 func join(prefix, name string) string {
@@ -380,16 +383,6 @@ func join(prefix, name string) string {
 	}
 
 	return prefix + "." + name
-}
-
-// run is one call to Validate.
-type run struct {
-	validator Validator
-	data      map[string]any
-	root      reflect.Type
-	// counts holds each pattern's values, counted the first time a rule
-	// asks whether one is repeated.
-	counts map[string]map[string]int
 }
 
 // field returns the field at a path of the input.
@@ -486,7 +479,7 @@ func isBlank(value any) bool {
 }
 
 func (r *run) message(field Field, failure *Failure) string {
-	text, ok := r.validator.Messages.find(field.Path, failure.Rule)
+	text, ok := r.messages.find(field.Path, failure.Rule)
 	if !ok {
 		text = cmp.Or(failure.Message, defaultMessage(failure.Rule, field.Kind()))
 	}

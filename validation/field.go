@@ -303,7 +303,7 @@ func sameness(value any) string {
 func (f Field) Label() string {
 	var labels Labels
 	if f.run != nil {
-		labels = f.run.validator.Labels
+		labels = f.run.labels
 	}
 
 	return labels.of(f.Path)
