@@ -100,22 +100,37 @@ func TestALimitOfOneWaitsExactlyItsSpan(t *testing.T) {
 func TestLimitsThatDontDivideTheirSpanAllowExactlyTheirMax(t *testing.T) {
 	inBubble(t, func(t *testing.T, ctx context.Context) {
 		for _, max := range []int{3, 7, 1000} {
-			if allowed, _ := burst(t, ctx, "key", rate.PerSecond(max)); allowed != max {
+			if allowed, _ := burst(t, ctx, strconv.Itoa(max), rate.PerSecond(max)); allowed != max {
 				t.Errorf("PerSecond(%d) allowed %d", max, allowed)
 			}
 		}
 	})
 }
 
-func TestKeysAndLimitsCountSeparately(t *testing.T) {
+func TestKeysCountSeparately(t *testing.T) {
 	inBubble(t, func(t *testing.T, ctx context.Context) {
 		burst(t, ctx, "taylor", rate.PerMinute(2))
 
 		if _, err := rate.Attempt(ctx, "abigail", rate.PerMinute(2)); err != nil {
 			t.Errorf("another key was refused: %v", err)
 		}
-		if _, err := rate.Attempt(ctx, "taylor", rate.PerMinute(3)); err != nil {
-			t.Errorf("the same key with another limit was refused: %v", err)
+		if _, err := rate.Attempt(ctx, "taylor", rate.PerSecond(2)); err != nil {
+			t.Errorf("the same key over another span was refused: %v", err)
+		}
+	})
+}
+
+func TestAKeyKeepsTheShareOfItsLimitItUsedWhenTheLimitChanges(t *testing.T) {
+	inBubble(t, func(t *testing.T, ctx context.Context) {
+		for range 2 {
+			if _, err := rate.Attempt(ctx, "team:42", rate.PerMinute(4)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		quota, err := rate.Check(ctx, "team:42", rate.PerMinute(2))
+		if err != nil || quota.Remaining != 1 {
+			t.Errorf("after using half of 4 a minute, %d of 2 a minute remain (%v), want 1", quota.Remaining, err)
 		}
 	})
 }
@@ -142,7 +157,7 @@ func TestCheckHitAndClearCountOnlySomeAttempts(t *testing.T) {
 			t.Errorf("after three hits Check returned %v, want a wait of 1m: the third hit is one interval past the two the limit allows", err)
 		}
 
-		if err := rate.Clear(ctx, "login", limit); err != nil {
+		if err := rate.Clear(ctx, "login"); err != nil {
 			t.Fatal(err)
 		}
 		if quota, err := rate.Check(ctx, "login", limit); quota.Remaining != 2 || err != nil {
@@ -168,8 +183,6 @@ func TestAnAttemptOverOneOfSeveralLimitsCountsAgainstNone(t *testing.T) {
 			t.Fatalf("the third attempt returned %v, want the minute's limit to refuse it", err)
 		}
 
-		// The per-second limit counted the third attempt before the
-		// per-minute limit refused it, and gave it back.
 		if quota, _ := rate.Check(ctx, "export", perSecond); quota.Remaining != 3 {
 			t.Errorf("the per-second limit has %d left, want 3", quota.Remaining)
 		}
