@@ -401,19 +401,14 @@ func decodeXML(res *http.Response, dst any) error {
 
 func (s *s3) delete(ctx context.Context, key string) error {
 	res, err := s.do(ctx, http.MethodDelete, key, nil, nil, nil, 0)
+	if errors.Is(missing("delete", key, err), fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return missingIsFine(err)
+		return err
 	}
 
 	return res.Body.Close()
-}
-
-func missingIsFine(err error) error {
-	if errors.Is(missing("delete", "", err), fs.ErrNotExist) {
-		return nil
-	}
-
-	return err
 }
 
 // copyFrom copies key from source to destination inside S3, without the

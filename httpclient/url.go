@@ -11,7 +11,12 @@ import (
 func (c *Client) resolve(rawURL string) (*url.URL, error) {
 	joined := rawURL
 	if c.baseURL != "" && !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
-		joined = strings.TrimRight(c.baseURL, "/") + "/" + strings.TrimLeft(rawURL, "/")
+		base, baseQuery, _ := strings.Cut(c.baseURL, "?")
+		path, query, _ := strings.Cut(rawURL, "?")
+		joined = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
+		if query := strings.Trim(baseQuery+"&"+query, "&"); query != "" {
+			joined += "?" + query
+		}
 	}
 	expanded, err := expand(joined, c.params)
 	if err != nil {

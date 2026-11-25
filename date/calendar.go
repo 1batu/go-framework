@@ -7,12 +7,12 @@ import (
 
 // IsPast reports whether t is before now.
 func IsPast(ctx context.Context, t time.Time) bool {
-	return t.Before(now(ctx))
+	return t.Before(Now(ctx))
 }
 
 // IsFuture reports whether t is after now.
 func IsFuture(ctx context.Context, t time.Time) bool {
-	return t.After(now(ctx))
+	return t.After(Now(ctx))
 }
 
 // IsToday reports whether t is on today's date, in t's location. Just after
@@ -35,7 +35,7 @@ func IsYesterday(ctx context.Context, t time.Time) bool {
 
 // daysFromToday returns how many dates t is after today, in t's location.
 func daysFromToday(ctx context.Context, t time.Time) int {
-	return datesBetween(now(ctx).In(t.Location()), t)
+	return datesBetween(Now(ctx).In(t.Location()), t)
 }
 
 // IsWeekend reports whether t is on a Saturday or a Sunday.

@@ -92,25 +92,7 @@ func (d Date) DaysUntil(other Date) int {
 // "2 weeks ago", "in 1 month". For a user's day, compare in their location
 // with [TodayIn] and [Date.DaysUntil] instead.
 func (d Date) ForHumans(ctx context.Context) string {
-	today := Today(ctx)
-	if d == today {
-		return "today"
-	}
-	earlier, later := d.In(time.UTC), today.In(time.UTC)
-	future := earlier.After(later)
-	if future {
-		earlier, later = later, earlier
-	}
-
-	amount, unit := calendarUnit(earlier, later)
-	if amount != 1 {
-		unit += "s"
-	}
-	if future {
-		return fmt.Sprintf("in %d %s", amount, unit)
-	}
-
-	return fmt.Sprintf("%d %s ago", amount, unit)
+	return relative(d.In(time.UTC), Today(ctx).In(time.UTC), "today")
 }
 
 // Before reports whether d is earlier than other.

@@ -230,7 +230,7 @@ func (r *Runner) EnsureSuccessful() *Runner {
 // when the context ends first. The process is killed in the last two
 // cases.
 func (r *Runner) Run(ctx context.Context, program string, args ...string) (*Result, error) {
-	r = r.resolve(ctx, "process.Run")
+	r = r.in(ctx, "process.Run")
 
 	return r.run(ctx, r.command(program, args, ""))
 }
@@ -240,7 +240,7 @@ func (r *Runner) Run(ctx context.Context, program string, args ...string) (*Resu
 // it for pipes, redirects, and globs. Never build the script from user
 // input: pass that to [Runner.Run] as an argument instead.
 func (r *Runner) Shell(ctx context.Context, script string) (*Result, error) {
-	r = r.resolve(ctx, "process.Shell")
+	r = r.in(ctx, "process.Shell")
 
 	return r.run(ctx, r.command("", nil, script))
 }
@@ -249,7 +249,7 @@ func (r *Runner) Shell(ctx context.Context, script string) (*Result, error) {
 // The process is killed when ctx ends. It fails with a [*StartError] when
 // the program can't start.
 func (r *Runner) Start(ctx context.Context, program string, args ...string) (*Running, error) {
-	r = r.resolve(ctx, "process.Start")
+	r = r.in(ctx, "process.Start")
 
 	return r.start(ctx, r.command(program, args, ""), true)
 }
@@ -258,16 +258,16 @@ func (r *Runner) Start(ctx context.Context, program string, args ...string) (*Ru
 // [Runner.Shell] runs it, and returns while it runs, as [Runner.Start]
 // does.
 func (r *Runner) StartShell(ctx context.Context, script string) (*Running, error) {
-	r = r.resolve(ctx, "process.StartShell")
+	r = r.in(ctx, "process.StartShell")
 
 	return r.start(ctx, r.command("", nil, script), true)
 }
 
-// resolve returns the runner that runs r's processes: r, or the runner of
+// in returns the runner that runs r's processes: r, or the runner of
 // ctx's application with r's options when a package function started r.
 // function names the exported function that runs, for the panic when ctx
 // carries no application.
-func (r *Runner) resolve(ctx context.Context, function string) *Runner {
+func (r *Runner) in(ctx context.Context, function string) *Runner {
 	if !r.app {
 		return r
 	}

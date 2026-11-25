@@ -58,10 +58,5 @@ func (r *Response) RetryAfter(ctx context.Context) (time.Duration, bool) {
 		return 0, false
 	}
 
-	return max(date.Sub(now(ctx)), 0), true
-}
-
-// now returns the current time of the application that ctx carries.
-func now(ctx context.Context) time.Time {
-	return scope.Now(ctx)
+	return max(date.Sub(scope.Now(ctx)), 0), true
 }

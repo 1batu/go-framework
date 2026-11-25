@@ -184,7 +184,8 @@ func Use(name string) *Disk {
 }
 
 // in returns d, or for a disk from [Use], the disk it names in the
-// application that ctx carries.
+// application that ctx carries. Each method that reads d's fields calls it
+// first, and the methods built on those don't need to.
 func (d *Disk) in(ctx context.Context) *Disk {
 	if d.driver != nil {
 		return d

@@ -67,7 +67,7 @@ func Run(ctx context.Context, fns ...func(ctx context.Context) error) error {
 	)
 	for _, fn := range fns {
 		wg.Go(func() {
-			if err := recovered(ctx, fn); err != nil {
+			if _, err := result(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, fn(ctx) }); err != nil {
 				once.Do(func() {
 					first = err
 					cancel(err)
@@ -316,10 +316,4 @@ func result[T any](ctx context.Context, fn func(ctx context.Context) (T, error))
 	}()
 
 	return fn(db.Concurrent(ctx))
-}
-
-func recovered(ctx context.Context, fn func(ctx context.Context) error) error {
-	_, err := result(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, fn(ctx) })
-
-	return err
 }

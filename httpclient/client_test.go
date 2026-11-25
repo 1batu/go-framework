@@ -62,6 +62,20 @@ func TestRequestsCarryTheirOptions(t *testing.T) {
 	}
 }
 
+func TestBaseURLsKeepTheirQueryString(t *testing.T) {
+	server := echo(t)
+	api := httpclient.New(httpclient.Options{}).BaseURL(server.URL + "/v1?key=secret").Query(url.Values{"page": {"2"}})
+
+	res, err := api.Get(t.Context(), "/users?sort=new")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if seen := res.Header.Get("X-Seen"); !strings.HasPrefix(seen, "GET | /v1/users?key=secret&sort=new&page=2 |") {
+		t.Errorf("request = %q", seen)
+	}
+}
+
 func TestOptionsLeaveTheTemplateAsItIs(t *testing.T) {
 	server := echo(t)
 	template := httpclient.New(httpclient.Options{}).BaseURL(server.URL).Query(url.Values{"a": {"1"}})

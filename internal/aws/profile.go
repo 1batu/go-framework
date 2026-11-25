@@ -155,43 +155,10 @@ func (e environment) profileCredentials(ctx context.Context, p profiles, name st
 	if isSource && hasStatic {
 		return static, nil
 	}
-	region := cmp.Or(profile["region"], e.region())
 
 	switch {
 	case profile["role_arn"] != "":
-		role, session := profile["role_arn"], profile["role_session_name"]
-		var source providerFunc
-		switch credentialSource := profile["credential_source"]; {
-		case profile["source_profile"] != "":
-			source = func(ctx context.Context) (Credentials, error) {
-				return e.profileCredentials(ctx, p, profile["source_profile"], visited, true)
-			}
-		case credentialSource == "Environment":
-			source = e.fromEnvironment
-		case credentialSource == "Ec2InstanceMetadata":
-			source = e.fromInstance
-		case credentialSource == "EcsContainer":
-			source = e.fromContainer
-		case credentialSource != "":
-			return Credentials{}, fmt.Errorf("aws: the %s profile's credential_source is %s: use Environment, Ec2InstanceMetadata, or EcsContainer", name, credentialSource)
-		case profile["web_identity_token_file"] != "":
-			return e.assumeRoleWithWebIdentity(ctx, region, role, session, profile["web_identity_token_file"])
-		default:
-			return Credentials{}, fmt.Errorf("aws: the %s profile has a role_arn but no source_profile, credential_source, or web_identity_token_file", name)
-		}
-		if profile["mfa_serial"] != "" {
-			return Credentials{}, fmt.Errorf("aws: the %s profile needs an MFA code, which a server can't enter", name)
-		}
-		duration := time.Hour
-		if seconds := profile["duration_seconds"]; seconds != "" {
-			parsed, err := strconv.Atoi(seconds)
-			if err != nil {
-				return Credentials{}, fmt.Errorf("aws: the %s profile's duration_seconds is %q, which isn't a number", name, seconds)
-			}
-			duration = time.Duration(parsed) * time.Second
-		}
-
-		return e.assumeRole(ctx, source, region, role, session, profile["external_id"], duration)
+		return e.fromRole(ctx, p, name, profile, visited)
 	case profile["sso_session"] != "" || profile["sso_start_url"] != "":
 		return e.fromSSO(ctx, p, name, profile)
 	case profile["credential_process"] != "":
@@ -203,6 +170,45 @@ func (e environment) profileCredentials(ctx context.Context, p profiles, name st
 	}
 
 	return Credentials{}, notLoaded{reason: "the default profile has no credentials"}
+}
+
+// fromRole assumes the profile's role_arn through STS, with the credentials
+// its source_profile or credential_source gives, or with its
+// web_identity_token_file.
+func (e environment) fromRole(ctx context.Context, p profiles, name string, profile map[string]string, visited []string) (Credentials, error) {
+	role, session, region := profile["role_arn"], profile["role_session_name"], cmp.Or(profile["region"], e.region())
+	var source providerFunc
+	switch credentialSource := profile["credential_source"]; {
+	case profile["source_profile"] != "":
+		source = func(ctx context.Context) (Credentials, error) {
+			return e.profileCredentials(ctx, p, profile["source_profile"], visited, true)
+		}
+	case credentialSource == "Environment":
+		source = e.fromEnvironment
+	case credentialSource == "Ec2InstanceMetadata":
+		source = e.fromInstance
+	case credentialSource == "EcsContainer":
+		source = e.fromContainer
+	case credentialSource != "":
+		return Credentials{}, fmt.Errorf("aws: the %s profile's credential_source is %s: use Environment, Ec2InstanceMetadata, or EcsContainer", name, credentialSource)
+	case profile["web_identity_token_file"] != "":
+		return e.assumeRoleWithWebIdentity(ctx, region, role, session, profile["web_identity_token_file"])
+	default:
+		return Credentials{}, fmt.Errorf("aws: the %s profile has a role_arn but no source_profile, credential_source, or web_identity_token_file", name)
+	}
+	if profile["mfa_serial"] != "" {
+		return Credentials{}, fmt.Errorf("aws: the %s profile needs an MFA code, which a server can't enter", name)
+	}
+	duration := time.Hour
+	if seconds := profile["duration_seconds"]; seconds != "" {
+		parsed, err := strconv.Atoi(seconds)
+		if err != nil {
+			return Credentials{}, fmt.Errorf("aws: the %s profile's duration_seconds is %q, which isn't a number", name, seconds)
+		}
+		duration = time.Duration(parsed) * time.Second
+	}
+
+	return e.assumeRole(ctx, source, region, role, session, profile["external_id"], duration)
 }
 
 // fromSSO trades the token that `aws sso login` cached for the profile's
