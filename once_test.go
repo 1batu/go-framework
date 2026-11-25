@@ -3,14 +3,17 @@ package laravel_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/task"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -100,5 +103,45 @@ func TestOnceForgetsACallThatPanicked(t *testing.T) {
 	}()
 	if value, err := flaky(ctx); err != nil || value != 2 {
 		t.Errorf("Once returned %d, %v after a panic, want the next call to run again", value, err)
+	}
+}
+
+func TestOnceThatCallsItselfPanicsRatherThanWaitingForever(t *testing.T) {
+	var factorial func(ctx context.Context, n int) (int, error)
+	factorial = laravel.OnceFor(func(ctx context.Context, n int) (int, error) {
+		if n <= 1 {
+			return 1, nil
+		}
+		smaller, err := factorial(ctx, n-1)
+		return n * smaller, err
+	})
+	var loop func(ctx context.Context, n int) (int, error)
+	loop = laravel.OnceFor(func(ctx context.Context, n int) (int, error) {
+		var looped int
+		err := task.Run(ctx, func(ctx context.Context) (err error) {
+			looped, err = loop(ctx, n)
+			return err
+		})
+		return looped, err
+	})
+	ctx := laraveltest.New(t, laravel.Options{}).Context()
+
+	if value, err := factorial(ctx, 5); value != 120 || err != nil {
+		t.Errorf("factorial returned %d, %v, want 120: different keys aren't a cycle", value, err)
+	}
+
+	// task.Run returns its goroutine's panic as an error.
+	failed := make(chan error, 1)
+	go func() {
+		_, err := loop(ctx, 1)
+		failed <- err
+	}()
+	select {
+	case err := <-failed:
+		if err == nil || !strings.Contains(err.Error(), "laravel.OnceFor") || !strings.Contains(err.Error(), "calls itself") {
+			t.Errorf("a value that needs itself returned %v, want the panic that names laravel.OnceFor and the cycle", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a value that needs itself waited forever")
 	}
 }

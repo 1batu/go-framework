@@ -28,12 +28,14 @@ type onceKey[K comparable] struct {
 //
 // Background work that a request starts shares the request's values. A call
 // that panics, or that fails because its ctx ended, isn't remembered. The
-// returned function panics when ctx doesn't carry the application.
+// returned function panics when ctx doesn't carry the application, and
+// when fn needs its own value, such as by calling the returned function
+// with the ctx it received, since it would wait for itself forever.
 func Once[T any](fn func(ctx context.Context) (T, error)) func(ctx context.Context) (T, error) {
 	id := new(onceID)
 
 	return func(ctx context.Context) (T, error) {
-		value, err := scope.Once(ctx, "laravel.Once", id, func() (any, error) { return fn(ctx) })
+		value, err := scope.Once(ctx, "laravel.Once", id, func(ctx context.Context) (any, error) { return fn(ctx) })
 		v, _ := value.(T)
 
 		return v, err
@@ -50,7 +52,7 @@ func OnceFor[K comparable, T any](fn func(ctx context.Context, key K) (T, error)
 	id := new(onceID)
 
 	return func(ctx context.Context, key K) (T, error) {
-		value, err := scope.Once(ctx, "laravel.OnceFor", onceKey[K]{id, key}, func() (any, error) { return fn(ctx, key) })
+		value, err := scope.Once(ctx, "laravel.OnceFor", onceKey[K]{id, key}, func(ctx context.Context) (any, error) { return fn(ctx, key) })
 		v, _ := value.(T)
 
 		return v, err
