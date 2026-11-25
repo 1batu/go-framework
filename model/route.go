@@ -69,6 +69,35 @@ func (b *Builder[T]) FromRouteBy(r Request, param, column string) (T, error) {
 	return b.findBy(r, b.schema.field(column), r.PathValue(param))
 }
 
+// RouteKey returns what a URL holds for value as a route parameter: the
+// model's column, when column isn't empty, or else its route key, which is
+// its ID unless it has a RouteKeyName method, as [FromRoute] reads it. A
+// value that isn't a model, or a pointer to one, is returned as it is. It
+// fails when the model has no column by that name.
+func RouteKey(value any, column string) (any, error) {
+	v := reflect.Indirect(reflect.ValueOf(value))
+	if v.Kind() != reflect.Struct || holdsJoinRow(v.Type()) {
+		return value, nil
+	}
+	if _, ok := v.Type().FieldByName("ID"); !ok {
+		return value, nil
+	}
+	s := schemaFor(v.Type())
+	f := s.routeKey()
+	if column != "" {
+		var ok bool
+		if f, ok = s.lookup(column); !ok {
+			return nil, fmt.Errorf("model: %s has no %s column", v.Type(), column)
+		}
+	}
+	// The copy lets Value allocate a nil embedded pointer without changing
+	// the caller's model.
+	copied := reflect.New(v.Type()).Elem()
+	copied.Set(v)
+
+	return f.Value(copied).Interface(), nil
+}
+
 // findBy returns the model whose field holds text, parsed to the field's
 // type.
 func (b *Builder[T]) findBy(ctx context.Context, f field, text string) (T, error) {

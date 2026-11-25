@@ -102,3 +102,26 @@ func TestNestedRoutesFindTheParentsOwnChild(t *testing.T) {
 		}
 	})
 }
+
+func TestRouteKeyIsWhatALinkToTheModelHolds(t *testing.T) {
+	post := SluggedPost{ID: 3, Slug: "hello"}
+	for name, c := range map[string]struct {
+		value  any
+		column string
+		want   any
+	}{
+		"a model's ID":                  {Post{ID: 3}, "", int64(3)},
+		"a pointer to a model":          {&Post{ID: 3}, "", int64(3)},
+		"the column RouteKeyName names": {post, "", "hello"},
+		"the column the route names":    {post, "id", int64(3)},
+		"a value that isn't a model":    {"draft", "", "draft"},
+		"a struct without an ID":        {struct{ Name string }{"x"}, "", struct{ Name string }{"x"}},
+	} {
+		if got, err := model.RouteKey(c.value, c.column); err != nil || got != c.want {
+			t.Errorf("%s: RouteKey returned %#v (%v), want %#v", name, got, err, c.want)
+		}
+	}
+	if _, err := model.RouteKey(post, "permalink"); err == nil {
+		t.Error("RouteKey of a column the model doesn't have returned no error")
+	}
+}
