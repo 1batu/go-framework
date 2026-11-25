@@ -507,6 +507,38 @@ func TestUpdateWritesTheNamedColumnsAndReadsThemBack(t *testing.T) {
 	})
 }
 
+func TestUpdateWritesOnlyTheColumnsThatChange(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var heard []string
+		ctx := listening(conn.Context(t.Context()), &heard)
+		post := find(t, conn, "hello")
+		elsewhere := published.In(time.FixedZone("UTC-5", -5*60*60))
+
+		if err := model.Update(ctx, &post, db.Values{"title": "Hello", "votes": 12, "published_at": elsewhere, "body": nil}); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, &post, db.Values{"title": "Hello", "votes": 13}); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"updated Hello: votes 12→13"}, heard); diff != "" {
+			t.Errorf("heard (-want +got):\n%s", diff)
+		}
+
+		// A locked story's Updating hook fails, but an update that changes
+		// nothing doesn't run it.
+		story := Story{Title: "Locked"}
+		if err := model.Create(ctx, &story); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, &story, db.Values{"status": "locked"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, &story, db.Values{"title": "Locked", "status": "locked"}); err != nil {
+			t.Errorf("an update of a locked story that changes nothing returned %v", err)
+		}
+	})
+}
+
 func TestIncrementAddsInTheDatabase(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

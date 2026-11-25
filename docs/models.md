@@ -784,7 +784,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The model's other fields keep their current values, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`.
+`Update` compares each value with the model's field and writes only the columns whose values differ. When the author saves the form without changing the title, `Update` runs no query, no [`Updating` hook](#hooks), and no [`Updated` event](#events), and `updated_at` keeps its value. The model's other fields keep their current values, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`.
 
 Sometimes you need to change many rows at once, such as publishing every draft. Loading each post only to update it would run a query per post, so call `Update` on a query instead. The query's `Update` sets `updated_at` too, and returns how many rows it changed:
 
