@@ -111,11 +111,15 @@ func TestA405OnAJSONRouteIsJSON(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Prefix("/api").JSON().Get("/users", say("index"))
 		route.Get("/users", say("index"))
+		route.Get("/orders", say("index"))
+		route.JSON().Post("/orders", say("store"))
 	})
 
 	client.Post("/api/users", nil).AssertStatus(http.StatusMethodNotAllowed).
 		AssertHeader("Allow", "GET, HEAD").AssertJSON(map[string]any{"message": "Method Not Allowed"})
 	client.Post("/users", nil).AssertStatus(http.StatusMethodNotAllowed).AssertSee("<!DOCTYPE html>")
+	client.Delete("/orders").AssertStatus(http.StatusMethodNotAllowed).
+		AssertHeader("Allow", "GET, HEAD, POST").AssertJSON(map[string]any{"message": "Method Not Allowed"})
 }
 
 func TestOptionalParametersMayBeLeftOut(t *testing.T) {
