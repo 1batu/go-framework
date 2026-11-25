@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // A provider is what social login knows about one [Provider]: its client in
@@ -94,6 +95,9 @@ type tokens struct {
 	ExpiresIn    int64  `json:"expires_in"`
 	Scope        string `json:"scope"`
 	IDToken      string `json:"id_token"`
+	// issued is when the token endpoint issued the tokens, on the
+	// application's clock.
+	issued time.Time
 }
 
 func (t *tokens) token() Token {
@@ -103,7 +107,7 @@ func (t *tokens) token() Token {
 		Scopes:  strings.FieldsFunc(t.Scope, func(c rune) bool { return c == ' ' || c == ',' }),
 	}
 	if t.ExpiresIn > 0 {
-		token.ExpiresAt = time.Now().Add(time.Duration(t.ExpiresIn) * time.Second)
+		token.ExpiresAt = t.issued.Add(time.Duration(t.ExpiresIn) * time.Second)
 	}
 
 	return token
@@ -149,6 +153,7 @@ func exchange(ctx context.Context, provider Provider, social config.Social, clie
 	if err := json.Unmarshal(body, &issued); err != nil || issued.AccessToken == "" {
 		return nil, providerError(provider, "%s's token response is invalid: %s", provider.label(), body)
 	}
+	issued.issued = scope.Now(ctx)
 
 	return &issued, nil
 }
