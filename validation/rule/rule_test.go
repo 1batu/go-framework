@@ -829,3 +829,33 @@ func TestANestedStructsRulesApplyAtEveryDepthOfATree(t *testing.T) {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }
+
+type playlist struct {
+	Tracks []track `json:"tracks"`
+}
+
+func (playlist) Rules() validation.Rules {
+	return validation.Rules{"tracks": {rule.Required}}
+}
+
+type track struct {
+	Artists []string `json:"artists"`
+}
+
+func (track) Rules() validation.Rules {
+	return validation.Rules{"artists.*": {rule.Distinct}}
+}
+
+func TestDistinctInANestedStructsRulesComparesWithinTheStruct(t *testing.T) {
+	got := validateAs(t, reflect.TypeFor[playlist](), playlist{}.Rules(), map[string]any{"tracks": []any{
+		map[string]any{"artists": []any{"Taylor"}},
+		map[string]any{"artists": []any{"Taylor", "Jess", "Jess"}},
+	}})
+	want := map[string][]string{
+		"tracks.1.artists.1": {"The tracks.1.artists.1 field has a duplicate value."},
+		"tracks.1.artists.2": {"The tracks.1.artists.2 field has a duplicate value."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
