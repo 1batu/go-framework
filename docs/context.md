@@ -223,7 +223,7 @@ var UserCount = laravel.Once(func(ctx context.Context) (int, error) {
 })
 ```
 
-A handler calls `models.UserCount(r)`, and a function below the handler passes its `ctx`. The function runs once even when several goroutines ask at the same time, and [background work](#background-work) started by the request shares the request's result. The cached result lasts only for the current request, so the next request runs the function again. Each queued job attempt, command, scheduled task run, and test `client.Context()` keeps its own `Once` results for that run.
+A handler calls `models.UserCount(r)`, and a function below the handler passes its `ctx`. The function runs once even when several goroutines ask at the same time, and [background work](#background-work) started by the request shares the request's result. The cached result lasts only for the current request, so the next request runs the function again. Each queued job attempt, command, scheduled task run, and test `client.Context()` isolates `Once` results for that run.
 
 `Once` caches an error alongside regular return values, so a failed query isn't retried until the next request. A call that panics, or fails because its context ended, isn't cached, so the next call runs the function again.
 
