@@ -465,7 +465,7 @@ func (c *Color) Scan(src any) error {
 <a name="enums-uuids-and-ip-addresses"></a>
 ### Enums, UUIDs, and IP addresses
 
-Many columns hold one of a few fixed values, such as a post's status. In Go, you'd declare a string type and a constant for each value. A string type binds and scans as the string it holds, so it needs no methods of its own:
+Many columns hold one of a few fixed values, such as a post's status. In Go, declare a named string type with constants for each value. Because a named string type binds and scans as its underlying string, it needs no extra methods:
 
 ```go
 type Status string
@@ -478,7 +478,7 @@ const (
 _, err := db.Exec(ctx, "update posts set status = ? where id = ?", Published, 42)
 ```
 
-For a UUID, use the standard library's `uuid.UUID`, and for an IP address, `netip.Addr` from `net/netip`. Laravel writes each one as its text, such as `203.0.113.7`, and reads the text back into the type, on every database. The schema builder's [`UUID` and `IPAddress` columns](schema.md#column-types) hold that text:
+For UUIDs and IP addresses, use `uuid.UUID` from the standard library's `uuid` package and `netip.Addr` from `net/netip`. Laravel writes each value as text (such as `203.0.113.7`) and scans it back into the type on every database. The schema builder's [`UUID` and `IPAddress` columns](schema.md#column-types) store those values:
 
 ```go
 import (
@@ -502,7 +502,7 @@ func RecordLogin(ctx context.Context, userID int64, ip netip.Addr) error {
 }
 ```
 
-Any type of your own works the same way when it has both a `MarshalText` and an `UnmarshalText` method, unless it's a string, a number, or a bool, or it has `Value` and `Scan` methods. Laravel then writes the type's text, and a field of the type reads the column's text, so `UnmarshalText` may refuse a value it doesn't recognize. A `NULL` column needs a pointer field, such as `*netip.Addr`.
+Any custom type of your own binds and scans as text when it implements `encoding.TextMarshaler` and `encoding.TextUnmarshaler` (unless it is a string, number, or bool, or implements `driver.Valuer` and `sql.Scanner`). Laravel writes the text representation and reads column text through `UnmarshalText`, so `UnmarshalText` can reject values it doesn't recognize. For a nullable column, use a pointer field such as `*netip.Addr`.
 
 <a name="dates-times-and-decimals"></a>
 ### Dates, times, and decimals
@@ -766,7 +766,7 @@ Work that outlives the transaction never runs in it. [`r.Background`](context.md
 <a name="concurrent-work-in-a-transaction"></a>
 ### Concurrent work in a transaction
 
-Sometimes the work inside a transaction splits into parts that don't depend on each other, such as reserving the stock of each item in an order. A transaction runs on one connection, which runs one query at a time, so Laravel makes the parts take turns. A nested `db.Transaction` keeps the connection until it ends, so another part's writes can't land inside its savepoint. To run the parts in goroutines, give each goroutine `db.Concurrent(ctx)`, which marks the goroutine's queries as work that waits for the others:
+Sometimes work inside a transaction splits into independent parts, such as reserving stock for each item in an order. Because a transaction uses a single connection and executes one query at a time, Laravel serializes concurrent queries across goroutines, and a nested `db.Transaction` holds the connection until it finishes so another goroutine's writes can't land inside its savepoint. To run those parts concurrently, pass `db.Concurrent(ctx)` to each goroutine so Laravel coordinates its queries with the others:
 
 ```go
 // orders/orders.go
@@ -804,9 +804,9 @@ func Place(ctx context.Context, order models.Order, items []models.OrderItem) er
 }
 ```
 
-Here `app/inventory` stands for a package of your own whose `Reserve` runs its own queries and nested transactions. Taking turns doesn't make the queries faster, because they share one connection, but each goroutine's work between its queries, such as a call to another service, runs at the same time. The [`task`](tasks.md#tasks-in-a-transaction) package's functions, such as `task.Run`, give each function a `db.Concurrent` context themselves.
+Here `app/inventory` stands for a package of your own whose `Reserve` runs its own queries and nested transactions. Because queries share one connection, they still execute sequentially, while work between queries (such as calling another service) runs concurrently. Functions in the [`task`](tasks.md#tasks-in-a-transaction) package, such as `task.Run`, wrap each task's context with `db.Concurrent` automatically.
 
-A query that would wait for its own work fails instead of waiting forever. Inside a nested `db.Transaction`, a query with the outer function's `ctx` fails with `db.ErrSavepointOpen`, so run the queries with the `ctx` that the inner function receives. A query from a goroutine without `db.Concurrent` fails the same way while another goroutine's nested transaction is open.
+To prevent deadlocks, a query that would wait on its own work fails immediately. Inside a nested `db.Transaction`, running a query with the outer `ctx` fails with `db.ErrSavepointOpen`, so use the inner function's `ctx`. A query from a goroutine without `db.Concurrent` also fails with `db.ErrSavepointOpen` while another goroutine holds an open nested transaction.
 
 <a name="using-more-than-one-database"></a>
 ## Using more than one database

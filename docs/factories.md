@@ -391,7 +391,7 @@ A column with a unique index, such as `email`, fails an insert when two rows get
 Email: fake.Unique().Email(),
 ```
 
-A slug column usually has a unique index too, so a post's factory may set `Slug: fake.Unique().Slug()`. When `Unique()` runs short of new values, it adds a number to a value, as in `ayla.hirthe.2@example.net` or `dolor-sit-amet-2`. `Unique().Number(1, 10)` and `Unique().Alphanumeric(8)` can't add a number without changing the value's shape, so they panic once they have given out nearly every value they can make. `Unique()` only checks against the values it made, so a value can still match a row that's already in the table.
+A slug column usually has a unique index too, so a post factory may set `Slug: fake.Unique().Slug()`. When `Unique()` runs short of new values, it appends a number, such as `ayla.hirthe.2@example.net` or `dolor-sit-amet-2`. `Unique().Number(1, 10)` and `Unique().Alphanumeric(8)` can't append a suffix without changing the value's format, so they panic once their range is nearly exhausted. `Unique()` only tracks values generated in memory, not existing rows already in the database table.
 
 <a name="passwords"></a>
 ### Passwords

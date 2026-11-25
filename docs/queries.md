@@ -123,7 +123,7 @@ func Show(r *web.Request) *web.Response {
 
 Pass `Find` an integer from `r.PathInt`, not the string from `r.PathValue`. PostgreSQL refuses a string such as `hello` for an integer column, and the request fails with a `500` instead of a `404`.
 
-Sometimes you need only one column, such as a user's email address or the titles of the featured posts. `Value` reads one column of the first row, and no row is a `*db.NotFoundError`. `Pluck` reads one column of every row:
+Sometimes you need only one column, such as a user's email address or the titles of featured posts. `Value` returns a single column from the first row (or a `*db.NotFoundError` when no row matches), and `Pluck` returns a slice of one column across every matching row:
 
 ```go
 email, err := db.Table("users").Where("name", "=", "Taylor").Value[string](ctx, "email")
@@ -131,7 +131,7 @@ email, err := db.Table("users").Where("name", "=", "Taylor").Value[string](ctx, 
 titles, err := db.Table("posts").Where("featured", "=", true).OrderBy("title").Pluck[string](ctx, "title")
 ```
 
-The type in brackets is the type you read the column as. For a column that may be `NULL`, read a pointer, such as `Value[*string]`, which is `nil` for `NULL`.
+Pass the desired Go type as the type parameter in brackets. For a nullable column, use a pointer type such as `Value[*string]`, which returns `nil` for `NULL`.
 
 When you only need to know whether a row exists, such as whether an email address is already registered, call `Exists`:
 
@@ -152,7 +152,7 @@ votes, err := db.Table("posts").Where("user_id", "=", 42).Sum[int64](ctx, "votes
 average, err := db.Table("posts").Avg[float64](ctx, "votes")
 ```
 
-When no row matches, `Sum` returns `0`, but `Min`, `Max`, and `Avg` read `NULL`. If the query might match no rows, read a pointer from those methods, which is `nil` for `NULL`:
+When no row matches, `Sum` returns `0`, while `Min`, `Max`, and `Avg` return `NULL`. If the query might match no rows, pass a pointer type such as `Max[*int64]`, which returns `nil` for `NULL`:
 
 ```go
 highest, err := db.Table("posts").Where("user_id", "=", 42).Max[*int64](ctx, "votes")
@@ -607,7 +607,7 @@ To sort rows by a list of values in an order you choose, such as ticket statuses
 db.Table("tickets").InOrderOf("status", "escalated", "open", "pending").OrderBy("id")
 ```
 
-Sometimes the value to sort by lives in another table, such as the time each user last logged in. `OrderBySub` sorts by a subquery that reads one value for each row, smallest first, and `OrderBySubDesc` sorts largest first. For example, this query lists the users who logged in most recently first:
+Sometimes the value to sort by lives in another table, such as the time each user last logged in. `OrderBySub` sorts ascending by a subquery that returns one value per row, and `OrderBySubDesc` sorts descending. For example, this query lists the users who logged in most recently first:
 
 ```go
 lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
