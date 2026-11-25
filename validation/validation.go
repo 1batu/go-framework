@@ -206,19 +206,20 @@ type Validator struct {
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
-	p := plan{rules: map[string][]group{}, labels: Labels{}, messages: Messages{}}
+	data := withFiles(in)
+	p := plan{rules: map[string][]group{}, labels: Labels{}, messages: Messages{}, data: data}
 	for pattern, rules := range v.Rules {
 		p.rules[pattern] = []group{{rules: rules}}
 	}
 	if in.Type != nil && (v.Rules != nil || v.Labels != nil || v.Messages != nil) {
-		p.gather(in.Type, "", nil, false, map[reflect.Type]bool{})
+		p.gather(in.Type, "", nil, false, map[reflect.Type]int{})
 	}
 	maps.Copy(p.labels, v.Labels)
 	maps.Copy(p.messages, v.Messages)
 
 	run := &run{
 		validator: Validator{Messages: p.messages, Labels: p.labels},
-		data:      withFiles(in),
+		data:      data,
 		root:      in.Type,
 		counts:    map[string]map[string]int{},
 	}
@@ -262,6 +263,9 @@ type plan struct {
 	rules    map[string][]group
 	labels   Labels
 	messages Messages
+	// data is the input, which decides how deep a struct that holds its
+	// own type, such as a tree's node, is followed.
+	data map[string]any
 }
 
 // A group is the rules that one struct's Rules method gives a pattern.
@@ -281,7 +285,8 @@ var rulesType = reflect.TypeFor[interface{ Rules() Rules }]()
 // gather adds the rules of the structs inside t, which input fills at
 // prefix, to the plan. The form at the top keeps its own rules, labels, and
 // messages, which Validate adds, so only the structs below it are gathered.
-func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bool, seen map[reflect.Type]bool) {
+// seen counts the structs on the way to prefix.
+func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bool, seen map[reflect.Type]int) {
 	depth := 0
 	if prefix != "" {
 		depth = strings.Count(prefix, ".") + 1
@@ -309,11 +314,13 @@ func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bo
 			p.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
 		}
 	case reflect.Struct:
-		if seen[t] {
+		// A struct inside itself, as a tree's node holds its children, is
+		// followed only as deep as the input sends it.
+		if seen[t] > 0 && (embedded || !p.sends(prefix)) {
 			return
 		}
-		seen[t] = true
-		defer delete(seen, t)
+		seen[t]++
+		defer func() { seen[t]-- }()
 
 		if prefix != "" && !embedded && reflect.PointerTo(t).Implements(rulesType) {
 			p.add(t, prefix, optional)
@@ -359,6 +366,12 @@ func (p *plan) add(t reflect.Type, prefix string, optional []int) {
 			}
 		}
 	}
+}
+
+// sends reports whether the input holds a value other than null at the
+// fields that pattern names.
+func (p *plan) sends(pattern string) bool {
+	return slices.ContainsFunc(expand(p.data, pattern), func(found match) bool { return found.value != nil })
 }
 
 func join(prefix, name string) string {
