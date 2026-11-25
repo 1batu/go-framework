@@ -3,7 +3,10 @@ package laravel_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +19,9 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/mailtest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
 )
 
 type orderShipped struct{ Order int }
@@ -215,4 +221,47 @@ func TestAMailerWithoutTheApplicationsContextPanicsWithTheFix(t *testing.T) {
 	}()
 
 	_ = mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(t.Context(), orderShipped{})
+}
+
+func TestAQueuedEmailKeepsAnUploadThatTheRequestDeletes(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		sent := &outbox{}
+		options := queueOptions(cfg)
+		options.Mailers = map[string]mail.Transport{"log": sent}
+		var uploaded string
+		options.Routes = laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/contracts", func(r *web.Request) *web.Response {
+				contract := r.File("contract")
+				uploaded = contract.Path()
+
+				err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(r, mail.Message{
+					Subject:     "Your contract",
+					Text:        "Attached.",
+					Attachments: []mail.Attachment{mail.AttachUpload(contract, "Contract.pdf")},
+				})
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.NoContent()
+			})
+		}}
+		client := laraveltest.New(t, options)
+
+		client.Upload("/api/contracts", nil, webtest.File{Field: "contract", Name: "scan-0042.pdf", Content: []byte("%PDF-1.7 signed")}).AssertNoContent()
+		if _, err := os.Stat(uploaded); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the upload's temporary file is still there after the response: %v", err)
+		}
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		if len(sent.emails) != 1 {
+			t.Fatalf("the worker sent %d emails, want the contract", len(sent.emails))
+		}
+		attachment := sent.emails[0].Attachments[0]
+		data, err := attachment.Read(t.Context())
+		if err != nil || string(data) != "%PDF-1.7 signed" || attachment.Name() != "Contract.pdf" || attachment.ContentType() != "application/pdf" {
+			t.Errorf("the worker attached %s (%s): %q, %v, want the uploaded PDF as Contract.pdf", attachment.Name(), attachment.ContentType(), data, err)
+		}
+	})
 }

@@ -224,10 +224,10 @@ func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
 	}
 	client.Command("dispatch:check").AssertSuccessful()
 
-	fake.AssertSentToWhere(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
+	fake.AssertSentTo(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
 		return sent.Queued && sent.Notification.Version == "v2" && sent.Mail.Subject == "Deployed v2"
 	})
-	fake.AssertSentToWhere(team[1], func(sent notificationtest.Sent[deployFinished]) bool {
+	fake.AssertSentTo(team[1], func(sent notificationtest.Sent[deployFinished]) bool {
 		return !sent.Queued && sent.Notification.Version == "v3"
 	})
 	if len(chat.posts) != 0 {
@@ -283,7 +283,7 @@ func TestTheFakesRecordWhatATransactionQueuesOnlyOnceItCommits(t *testing.T) {
 	if got := len(broadcasts.Named("deploy.finished")); got != 1 {
 		t.Errorf("the fake recorded %d broadcasts after the commit, want 1", got)
 	}
-	notifications.AssertSentToWhere(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
+	notifications.AssertSentTo(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
 		return sent.Queued && sent.Notification.Version == "v2"
 	})
 }

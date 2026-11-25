@@ -380,7 +380,7 @@ The send function's argument types are the channel's route and message types. A 
 
 When the message type has a `Validate() error` method, as `Message` does, Laravel validates each message as the notification builds it. A message that the provider would refuse then fails in the code that sends it, and in your tests, before anything goes out. Use `Validate` for limits that the provider documents, such as Discord's 2,000 characters.
 
-A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. When the send function fails, the job tries again, unless the error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists.
+A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. When the send function fails, the job tries again, unless the error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists. The error that `EnsureSuccessful` returns for a `4xx` status other than `408`, `409`, or `429` already has that method, so the Discord channel above fails for good on a deleted webhook's `404` with no code of its own.
 
 List the channel in your application's options, in `bootstrap/app.go`:
 
@@ -465,7 +465,7 @@ func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
 	client.Post("/invoices/1/pay", nil).AssertRedirect("/invoices")
 
 	sent.AssertSentTo[notifications.InvoicePaid](customer)
-	sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+	sent.AssertSentTo(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
 		return paid.Mail.Subject == "Invoice #1 is paid"
 	})
 }
@@ -476,22 +476,20 @@ The fake still builds, renders, and validates each message as a real send would,
 The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, and its `Mail` field is the rendered email, or `nil` when the notifiable received no email. The email's `Mailable` field holds the mailable that built it, so you may check its fields, as in `paid.Mail.Mailable.(mails.InvoicePaidEmail)`. For any other channel, `notificationtest.Message` returns the message the notifiable received, and `false` when it received none. For example, this assertion checks the text message from the [SMS example](#sms-messages):
 
 ```go
-sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+sent.AssertSentTo(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
 	text, ok := notificationtest.Message[sms.Text](paid)
 
 	return ok && text.Body == "Invoice #1 is paid."
 })
 ```
 
-The fake has these assertions:
+The fake's assertions take the notification's type. `AssertSent` and `AssertSentTo` also take optional functions that receive each `notificationtest.Sent`, and when you pass one, Go infers the type from it, as the second assertion above does. The fake has these assertions:
 
 | Method | Checks |
 | --- | --- |
-| `AssertSent[T]()` | A notification of type `T` was sent at least once |
-| `AssertSentTo[T](notifiable)` | A notification of type `T` was sent to this notifiable |
-| `AssertSentToWhere(notifiable, match)` | A notification sent to this notifiable matches `match` |
+| `AssertSent[T](match...)` | A notification of type `T` was sent at least once, and matches when you pass `match` |
+| `AssertSentTo[T](notifiable, match...)` | A notification of type `T` was sent to this notifiable, and matches when you pass `match` |
 | `AssertNotSentTo[T](notifiable)` | No notification of type `T` was sent to this notifiable |
-| `AssertSentWhere(match)` | A notification, for one notifiable, matches `match` |
 | `AssertSentTimes[T](count)` | Notifications of type `T` reached exactly `count` notifiables |
 | `AssertNotSent[T]()` | No notification of type `T` was sent |
 | `AssertNothingSent()` | No notification was sent |
@@ -501,7 +499,7 @@ The fake's `Sent[T]()` returns each recorded notification of type `T`, in order,
 The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. A notification queued inside a transaction is recorded at the commit, and a rollback drops it, as the queue would. The assertions cover queued notifications too, and the `Queued` field tells the two apart:
 
 ```go
-sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+sent.AssertSentTo(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
 	return paid.Queued
 })
 ```
