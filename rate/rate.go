@@ -242,55 +242,62 @@ func count(ctx context.Context, c *cache.Cache, key string, limits []Limit, take
 			return Quota{}, err
 		}
 
-		// A bucket that's full again is the same as none.
-		buckets := slices.DeleteFunc(slices.Clone(stored), func(b bucket) bool { return b.Full <= now })
-		var fewest Quota
-		var refused *TooManyAttemptsError
-		for i, limit := range limits {
-			span := limit.span.Milliseconds()
-			at, ok := slices.BinarySearchFunc(buckets, span, func(b bucket, span int64) int { return cmp.Compare(b.Span, span) })
-			if !ok {
-				buckets = slices.Insert(buckets, at, bucket{Span: span, Full: now})
+		buckets, quota, refused := tally(stored, limits, now, take != never)
+		if take == always || take == ifAllowed && refused == nil {
+			var old any
+			if found {
+				old = stored
 			}
-
-			full, wait := limit.decide(buckets[at].Full, now)
-			if wait > 0 && (refused == nil || wait > refused.RetryAfter) {
-				refused = &TooManyAttemptsError{Limit: limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
+			swapped, err := c.CompareAndSwap(ctx, key, old, buckets, lifetime(buckets, now))
+			if err != nil {
+				return Quota{}, err
 			}
-			if take != never {
-				buckets[at].Full = full
+			if !swapped {
+				if err := backOff(ctx, lost); err != nil {
+					return Quota{}, err
+				}
+				continue
 			}
-			if quota := limit.quota(buckets[at].Full, now); i == 0 || quota.Remaining < fewest.Remaining {
-				fewest = quota
-			}
-		}
-		if take == never || take == ifAllowed && refused != nil {
-			if refused != nil {
-				return Quota{}, refused
-			}
-			return fewest, nil
 		}
 
-		var old any
-		if found {
-			old = stored
+		if refused != nil {
+			return Quota{}, refused
 		}
-		swapped, err := c.CompareAndSwap(ctx, key, old, buckets, lifetime(buckets, now))
-		if err != nil {
-			return Quota{}, err
-		}
-		if swapped {
-			if refused != nil {
-				return Quota{}, refused
-			}
-			return fewest, nil
-		}
-		if err := backOff(ctx, lost); err != nil {
-			return Quota{}, err
-		}
+		return quota, nil
 	}
 
 	return Quota{}, fmt.Errorf("rate: the count %s kept changing while it was counted", key)
+}
+
+// tally returns a copy of the stored buckets, with one for each of the
+// limits, and the attempt counted in each when take is true. It also returns
+// the quota with the fewest attempts left, and the refusal with the longest
+// wait, or nil when every limit allows the attempt.
+func tally(stored []bucket, limits []Limit, now int64, take bool) ([]bucket, Quota, *TooManyAttemptsError) {
+	// A bucket that's full again is the same as none.
+	buckets := slices.DeleteFunc(slices.Clone(stored), func(b bucket) bool { return b.Full <= now })
+	var fewest Quota
+	var refused *TooManyAttemptsError
+	for i, limit := range limits {
+		span := limit.span.Milliseconds()
+		at, ok := slices.BinarySearchFunc(buckets, span, func(b bucket, span int64) int { return cmp.Compare(b.Span, span) })
+		if !ok {
+			buckets = slices.Insert(buckets, at, bucket{Span: span, Full: now})
+		}
+
+		full, wait := limit.decide(buckets[at].Full, now)
+		if wait > 0 && (refused == nil || wait > refused.RetryAfter) {
+			refused = &TooManyAttemptsError{Limit: limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
+		}
+		if take {
+			buckets[at].Full = full
+		}
+		if quota := limit.quota(buckets[at].Full, now); i == 0 || quota.Remaining < fewest.Remaining {
+			fewest = quota
+		}
+	}
+
+	return buckets, fewest, refused
 }
 
 // decide returns when a bucket that's full again at stored is full again
