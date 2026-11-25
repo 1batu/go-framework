@@ -87,12 +87,18 @@ type application interface {
 	URLs() *Generator
 }
 
+// generatorOf returns the generator of the application that ctx carries.
+// function names the exported function that needed it, for the panic.
+func generatorOf(ctx context.Context, function string) *Generator {
+	return scope.Get[application](ctx, function).URLs()
+}
+
 // To returns the URL to path, as [Generator.To] does, with the generator
 // of the application that ctx carries:
 //
 //	link := urls.To(r, "/about")
 func To(ctx context.Context, path string) string {
-	return scope.Get[application](ctx, "urls.To").URLs().To(path)
+	return generatorOf(ctx, "urls.To").To(path)
 }
 
 // Route returns the URL to the named route, as [Generator.Route] does,
@@ -100,7 +106,7 @@ func To(ctx context.Context, path string) string {
 //
 //	link, err := urls.Route(r, "posts.show", "post", &post)
 func Route(ctx context.Context, name string, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.Route").URLs().Route(name, params...)
+	return generatorOf(ctx, "urls.Route").Route(name, params...)
 }
 
 // Has reports whether the application that ctx carries has a route named
@@ -110,11 +116,7 @@ func Route(ctx context.Context, name string, params ...any) (string, error) {
 //		return web.RedirectRoute("dashboard")
 //	}
 func Has(ctx context.Context, name string) bool {
-	lookup := scope.Get[application](ctx, "urls.Has").URLs().Lookup
-	if lookup == nil {
-		return false
-	}
-	_, ok := lookup(name)
+	_, ok := generatorOf(ctx, "urls.Has").lookup(name)
 
 	return ok
 }
@@ -125,7 +127,7 @@ func Has(ctx context.Context, name string) bool {
 //
 //	link, err := urls.SignedRoute(ctx, "unsubscribe", "user", user.ID)
 func SignedRoute(ctx context.Context, name string, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.SignedRoute").URLs().SignedRoute(name, params...)
+	return generatorOf(ctx, "urls.SignedRoute").SignedRoute(name, params...)
 }
 
 // TemporarySignedRoute returns a signed URL to the named route that stops
@@ -134,7 +136,7 @@ func SignedRoute(ctx context.Context, name string, params ...any) (string, error
 //
 //	link, err := urls.TemporarySignedRoute(ctx, "invitations.accept", 7*24*time.Hour, "event", event.ID)
 func TemporarySignedRoute(ctx context.Context, name string, lifetime time.Duration, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedRoute").URLs().TemporarySignedRoute(name, lifetime, params...)
+	return generatorOf(ctx, "urls.TemporarySignedRoute").TemporarySignedRoute(name, lifetime, params...)
 }
 
 // TemporarySignedRouteUntil returns a signed URL to the named route that
@@ -143,21 +145,21 @@ func TemporarySignedRoute(ctx context.Context, name string, lifetime time.Durati
 //
 //	link, err := urls.TemporarySignedRouteUntil(ctx, "invoices.pay", invoice.DueAt, "invoice", invoice.ID)
 func TemporarySignedRouteUntil(ctx context.Context, name string, expires time.Time, params ...any) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedRouteUntil").URLs().TemporarySignedRouteUntil(name, expires, params...)
+	return generatorOf(ctx, "urls.TemporarySignedRouteUntil").TemporarySignedRouteUntil(name, expires, params...)
 }
 
 // TemporarySignedURL returns the URL to path, with query, signed so that it
 // stops working after lifetime, as [Generator.TemporarySignedURL] does,
 // with the generator of the application that ctx carries.
 func TemporarySignedURL(ctx context.Context, path string, lifetime time.Duration, query url.Values) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedURL").URLs().TemporarySignedURL(path, lifetime, query)
+	return generatorOf(ctx, "urls.TemporarySignedURL").TemporarySignedURL(path, lifetime, query)
 }
 
 // TemporarySignedURLUntil returns the URL to path, with query, signed so
 // that it stops working at expires, as [Generator.TemporarySignedURLUntil]
 // does, with the generator of the application that ctx carries.
 func TemporarySignedURLUntil(ctx context.Context, path string, expires time.Time, query url.Values) (string, error) {
-	return scope.Get[application](ctx, "urls.TemporarySignedURLUntil").URLs().TemporarySignedURLUntil(path, expires, query)
+	return generatorOf(ctx, "urls.TemporarySignedURLUntil").TemporarySignedURLUntil(path, expires, query)
 }
 
 // Verify checks the signature of the URL a request arrived with, as
@@ -168,7 +170,7 @@ func TemporarySignedURLUntil(ctx context.Context, path string, expires time.Time
 //		return web.Abort(http.StatusForbidden)
 //	}
 func Verify(ctx context.Context, link *url.URL, ignore ...string) error {
-	return scope.Get[application](ctx, "urls.Verify").URLs().Verify(link, ignore...)
+	return generatorOf(ctx, "urls.Verify").Verify(link, ignore...)
 }
 
 // To returns the URL to path. A path that is already a URL, such as
@@ -225,13 +227,18 @@ func paramsOf(params []any) (Params, error) {
 	return values, nil
 }
 
+// lookup finds the route named name.
+func (g *Generator) lookup(name string) (NamedRoute, bool) {
+	if g.Lookup == nil {
+		return NamedRoute{}, false
+	}
+
+	return g.Lookup(name)
+}
+
 // route returns the URL to the named route with its parameters.
 func (g *Generator) route(name string, params Params) (string, error) {
-	var route NamedRoute
-	ok := false
-	if g.Lookup != nil {
-		route, ok = g.Lookup(name)
-	}
+	route, ok := g.lookup(name)
 	if !ok {
 		return "", fmt.Errorf("urls: no route is named %q", name)
 	}
