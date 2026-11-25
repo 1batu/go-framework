@@ -62,6 +62,7 @@ func (r *run) gather(t reflect.Type, prefix string, optional []int, embedded boo
 		}
 		seen[t]++
 		defer func() { seen[t]-- }()
+		checkMethods(t)
 
 		if prefix != "" && !embedded && reflect.PointerTo(t).Implements(rulesType) {
 			r.add(t, prefix, optional)
@@ -71,6 +72,29 @@ func (r *run) gather(t reflect.Type, prefix string, optional []int, embedded boo
 			if name, ok := dot.Name(field); ok {
 				r.gather(field.Type, join(prefix, name), optional, name == "", seen)
 			}
+		}
+	}
+}
+
+var (
+	labelsType   = reflect.TypeFor[Labels]()
+	messagesType = reflect.TypeFor[Messages]()
+	rulesOfType  = reflect.TypeFor[Rules]()
+)
+
+// checkMethods panics when the struct t has a Rules, Labels, or Messages
+// method that returns the wrong kind of map, such as a plain
+// map[string]string, because Validate would ignore it without a word.
+// Methods that take arguments or return something else, such as a model's
+// relationship, are none of Validate's business.
+func checkMethods(t reflect.Type) {
+	for name, want := range map[string]reflect.Type{"Rules": rulesOfType, "Labels": labelsType, "Messages": messagesType} {
+		method, ok := reflect.PointerTo(t).MethodByName(name)
+		if !ok || method.Type.NumIn() != 1 || method.Type.NumOut() != 1 {
+			continue
+		}
+		if out := method.Type.Out(0); out.Kind() == reflect.Map && out != want {
+			panic(fmt.Sprintf("validation: the %s method of %s returns %s, so Laravel would ignore it: declare it as func (%s) %s() validation.%s", name, t, out, t, name, name))
 		}
 	}
 }
