@@ -797,3 +797,35 @@ func TestANestedStructsRuleMayReadTheWholeInput(t *testing.T) {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }
+
+type menu struct {
+	Items []menuItem `json:"items"`
+}
+
+func (menu) Rules() validation.Rules {
+	return validation.Rules{"items": {rule.Required}}
+}
+
+type menuItem struct {
+	Title    string     `json:"title"`
+	Children []menuItem `json:"children"`
+}
+
+func (menuItem) Rules() validation.Rules {
+	return validation.Rules{"title": {rule.Required}}
+}
+
+func TestANestedStructsRulesApplyAtEveryDepthOfATree(t *testing.T) {
+	got := validateAs(t, reflect.TypeFor[menu](), menu{}.Rules(), map[string]any{"items": []any{
+		map[string]any{"title": "Docs", "children": []any{
+			map[string]any{"children": []any{map[string]any{}}},
+		}},
+	}})
+	want := map[string][]string{
+		"items.0.children.0.title":            {"The items.0.children.0.title field is required."},
+		"items.0.children.0.children.0.title": {"The items.0.children.0.children.0.title field is required."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
