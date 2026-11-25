@@ -253,3 +253,19 @@ func keysOf(node any) []string {
 
 	return nil
 }
+
+func join(prefix, name string) string {
+	if prefix == "" || name == "" {
+		return prefix + name
+	}
+
+	return prefix + "." + name
+}
+
+// matches reports whether a path fits a pattern, whose * segments match any
+// one segment.
+func matches(pattern, path string) bool {
+	patterns, segments := strings.Split(pattern, "."), strings.Split(path, ".")
+
+	return slices.EqualFunc(patterns, segments, func(want, got string) bool { return want == "*" || want == got })
+}

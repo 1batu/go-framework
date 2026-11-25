@@ -39,7 +39,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/laravel/go-framework/internal/dot"
@@ -271,120 +270,6 @@ type run struct {
 	counts map[string]map[string]int
 }
 
-// A group is the rules that one struct's Rules method gives a pattern.
-type group struct {
-	// scope is the pattern of the struct whose rules these are, such as
-	// items.*, or "" for the form's own.
-	scope string
-	// optional holds the number of segments that lead to each pointer to
-	// a struct on the way to scope, so the rules don't run when the input
-	// leaves one out or sends null.
-	optional []int
-	rules    []Rule
-}
-
-var rulesType = reflect.TypeFor[interface{ Rules() Rules }]()
-
-// gather adds the rules of the structs inside t, which input fills at
-// prefix, to the run. The form at the top keeps its own rules, labels, and
-// messages, which Validate adds, so only the structs below it are gathered.
-// seen counts the structs on the way to prefix.
-func (r *run) gather(t reflect.Type, prefix string, optional []int, embedded bool, seen map[reflect.Type]int) {
-	depth := 0
-	if prefix != "" {
-		depth = strings.Count(prefix, ".") + 1
-	}
-	for {
-		if t.Kind() == reflect.Pointer {
-			t = t.Elem()
-			if prefix != "" && !embedded && t.Kind() == reflect.Struct {
-				optional = append(slices.Clip(optional), depth)
-			}
-			continue
-		}
-		if dot.Sometimes(t) {
-			t = t.Field(0).Type
-			continue
-		}
-		break
-	}
-
-	switch t.Kind() {
-	case reflect.Slice, reflect.Array:
-		r.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
-	case reflect.Map:
-		if t.Key().Kind() == reflect.String {
-			r.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
-		}
-	case reflect.Struct:
-		// A struct inside itself, as a tree's node holds its children, is
-		// followed only as deep as the input sends it.
-		if seen[t] > 0 && (embedded || !r.sends(prefix)) {
-			return
-		}
-		seen[t]++
-		defer func() { seen[t]-- }()
-
-		if prefix != "" && !embedded && reflect.PointerTo(t).Implements(rulesType) {
-			r.add(t, prefix, optional)
-		}
-		for i := range t.NumField() {
-			field := t.Field(i)
-			if name, ok := dot.Name(field); ok {
-				r.gather(field.Type, join(prefix, name), optional, name == "", seen)
-			}
-		}
-	}
-}
-
-// add adds the rules, labels, and messages of the struct t, which input
-// fills at prefix.
-func (r *run) add(t reflect.Type, prefix string, optional []int) {
-	form := reflect.New(t).Interface()
-	rules := form.(interface{ Rules() Rules }).Rules()
-	for key, list := range rules {
-		if _, ok := walk(t, key); !ok {
-			panic(fmt.Sprintf("validation: the rules of %s name %q, which isn't a field of it: rule keys are the fields' json names", t, key))
-		}
-		pattern := prefix + "." + key
-		r.rules[pattern] = append(r.rules[pattern], group{scope: prefix, optional: optional, rules: list})
-	}
-	if form, ok := form.(interface{ Labels() Labels }); ok {
-		for key, label := range form.Labels() {
-			r.labels[prefix+"."+key] = label
-		}
-	}
-	if form, ok := form.(interface{ Messages() Messages }); ok {
-		for key, message := range form.Messages() {
-			if strings.Contains(key, ".") {
-				r.messages[prefix+"."+key] = message
-				continue
-			}
-			// A rule's name alone applies to every field of the struct
-			// that a message for the field and rule doesn't replace.
-			for field := range rules {
-				if _, ok := r.messages[prefix+"."+field+"."+key]; !ok {
-					r.messages[prefix+"."+field+"."+key] = message
-				}
-			}
-		}
-	}
-}
-
-// sends reports whether the input holds a value other than null at the
-// fields that pattern names.
-func (r *run) sends(pattern string) bool {
-	return slices.ContainsFunc(expand(r.data, pattern), func(found match) bool { return found.value != nil })
-}
-
-func join(prefix, name string) string {
-	if prefix == "" || name == "" {
-		return prefix + name
-	}
-
-	return prefix + "." + name
-}
-
 // field returns the field at a path of the input.
 func (r *run) field(path string) Field {
 	place, _ := walk(r.root, path)
@@ -400,6 +285,20 @@ func (r *run) leftOut(path string, sometimes []int) bool {
 	segments := strings.Split(path, ".")
 	for _, depth := range sometimes {
 		if _, present := lookup(r.data, strings.Join(segments[:depth], ".")); !present {
+			return true
+		}
+	}
+
+	return false
+}
+
+// absent reports whether the input leaves out, or sends null for, a
+// pointer to a struct that holds the field at path, optional being the
+// number of segments that lead to each.
+func (r *run) absent(path string, optional []int) bool {
+	segments := strings.Split(path, ".")
+	for _, depth := range optional {
+		if value, _ := lookup(r.data, strings.Join(segments[:depth], ".")); value == nil {
 			return true
 		}
 	}
@@ -446,20 +345,6 @@ func (r *run) check(ctx context.Context, field Field, groups []group) ([]string,
 	return messages, nil
 }
 
-// absent reports whether the input leaves out, or sends null for, a
-// pointer to a struct that holds the field at path, optional being the
-// number of segments that lead to each.
-func (r *run) absent(path string, optional []int) bool {
-	segments := strings.Split(path, ".")
-	for _, depth := range optional {
-		if value, _ := lookup(r.data, strings.Join(segments[:depth], ".")); value == nil {
-			return true
-		}
-	}
-
-	return false
-}
-
 func isImplicit(rule Rule) bool {
 	implicit, ok := rule.(interface{ Implicit() bool })
 
@@ -476,123 +361,6 @@ func isBlank(value any) bool {
 	text, ok := value.(string)
 
 	return value == nil || ok && strings.TrimSpace(text) == ""
-}
-
-func (r *run) message(field Field, failure *Failure) string {
-	text, ok := r.messages.find(field.Path, failure.Rule)
-	if !ok {
-		text = cmp.Or(failure.Message, defaultMessage(failure.Rule, field.Kind()))
-	}
-
-	label := field.Label()
-	values := map[string]string{
-		"attribute": label,
-		"Attribute": upperFirst(label),
-		"ATTRIBUTE": strings.ToUpper(label),
-	}
-	if len(field.stars) > 0 {
-		first := field.stars[0]
-		if index, err := strconv.Atoi(first); err == nil {
-			values["index"], values["position"] = first, strconv.Itoa(index+1)
-		}
-	}
-	maps.Copy(values, failure.Replace)
-
-	// The longest placeholder goes first, so :values isn't read as :value.
-	// One pass replaces them all, so a value that holds a placeholder, such
-	// as a key named :values, stays as it is.
-	names := slices.SortedFunc(maps.Keys(values), func(a, b string) int {
-		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
-	})
-	pairs := make([]string, 0, 2*len(names))
-	for _, name := range names {
-		pairs = append(pairs, ":"+name, values[name])
-	}
-
-	return strings.NewReplacer(pairs...).Replace(text)
-}
-
-func defaultMessage(rule string, kind Kind) string {
-	if text, ok := messages[rule+"."+kind.messageKey()]; ok {
-		return text
-	}
-	if text, ok := messages[rule]; ok {
-		return text
-	}
-
-	return "The :attribute field is invalid."
-}
-
-func upperFirst(text string) string {
-	for i := range text {
-		if i > 0 {
-			return strings.ToUpper(text[:i]) + text[i:]
-		}
-	}
-
-	return strings.ToUpper(text)
-}
-
-func (m Messages) find(path, rule string) (string, bool) {
-	if rule == "" {
-		return "", false
-	}
-	if text, ok := m[path+"."+rule]; ok {
-		return text, true
-	}
-	for _, key := range slices.Sorted(maps.Keys(m)) {
-		at := strings.LastIndex(key, ".")
-		if at > 0 && key[at+1:] == rule && matches(key[:at], path) {
-			return m[key], true
-		}
-	}
-	text, ok := m[rule]
-
-	return text, ok
-}
-
-// of returns the label of the field at path: its label, or else its path
-// in lowercase words, so last_name and lastName read "last name". A path
-// into a list, such as items.2.quantity, stays as it is, as in Laravel.
-func (l Labels) of(path string) string {
-	if label, ok := l[path]; ok {
-		return label
-	}
-	for _, pattern := range slices.Sorted(maps.Keys(l)) {
-		if matches(pattern, path) {
-			return l[pattern]
-		}
-	}
-	if slices.ContainsFunc(strings.Split(path, "."), isIndex) {
-		return path
-	}
-
-	var label strings.Builder
-	for i, r := range path {
-		if i > 0 && 'A' <= r && r <= 'Z' {
-			label.WriteByte(' ')
-		}
-		if r == '_' {
-			r = ' '
-		}
-		label.WriteRune(r)
-	}
-
-	return strings.ToLower(label.String())
-}
-
-func isIndex(segment string) bool {
-	_, err := strconv.ParseUint(segment, 10, 64)
-
-	return err == nil
-}
-
-// matches reports whether a path fits a pattern, whose * segments match any
-// one segment.
-func matches(pattern, path string) bool {
-	patterns, segments := strings.Split(pattern, "."), strings.Split(path, ".")
-
-	return slices.EqualFunc(patterns, segments, func(want, got string) bool { return want == "*" || want == got })
 }
 
 // withFiles returns the input with each upload at its path, so rules see
