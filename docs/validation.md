@@ -777,6 +777,21 @@ func (UpdateAvatar) Rules() validation.Rules {
 }
 ```
 
+For an `<input type="file" name="photos[]" multiple>`, declare the field as a `[]*web.Upload`. Rules on `photos` count the files, and rules on `photos.*` check each file, so this form accepts up to 10 images of up to 5 MB each:
+
+```go
+type StoreAlbum struct {
+	Photos []*web.Upload `json:"photos"`
+}
+
+func (StoreAlbum) Rules() validation.Rules {
+	return validation.Rules{
+		"photos":   {rule.Required, rule.Max(10)},
+		"photos.*": {rule.Image, rule.Max(5120)},
+	}
+}
+```
+
 `Extensions` only looks at the end of the file's name, such as `.csv`, so it can't tell whether a file named `contacts.csv` really is a CSV. Pair `Extensions` with `Mimes`, which checks the file's contents.
 
 <a name="database-records"></a>
