@@ -17,8 +17,7 @@
 - [Logging out](#logging-out)
     - [Logging out other devices](#logging-out-other-devices)
 - [Changing a password](#changing-a-password)
-- [Choosing who can log in](#choosing-who-can-log-in)
-- [Authenticating requests without a session](#authenticating-requests-without-a-session)
+- [Stateless authentication](#authenticating-requests-without-a-session)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -33,7 +32,7 @@ Once you know who the user is, [authorization](authorization.md) decides what th
 <a name="setting-up"></a>
 ## Setting up
 
-New applications come with authentication set up. They have a `User` model, a migration for the `users` table, and the session middleware. The sections below explain each piece, in case you need to change it, such as to log users in by username instead of email.
+New applications include a `User` model, a migration for the `users` table, and the session middleware in `bootstrap/app.go`, while leaving the login, registration, and logout routes up to your application. The sections below explain each piece, in case you need to change it, such as to log users in by username instead of email.
 
 <a name="your-user-type"></a>
 ### Your user type
@@ -102,7 +101,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-The type parameter names your user type. Without other settings, `auth.Session` finds users in that model's table, and users log in with their email address. To log them in by another column, such as a username, set `Username`: `auth.Session[models.User]{Username: "username"}`. To stop some users from logging in, such as suspended accounts, give it [users of your own](#choosing-who-can-log-in).
+The type parameter names your user type. Without other settings, `auth.Session` finds users in that model's table, and users log in with their email address. To log them in by another column, such as a username, set `Username`: `auth.Session[models.User]{Username: "username"}`. If you need to keep specific accounts out of your application, such as suspended users, you may reject their requests in a [middleware](middleware.md) or check their account's status when they [log in](#handling-a-failed-login-yourself).
 
 An application has one `auth.Session` middleware, for one user type. For roles, such as administrators, store the role on your `User` and check it in an [ability](authorization.md).
 
@@ -122,6 +121,8 @@ Laravel sends users to a few of your pages. A guest who visits a protected page 
 ```go
 route.Get("/login", sessions.Create).Name("login")
 ```
+
+Name only the pages your application has. For example, leave out `verification.notice` and `verification.verify` if your users don't verify their email. The links in Laravel's emails fill some parameters of their routes, so the `password.reset` route needs a `{token}` parameter, and the `verification.verify` route needs `{id}` and `{hash}`. If one of these routes lacks a parameter, the application refuses to start, with an error that names the route and the parameter.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -174,7 +175,7 @@ When the email or password is wrong, `Attempt` returns a [validation](validation
 
 On success, `Attempt` gives the session a new ID and stores the user in it. `auth.RedirectIntended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the path you give it.
 
-When you raise `BCRYPT_ROUNDS`, `Attempt` also replaces the user's hash with one made with the new rounds, as [Hashing](hashing.md#determining-if-a-password-needs-to-be-rehashed) describes.
+Laravel hashes passwords with bcrypt. When you raise `BCRYPT_ROUNDS`, `Attempt` hashes the user's password again with the new rounds the next time they log in, as [Hashing](hashing.md#determining-if-a-password-needs-to-be-rehashed) describes.
 
 > [!NOTE]
 > Throttle your login route, so an attacker can't try thousands of passwords a minute. [Rate limiting](rate-limiting.md#counting-only-some-attempts) shows a login handler that allows 5 failed attempts a minute.
@@ -182,7 +183,15 @@ When you raise `BCRYPT_ROUNDS`, `Attempt` also replaces the user's hash with one
 <a name="remembering-users"></a>
 ### Remembering users
 
-Many applications show a "remember me" checkbox on their login form. Pass its value to `Attempt`, as the handler above does. A remembered user gets an encrypted cookie, `remember_web`, that lasts 400 days. After their session ends, the cookie logs them in again on their next visit.
+Many applications show a "remember me" checkbox on their login form. Pass the checkbox's value to `Attempt` as its last argument:
+
+```go
+if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
+	return web.Fail(err)
+}
+```
+
+A remembered user gets an encrypted cookie, `remember_web`, that lasts 400 days. After their session expires, the cookie logs them in again on their next visit.
 
 <a name="logging-in-a-user-you-already-have"></a>
 ### Logging in a user you already have
@@ -213,7 +222,7 @@ func (SignUp) Rules() validation.Rules {
 	return validation.Rules{
 		"name":     {rule.Required, rule.Max(255)},
 		"email":    {rule.Required, rule.Email, rule.Unique("users", "email")},
-		"password": {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password": {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 
@@ -241,7 +250,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-[Hash](hashing.md) the password before you store it, so the plain text never reaches your database.
+[Hash](hashing.md) the password before you store it, so the plain text never reaches your database. The `hash.Password` rule fails validation for a password too long to hash, so the user sees an error on the password field instead of an error page.
 
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
@@ -391,7 +400,19 @@ In a [view](templates.md), `user` returns the logged-in user, or nothing for a g
 
 To learn more about checking the user and their abilities in a view, check out the templates guide's section on [users and abilities](templates.md#users-and-abilities).
 
-`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job that hasn't called `auth.WithUser`. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
+When you only need to know whether someone is logged in, without the user, call `auth.Check`. `auth.ID` returns the logged-in user's ID as text, or `""` for a guest and for a job that hasn't called `auth.WithUser`:
+
+```go
+if auth.Check(r) {
+	// The user is logged in...
+}
+
+if id := auth.ID(r); id != "" {
+	// ...
+}
+```
+
+Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -460,12 +481,12 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in your Inertia middleware and call `inertia.ClearHistory`, as above, so the back button can't restore those pages. Without Inertia, leave out the `ClearHistory` call.
+After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in your Inertia middleware and call `inertia.ClearHistory`, as above, so the back button can't restore those pages.
 
 <a name="logging-out-other-devices"></a>
 ### Logging out other devices
 
-A user who stayed logged in on a shared computer may want to log out there from their own device. To log the user out on their other devices and keep this one logged in, ask for their password and pass it to `auth.UpdatePassword`. Hashing the same password again gives a new hash, and when the hash changes, every other session and "remember me" cookie stops working:
+A user who stayed logged in on a shared computer may want to log out there from their own device. To log the user out of their other sessions without logging out the device they're on, confirm their current password and pass it to `auth.UpdatePassword`:
 
 ```go
 import (
@@ -502,6 +523,8 @@ func LogoutOthers(r *web.Request) *web.Response {
 
 The [`auth.CurrentPassword`](validation.md#current-password) rule rejects the form when the field doesn't match the logged-in user's password.
 
+Laravel stores a signed fingerprint of the user's password hash in each session and "remember me" cookie, and checks it on every request. Bcrypt makes a new random salt each time it hashes a password, so `UpdatePassword` stores a different hash even for the same password. Laravel gives the current device the new fingerprint, so it stays logged in, while every other device's session and "remember me" cookie fails the check on its next request and is logged out.
+
 <a name="changing-a-password"></a>
 ## Changing a password
 
@@ -510,6 +533,7 @@ To change the logged-in user's password, call `auth.UpdatePassword`. It hashes t
 ```go
 import (
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -528,7 +552,7 @@ func (UpdatePassword) Authorize(r *web.Request) error {
 func (UpdatePassword) Rules() validation.Rules {
 	return validation.Rules{
 		"current_password": {rule.Required, auth.CurrentPassword},
-		"password":         {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password":         {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 
@@ -548,54 +572,14 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The form's [`Authorize`](validation.md#authorizing-the-request) method sends a guest to the login page before the form is validated, and `rule.Max(72)` keeps passwords within what bcrypt [reads](hashing.md#password-length).
+The form's [`Authorize`](validation.md#authorizing-the-request) method sends a guest to the login page before the form is validated, and `hash.Password` keeps passwords within what bcrypt [reads](hashing.md#password-length).
 
 Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a command.
 
-<a name="choosing-who-can-log-in"></a>
-## Choosing who can log in
-
-To stop some users from logging in, such as suspended accounts, give the session middleware users of your own. They implement `auth.Users`. Its `FindForLogin` method finds the user who logs in with an email, and its `Find` method loads the logged-in user on every later request. Leave a user out of `FindForLogin` to keep them from logging in. Leave them out of `Find` too, to log them out if they're already logged in.
-
-The shortest way to write them is to embed `auth.ModelUsers`, which has every method, and replace the two finders. These users, in `models/users.go`, leave out users whose `suspended_at` column is set:
-
-```go
-package models
-
-import (
-	"context"
-
-	"github.com/laravel/go-framework/auth"
-	"github.com/laravel/go-framework/model"
-)
-
-type Users struct {
-	auth.ModelUsers[User]
-}
-
-func (Users) Find(ctx context.Context, id string) (*User, error) {
-	user, err := model.Query[User]().WhereNull("suspended_at").Find(ctx, id)
-
-	return auth.Found(&user, err)
-}
-
-func (Users) FindForLogin(ctx context.Context, email string) (*User, error) {
-	user, err := model.Query[User]().WhereNull("suspended_at").Where("email", "=", email).First(ctx)
-
-	return auth.Found(&user, err)
-}
-```
-
-`auth.Found` turns a query that found no row into nil, which the methods return for a user who can't log in. Then give the middleware your users in `bootstrap/app.go`:
-
-```go
-m.Web.Append(auth.Session[models.User]{Users: models.Users{}})
-```
-
 <a name="authenticating-requests-without-a-session"></a>
-## Authenticating requests without a session
+## Stateless authentication
 
-An API client, such as a mobile app or another server, sends an API token with each request instead of a session cookie. To authenticate those requests, write a request guard. A request guard is a function that returns the user whose API token the request carries, or nil.
+API clients, such as mobile apps or other servers, usually authenticate each request with a bearer token, an API key header, or a signed credential instead of a session cookie. To authenticate these stateless requests, write a request guard. A request guard is a function that inspects the incoming request and returns the user it belongs to, or nil when the request can't be authenticated.
 
 Store a hash of each API token rather than the API token itself, so a leaked database doesn't leak working tokens. A SHA-256 hash is enough for a long random token, and unlike a bcrypt hash, the database can look a row up by it. For example, say your `users` table has an `api_token` column that holds the SHA-256 hash. This guard, in `handlers/apitokens/apitokens.go`, reads the API token from the `Authorization: Bearer` header:
 
@@ -656,32 +640,31 @@ import (
 	"testing"
 
 	"app/database/factories"
-	"app/models"
 	"app/tests"
 )
 
 func TestTheDashboardGreetsTheUser(t *testing.T) {
 	client := tests.New(t)
-	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
+	user := client.Create(factories.User)
 
-	client.ActingAs(&user).Get("/dashboard").AssertOK().AssertSee("Taylor")
+	client.ActingAs(&user).Get("/dashboard").AssertOK().AssertSee("Hello, " + user.Name)
 }
 ```
 
 `ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard. To call code of your own as the user, without a request, pass it the client's context, such as `greeting(client.ActingAs(&user).Context())`.
 
-The [`User` factory](factories.md) in new applications creates a user whose password is `password`. To test logging in itself, create one and post to your login route. The client keeps the response's cookies, and with them the session, for its next request:
+The [`User` factory](factories.md) in new applications creates a user whose password is `password`. To test logging in itself, create a user with the factory and post their credentials to your login route. The client keeps the response's cookies, and with them the session, for its next request:
 
 ```go
 import "net/url"
 
 func TestUsersCanLogIn(t *testing.T) {
 	client := tests.New(t)
-	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
+	user := client.Create(factories.User)
 
-	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}).
+	client.Post("/login", url.Values{"email": {user.Email}, "password": {"password"}}).
 		AssertRedirect("/dashboard").
-		AssertAuthenticated()
+		AssertAuthenticatedAs(&user)
 
 	client.Get("/dashboard").AssertOK()
 }

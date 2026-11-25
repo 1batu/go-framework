@@ -40,6 +40,7 @@ import (
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/mail"
@@ -444,7 +445,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, workflowsErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), authguard.CheckPages(router.Lookup), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, workflowsErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()

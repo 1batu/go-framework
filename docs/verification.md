@@ -20,7 +20,7 @@ Before you start, set up [authentication](authentication.md), so users can log i
 <a name="setting-up-verification"></a>
 ## Setting up verification
 
-Laravel reads the user's `Email` and `EmailVerifiedAt` fields, and sets the `email_verified_at` column when a user verifies. New applications already have both fields on `User`, and their `users` migration creates the nullable `email_verified_at` column. If you [wrote your own users](authentication.md#choosing-who-can-log-in) by embedding `auth.ModelUsers`, your users store verifications already.
+Laravel reads the user's `Email` and `EmailVerifiedAt` fields, and sets the `email_verified_at` column when a user verifies. New applications already have both fields on `User`, and their `users` migration creates the nullable `email_verified_at` column.
 
 Verification needs three routes, in your `routes/web.go`. Name the notice page `verification.notice` and the link's handler `verification.verify`, since Laravel sends users to them, and put them behind `Authenticate`, since only a logged-in user can verify:
 
@@ -45,7 +45,7 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 })
 ```
 
-Each link carries the user's ID and a hash of their email address, so the `verification.verify` route needs the `{id}` and `{hash}` parameters. The throttle on the resend route keeps one user from sending themselves thousands of emails, and the throttle on the link's route stops someone from guessing links. Each throttle has a [bucket](rate-limiting.md#throttling-routes) of its own, so a user who has asked for six new links may still open the latest one.
+Each link carries the user's ID and a hash of their email address, so the `verification.verify` route needs the `{id}` and `{hash}` parameters. If the route lacks either one, the application refuses to start, with an error that names the missing parameter. The throttle on the resend route keeps one user from sending themselves thousands of emails, and the throttle on the link's route stops someone from guessing links. Each throttle has a [bucket](rate-limiting.md#throttling-routes) of its own, so a user who has asked for six new links may still open the latest one.
 
 <a name="sending-verification-links"></a>
 ## Sending verification links

@@ -105,21 +105,27 @@ List it in `All`, in `database/migrations/migrations.go`, after the migration th
 {Name: "2026_11_12_000000_add_social_login_to_users_table", Run: addSocialLoginToUsersTable},
 ```
 
-Then add the fields to your `User` model, and make its password a pointer, which is `nil` for a user without one. Keep the model's methods, such as `MailAddress`, which [password reset](passwords.md) emails need:
+Then add the fields to your `User` model, and make its password a pointer, which is `nil` for a user without one. A `social.Provider` field stores `google`, `github`, or `microsoft`. Keep the model's methods, such as `MailAddress`, which [password reset](passwords.md) emails need:
 
 ```go
 // models/user.go
+import (
+	"time"
+
+	"github.com/laravel/go-framework/auth/social"
+)
+
 type User struct {
-	ID              int64      `json:"id"`
-	Name            string     `json:"name"`
-	Email           string     `json:"email"`
-	EmailVerifiedAt *time.Time `json:"email_verified_at"`
-	Password        *string    `json:"-"`
-	RememberToken   *string    `json:"-"`
-	Provider        *string    `json:"provider"`
-	ProviderID      *string    `json:"-"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID              int64            `json:"id"`
+	Name            string           `json:"name"`
+	Email           string           `json:"email"`
+	EmailVerifiedAt *time.Time       `json:"email_verified_at"`
+	Password        *string          `json:"-"`
+	RememberToken   *string          `json:"-"`
+	Provider        *social.Provider `json:"provider"`
+	ProviderID      *string          `json:"-"`
+	CreatedAt       time.Time        `json:"created_at"`
+	UpdatedAt       time.Time        `json:"updated_at"`
 }
 ```
 
@@ -216,9 +222,7 @@ func Callback(r *web.Request) *web.Response {
 }
 
 func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.User, error) {
-	provider := string(profile.Provider)
-
-	linked, err := model.Query[models.User]().Where("provider", "=", provider).Where("provider_id", "=", profile.ID).First(ctx)
+	linked, err := model.Query[models.User]().Where("provider", "=", profile.Provider).Where("provider_id", "=", profile.ID).First(ctx)
 	if err == nil {
 		return &linked, nil
 	}
@@ -234,7 +238,7 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 	user, err := model.Query[models.User]().Where("email", "=", email).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		now := date.Now(ctx)
-		user = models.User{Name: cmp.Or(profile.Name, email), Email: email, EmailVerifiedAt: &now, Provider: &provider, ProviderID: &profile.ID}
+		user = models.User{Name: cmp.Or(profile.Name, email), Email: email, EmailVerifiedAt: &now, Provider: &profile.Provider, ProviderID: &profile.ID}
 
 		return &user, model.Create(ctx, &user)
 	}
@@ -248,7 +252,7 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 		}
 	}
 	if user.Provider == nil {
-		if err := model.Update(ctx, &user, db.Values{"provider": provider, "provider_id": profile.ID}); err != nil {
+		if err := model.Update(ctx, &user, db.Values{"provider": profile.Provider, "provider_id": profile.ID}); err != nil {
 			return nil, err
 		}
 	}

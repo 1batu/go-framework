@@ -677,6 +677,36 @@ func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
 	client.AssertDatabaseMissing("users", db.Values{"id": user.ID, "email_verified_at": nil})
 }
 
+func TestAuthPagesNeedTheParametersTheirLinksFill(t *testing.T) {
+	page := func(*web.Request) *web.Response { return web.Text("page") }
+	opts := options()
+	opts.Routes.Web = func(route *routing.Router, cfg *config.Config) {
+		route.Get("/reset-password", page).Name("password.reset")
+		route.Get("/email/verify/{id}", page).Name("verification.verify")
+	}
+
+	_, err := laravel.New(opts)
+
+	for _, want := range []string{
+		"the route named password.reset is /reset-password, so password reset links can't fill its {token} parameter: give it a path such as /reset-password/{token}",
+		"the route named verification.verify is /email/verify/{id}, so verification links can't fill its {hash} parameter: give it a path such as /email/verify/{id}/{hash}",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New returned %v, want an error that says:\n%s", err, want)
+		}
+	}
+
+	opts.Routes.Web = func(route *routing.Router, cfg *config.Config) {
+		route.Get("/reset-password/{token?}", page).Name("password.reset")
+		route.Domain("{id}.example.com").Get("/verify/{hash:email}", page).Name("verification.verify")
+	}
+	if app, err := laravel.New(opts); err != nil {
+		t.Errorf("New failed for pages that have every parameter: %v", err)
+	} else {
+		_ = app.Close()
+	}
+}
+
 func TestApplicationsReplaceTheBuiltInEmailsWithTheirOwnViews(t *testing.T) {
 	opts := options()
 	opts.Views = fstest.MapFS{

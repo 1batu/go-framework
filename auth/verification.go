@@ -27,7 +27,8 @@ var ErrInvalidVerificationLink error = &web.Error{Status: http.StatusForbidden, 
 // VerificationLink returns a signed link to the route named
 // verification.verify, which works for 60 minutes. The route takes {id} and
 // {hash} parameters: the user's ID, and a hash of their email address, so
-// a link stops working once the address changes.
+// a link stops working once the address changes. An application whose
+// verification.verify route lacks either parameter fails to start.
 func VerificationLink[U any](r *web.Request, user *U) (string, error) {
 	f := fieldsOf(user)
 

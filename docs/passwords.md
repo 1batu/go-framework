@@ -28,7 +28,7 @@ Reset links start with the request's host. The [`TrustHosts`](middleware.md#trus
 <a name="routing"></a>
 ## Routing
 
-A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `routes/web.go`, behind `RedirectIfAuthenticated`, which sends a user who is already logged in to their home page instead. Name the reset form's route `password.reset`, since the links point to it:
+A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `routes/web.go`, behind `RedirectIfAuthenticated`, which sends a user who is already logged in to their home page instead. Name the reset form's route `password.reset`, since the links point to it. Each link carries its reset token in the route's `{token}` parameter, so if the `password.reset` route lacks that parameter, the application refuses to start:
 
 ```go
 import (
@@ -152,6 +152,8 @@ In this example, `mails.ResetPassword` is a [mailable](mail.md#writing-mailables
 The reset page shows a form with the email, a new password and its confirmation, and the token in a hidden field. When the user submits it, pass the form's values to `auth.ResetPassword`:
 
 ```go
+import "github.com/laravel/go-framework/hash"
+
 type NewPassword struct {
 	Token    string `json:"token"`
 	Email    string `json:"email"`
@@ -162,7 +164,7 @@ func (NewPassword) Rules() validation.Rules {
 	return validation.Rules{
 		"token":    {rule.Required},
 		"email":    {rule.Required, rule.Email},
-		"password": {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password": {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 
