@@ -170,11 +170,25 @@ func (l *workflowListCommand) Run(ctx context.Context, c *console.Console) error
 
 	rows := make([][]string, len(runs))
 	for i, run := range runs {
-		rows[i] = []string{string(run.ID), jobLabel(run.Workflow), string(run.Status), localTime(run.CreatedAt)}
+		rows[i] = []string{string(run.ID), jobLabel(run.Workflow), paintStatus(c, run.Status), localTime(run.CreatedAt)}
 	}
 	c.Table([]string{"ID", "Workflow", "Status", "Started at"}, rows)
 
 	return nil
+}
+
+// paintStatus colors a run's or a step's status: green when it completed,
+// red when it failed or was cancelled, and yellow while it isn't done.
+func paintStatus(c *console.Console, status workflow.Status) string {
+	tone := console.Warning
+	switch status {
+	case workflow.Completed:
+		tone = console.Success
+	case workflow.Failed, workflow.Cancelled:
+		tone = console.Error
+	}
+
+	return c.Paint(tone, string(status))
 }
 
 func localTime(t time.Time) string {
@@ -222,7 +236,7 @@ func (s *workflowShowCommand) Run(ctx context.Context, c *console.Console) error
 
 	c.Line("Run       " + string(run.ID))
 	c.Line("Workflow  " + jobLabel(run.Workflow))
-	c.Line("Status    " + string(run.Status))
+	c.Line("Status    " + paintStatus(c, run.Status))
 	c.Line("Queue     " + run.Connection + ":" + run.Queue)
 	if run.Purge && run.Status.Ended() {
 		c.Line("Input     <data deleted>")
@@ -263,7 +277,7 @@ func (s *workflowShowCommand) Run(ctx context.Context, c *console.Console) error
 		if !entry.FinishedAt.IsZero() {
 			took = terminal.Elapsed(entry.FinishedAt.Sub(entry.StartedAt))
 		}
-		rows[i] = []string{string(entry.Kind), entry.Name, string(entry.Status), tries, took, entry.Error}
+		rows[i] = []string{string(entry.Kind), entry.Name, paintStatus(c, entry.Status), tries, took, entry.Error}
 	}
 	c.Table([]string{"Kind", "Name", "Status", "Tries", "Took", "Error"}, rows)
 
