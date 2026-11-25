@@ -387,7 +387,7 @@ func syncClient(t *testing.T) *laraveltest.Client {
 
 func TestTheSyncConnectionRunsAJobAndReturnsItsError(t *testing.T) {
 	q := queue.From(syncClient(t).Context())
-	key := t.Name()
+	key := noteKey(t)
 
 	if _, err := q.Dispatch(t.Context(), noteJob{Key: key, Note: "first"}); err != nil {
 		t.Fatal(err)
@@ -588,7 +588,7 @@ func TestTheWorkersDebugLogShowsTheQueriesThatClaimAJobAndNotEveryPoll(t *testin
 
 func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		ids, err := queue.Bulk(client.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}, noteJob{Key: key, Note: "c"})
 		if err != nil || len(ids) != 3 {
 			t.Fatalf("Bulk returned %v, %v", ids, err)
@@ -610,7 +610,7 @@ func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 
 func TestDelayedBulkJobsWaitOutTheirDelay(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		if _, err := queue.Delay(time.Hour).Bulk(client.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}); err != nil {
 			t.Fatal(err)
 		}
@@ -648,7 +648,7 @@ func TestDelayUntilWaitsUntilATimeOnTheApplicationsClock(t *testing.T) {
 
 func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		client.TravelTo(time.Date(2030, time.March, 4, 9, 0, 0, 0, time.UTC))
 		if _, err := queue.Dispatch(client.Context(), pollJob{Key: key}); err != nil {
 			t.Fatal(err)
@@ -671,7 +671,7 @@ func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
 
 func TestARateLimitedJobWaitsForTheLimitUntilItsRetryForEnds(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		q := queue.From(client.Context())
 		if _, err := queue.Bulk(client.Context(), limitedJob{Key: key}, limitedJob{Key: key}); err != nil {
 			t.Fatal(err)
@@ -726,7 +726,7 @@ func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
 
 func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		id, err := queue.Dispatch(client.Context(), retriedJob{Key: key, Fail: 3})
 		if err != nil {
 			t.Fatal(err)
@@ -758,7 +758,8 @@ func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 
 func TestEachJobRunsWithItsOwnValuesOptions(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		once, thrice := t.Name()+"/once", t.Name()+"/thrice"
+		key := noteKey(t)
+		once, thrice := key+"/once", key+"/thrice"
 		if _, err := queue.Bulk(client.Context(), triedJob{Key: once, Tries: 1}, triedJob{Key: thrice, Tries: 3}); err != nil {
 			t.Fatal(err)
 		}
@@ -796,7 +797,7 @@ func TestAJobCarriesOptionsWithLengthsOfTimeInItsFields(t *testing.T) {
 
 func TestQueueFlushCountsHoursOnTheApplicationsClock(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		if _, err := queue.Dispatch(client.Context(), retriedJob{Key: t.Name(), Fail: 3}); err != nil {
+		if _, err := queue.Dispatch(client.Context(), retriedJob{Key: noteKey(t), Fail: 3}); err != nil {
 			t.Fatal(err)
 		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -813,7 +814,7 @@ func TestQueueFlushCountsHoursOnTheApplicationsClock(t *testing.T) {
 
 func TestAFailedJobWaitsOutItsBackoff(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		q := queue.From(client.Context())
 		if _, err := q.Dispatch(t.Context(), waitingJob{Key: key}); err != nil {
 			t.Fatal(err)
@@ -833,7 +834,7 @@ func TestAFailedJobWaitsOutItsBackoff(t *testing.T) {
 
 func TestEachJobRunsOnceWhenWorkersRace(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		jobs := make([]any, 30)
 		for i := range jobs {
 			jobs[i] = noteJob{Key: key, Note: fmt.Sprint(i)}
@@ -863,7 +864,7 @@ func TestEachJobRunsOnceWhenWorkersRace(t *testing.T) {
 
 func TestAPausedQueueKeepsItsJobsUntilItContinues(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		if _, err := queue.Dispatch(client.Context(), noteJob{Key: key, Note: "ran"}); err != nil {
 			t.Fatal(err)
 		}
@@ -901,7 +902,7 @@ func TestARestartSignalStopsTheWorker(t *testing.T) {
 
 func TestOnlyTheLatestDebouncedDispatchRuns(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		q := queue.From(client.Context())
 		for n := 1; n <= 3; n++ {
 			if _, err := q.Dispatch(t.Context(), debouncedJob{Key: key, Post: 7, N: n}); err != nil {
@@ -929,7 +930,7 @@ func TestOnlyTheLatestDebouncedDispatchRuns(t *testing.T) {
 
 func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 	q := queue.From(syncClient(t).Context())
-	key := t.Name()
+	key := noteKey(t)
 
 	_, err := q.Chain(noteJob{Key: key, Note: "one"}, numberJob{Key: key, Chain: true}, noteJob{Key: key, Note: "three"}).Dispatch(t.Context())
 	if err != nil {
@@ -939,7 +940,7 @@ func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 		t.Errorf("noted %q, want %q", noted(key), want)
 	}
 
-	key = t.Name() + "/failing"
+	key = noteKey(t) + "/failing"
 	_, err = q.Chain(noteJob{Key: key, Note: "one", Fail: 1}, noteJob{Key: key, Note: "two"}).Catch(chainNotes{Key: key}).Dispatch(t.Context())
 	if err == nil {
 		t.Error("Dispatch returned nil, want the first job's error")
@@ -951,7 +952,7 @@ func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 
 func TestAChainContinuesOnTheWorker(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := t.Name()
+		key := noteKey(t)
 		_, err := queue.NewChain(noteJob{Key: key, Note: "one"}, queue.NewBatch(noteJob{Key: key, Note: "batched"}), noteJob{Key: key, Note: "last"}).
 			Dispatch(client.Context())
 		if err != nil {
@@ -972,7 +973,7 @@ func TestABatchCallsItsCallbacksAsItsJobsEnd(t *testing.T) {
 		ctx := client.Context()
 		q := queue.From(ctx)
 
-		key := t.Name() + "/succeeds"
+		key := noteKey(t) + "/succeeds"
 		id, err := queue.NewBatch(noteJob{Key: key, Note: "a"}, queue.NewChain(noteJob{Key: key, Note: "b"}, noteJob{Key: key, Note: "c"})).
 			Name("Import").Then(batchNotes{Key: key}).Catch(batchNotes{Key: key}).Finally(batchNotes{Key: key}).Dispatch(ctx)
 		if err != nil {
@@ -991,7 +992,7 @@ func TestABatchCallsItsCallbacksAsItsJobsEnd(t *testing.T) {
 			t.Errorf("the batch encodes as %s, %v, want its processed jobs and progress", encoded, err)
 		}
 
-		key = t.Name() + "/fails"
+		key = noteKey(t) + "/fails"
 		id, err = q.Batch(noteJob{Key: key, Note: "a", Fail: 1}, noteJob{Key: key, Note: "b"}).
 			Then(batchNotes{Key: key}).Catch(batchNotes{Key: key}).Finally(batchNotes{Key: key}).Dispatch(ctx)
 		if err != nil {
@@ -1012,7 +1013,7 @@ func TestABatchCallsItsCallbacksAsItsJobsEnd(t *testing.T) {
 func TestABatchThatAllowsFailuresSucceedsOnceItsFailedJobsAreRetried(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		q := queue.From(client.Context())
-		key := t.Name()
+		key := noteKey(t)
 		id, err := q.Batch(noteJob{Key: key, Note: "a", Fail: 1}, noteJob{Key: key, Note: "b"}).
 			AllowFailures().Then(batchNotes{Key: key}).Finally(batchNotes{Key: key}).Dispatch(t.Context())
 		if err != nil {
@@ -1046,7 +1047,7 @@ func TestJobMiddlewareWrapsHandleInOrder(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.App.Name = "Podcasts"
 	ctx := laraveltest.New(t, queueOptions(cfg)).Context()
-	key := t.Name()
+	key := noteKey(t)
 	if _, err := queue.From(ctx).Dispatch(t.Context(), guardedJob{Key: key}); err != nil {
 		t.Fatal(err)
 	}
@@ -1072,7 +1073,7 @@ func TestAttemptReportsHowAJobEnded(t *testing.T) {
 		t.Errorf("the slow job failed with %v, want a timeout", result.Err)
 	}
 
-	key := t.Name()
+	key := noteKey(t)
 	result = queuetest.Attempt(t, ctx, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded().AssertChained(noteJob{}, noteJob{})
 	if want := []any{noteJob{Key: key, Note: "prepended"}, noteJob{Key: key, Note: "appended"}}; !slices.Equal(result.Chained, want) {
 		t.Errorf("Chained = %v, want %v", result.Chained, want)
@@ -1094,7 +1095,7 @@ func (run dispatchCommand) Run(ctx context.Context, _ *console.Console) error {
 }
 
 func TestTheFakeRecordsJobsWithoutRunningThem(t *testing.T) {
-	key := t.Name()
+	key := noteKey(t)
 	options := queueOptions(laraveltest.Config())
 	options.Commands = []laravel.Command{dispatchCommand(func(ctx context.Context) error {
 		_, err := queue.OnQueue("podcasts").Delay(10*time.Minute).Dispatch(ctx, noteJob{Key: key, Note: "queued"})

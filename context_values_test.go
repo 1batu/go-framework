@@ -68,7 +68,7 @@ func TestContextValuesCrossIntoQueuedJobsAndTheirLogLines(t *testing.T) {
 		options.Logger = slog.New(web.LogHandler(slog.NewTextHandler(&logs, nil)))
 		client := laraveltest.New(t, options)
 
-		key := t.Name()
+		key := noteKey(t)
 		ctx := log.With(client.Context(), "tenant", "acme")
 		ctx = log.WithHidden(ctx, "impersonator", int64(7))
 		if _, err := queue.NewChain(tenantJob{Key: key}, tenantJob{Key: key, Fail: true}).Dispatch(ctx); err != nil {

@@ -137,7 +137,7 @@ func create[T any](t *testing.T, conn *db.DB, m T) T {
 
 func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		client, key := modelsClient(t, cfg, conn), t.Name()
+		client, key := modelsClient(t, cfg, conn), noteKey(t)
 		ctx := client.Context()
 		ada, grace := create(t, conn, jobUser{Name: "Ada"}), create(t, conn, jobUser{Name: "Grace"})
 		first := create(t, conn, jobPost{UserID: ada.ID, Title: "First"})
@@ -184,7 +184,7 @@ func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 
 func TestAJobWhoseModelIsGoneFailsForGoodWithoutItsFailedMethod(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		client, key := modelsClient(t, cfg, conn), t.Name()
+		client, key := modelsClient(t, cfg, conn), noteKey(t)
 		ctx := client.Context()
 		ada, grace := create(t, conn, jobUser{Name: "Ada"}), create(t, conn, jobUser{Name: "Grace"})
 		id, err := queue.Dispatch(ctx, greetJob{Key: key, User: ada, Editor: &grace})
@@ -212,7 +212,7 @@ func TestAJobWhoseModelIsGoneFailsForGoodWithoutItsFailedMethod(t *testing.T) {
 
 func TestDeleteWhenMissingModelsDeletesTheJobAndEndsItsChain(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		client, key := modelsClient(t, cfg, conn), t.Name()
+		client, key := modelsClient(t, cfg, conn), noteKey(t)
 		ctx := client.Context()
 		ada := create(t, conn, jobUser{Name: "Ada"})
 		if _, err := queue.NewChain(forgetJob{Key: key, User: ada}, noteJob{Key: key, Note: "next"}).Dispatch(ctx); err != nil {
@@ -228,7 +228,7 @@ func TestDeleteWhenMissingModelsDeletesTheJobAndEndsItsChain(t *testing.T) {
 		}
 		client.AssertDatabaseCount("apptest_jobs", 0).AssertDatabaseCount("apptest_failed_jobs", 0)
 
-		key = t.Name() + "/batch"
+		key = noteKey(t) + "/batch"
 		grace := create(t, conn, jobUser{Name: "Grace"})
 		_, err := queue.NewBatch(forgetJob{Key: key, User: grace}, noteJob{Key: key, Note: "b"}).
 			Then(batchNotes{Key: key}).Catch(batchNotes{Key: key}).Finally(batchNotes{Key: key}).Dispatch(ctx)
@@ -261,7 +261,7 @@ func TestAModelFieldReadsFromTheConnectionItsTagNames(t *testing.T) {
 		}
 		north := create(t, reporting, jobRegion{Name: "North"})
 		cfg.Database.Connections = map[string]config.Connection{"reporting": {URL: reportingURL}}
-		client, key := modelsClient(t, cfg, conn, summarizeJob{}), t.Name()
+		client, key := modelsClient(t, cfg, conn, summarizeJob{}), noteKey(t)
 
 		if _, err := queue.Dispatch(client.Context(), summarizeJob{Key: key, Region: north}); err != nil {
 			t.Fatal(err)
@@ -280,7 +280,7 @@ func TestAModelFieldReadsFromTheConnectionItsTagNames(t *testing.T) {
 func TestDispatchSyncInATransactionReadsItsModelsThroughIt(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		createJobModelTables(t, conn)
-		client, key := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: modelJobs, Drivers: databaseDrivers}), t.Name()
+		client, key := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: modelJobs, Drivers: databaseDrivers}), noteKey(t)
 
 		err := db.Transaction(client.Context(), func(ctx context.Context) error {
 			ada := jobUser{Name: "Ada"}

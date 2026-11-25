@@ -53,7 +53,7 @@ func queueReceipt(key string) func(e orderPlaced) receiptJob {
 }
 
 func TestAQueuedListenerRunsItsJobOnTheQueue(t *testing.T) {
-	key := t.Name()
+	key := noteKey(t)
 	app, err := laravel.New(laravel.Options{
 		Config:    laraveltest.Config(),
 		Env:       config.NewEnv(nil),
@@ -196,7 +196,7 @@ func TestTheWorkersQueueEventsReachTheApplicationsListeners(t *testing.T) {
 		cfg.Queue.Connections["database"] = jobs
 		cfg.Queue.Failed.Table = "apptest_failed_jobs"
 		cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
-		key := t.Name()
+		key := noteKey(t)
 		options := laravel.Options{
 			Config:  cfg,
 			Drivers: databaseDrivers,
@@ -236,7 +236,7 @@ func TestTheWorkersQueueEventsReachTheApplicationsListeners(t *testing.T) {
 }
 
 func TestDispatchSyncInATransactionRunsTheJobAtOnce(t *testing.T) {
-	key := t.Name()
+	key := noteKey(t)
 	options := laravel.Options{Drivers: []db.Driver{sqlite.Driver}, Config: laraveltest.Config(), Jobs: []any{noteJob{}}}
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
