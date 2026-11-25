@@ -168,7 +168,7 @@ If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.a
 
 Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
 
-Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs.
+SQS delays a message by at most 15 minutes, but you may still dispatch a job with a longer delay, and Laravel holds the job until it's due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs.
 
 <a name="fifo-queues"></a>
 #### FIFO queues
@@ -534,6 +534,8 @@ With these options, a job that keeps failing waits 10 seconds before its second 
 | `RetryFor` | How long after its dispatch the job may keep running again. Replaces `Tries` | No limit |
 | `MaxErrors` | How many runs may fail before the job [fails for good](#limiting-errors) | No limit besides `Tries` |
 | `DebounceFor`, `MaxWait` | How long a dispatch waits for a later dispatch to [replace it](#debounced-jobs) | Not debounced |
+
+The worker calls `JobOptions` on the job it reads from the queue, so a change to the method applies to the jobs already waiting on the queue once you deploy it. Because the method receives the job, it may also return options from the job's fields, such as a `Tries` that the code dispatching the job chose.
 
 A timeout ends the run's context and fails the run. Go can't stop a goroutine from outside, so pass `ctx` to the queries and requests your job makes, and those queries and requests stop when the context ends.
 
@@ -951,6 +953,8 @@ A batch that allows failures calls its `Catch` callbacks after its first failure
 go run . queue:retry-batch 01a1cd68-56b9-78a0-97cb-35ffb6a41b05
 ```
 
+A retried job may add jobs to its finished batch, or continue its chain. The batch then stays open until those jobs finish, and calls its `Finally` callbacks again, so write `Finally` callbacks that are safe to run twice.
+
 <a name="pruning-batches"></a>
 ### Pruning batches
 
@@ -1111,7 +1115,7 @@ go run . queue:clear database --queue=emails
 <a name="queue-events"></a>
 ### Queue events
 
-You may want to report failed jobs to a service of your own, or record how long jobs take. The worker dispatches a `queue.JobProcessed` [event](events.md) after each run of a job, and a `queue.JobFailed` event after a job fails for good. `JobProcessed` holds the run's `Outcome` and `Duration`, and `JobFailed` holds the error in `Err`. Both events hold the job's `ID`, `Name`, `Connection`, `Queue`, and `Attempt` in their `Job` field. For example, this listener logs each job that fails for good:
+You may want to report failed jobs to a service of your own, or record how long jobs take. The worker dispatches a `queue.JobProcessed` [event](events.md) after each run of a job, and a `queue.JobFailed` event after a job fails for good. `JobProcessed` holds the run's `Duration` and its `Outcome`, which is `queue.Succeeded`, `queue.Released`, `queue.Deleted`, `queue.Debounced`, `queue.Retrying`, or `queue.Failed`. `JobFailed` holds the error in `Err`. Both events hold the job's `ID`, `Name`, `Connection`, `Queue`, and `Attempt` in their `Job` field. For example, this listener logs each job that fails for good:
 
 ```go
 func ReportFailedJob(ctx context.Context, e queue.JobFailed) error {
@@ -1205,7 +1209,7 @@ func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 }
 ```
 
-The match function receives a `queuetest.Job`, which holds the job in `Job` along with its `ID`, `Connection`, `Queue`, and `Delay`. The job's fields read as a worker would read them after the queue stores them. The fake also has `AssertNotPushed` and `AssertNothingPushed()`, and `Pushed[T]()` returns the recorded jobs of a type.
+The match function receives a `queuetest.Job`, which holds the job in `Job` along with its `ID`, `Connection`, `Queue`, and `Delay`. The job's fields read as a worker would read them after the queue stores them, so a job that the queue can't store fails your test. Inside a [transaction](#jobs-and-database-transactions), the fake records a job once the transaction commits, and records nothing on a rollback. The fake also has `AssertNotPushed` and `AssertNothingPushed()`, and `Pushed[T]()` returns the recorded jobs of a type.
 
 Sometimes a test should run most jobs and fake only a few, such as a job that calls a payment provider. To fake only some jobs, pass `queuetest.Only(jobs.ProcessPodcast{})`, or fake every job except some with `queuetest.Except(jobs.SendInvoice{})`. The jobs that the fake doesn't record dispatch as usual.
 

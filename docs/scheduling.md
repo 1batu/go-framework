@@ -100,6 +100,9 @@ The `schedule:run` command starts every task that's due in the current minute. O
 
 Due tasks run at the same time, and `schedule:run` waits for all of them to finish before it exits. If a task fails, the scheduler logs the error, still runs the other tasks, and then exits with status 1. The scheduler doesn't catch up on minutes it missed, such as while the server was down.
 
+> [!NOTE]
+> On [Laravel Cloud](https://cloud.laravel.com), Laravel Cloud runs the scheduler for your application, so you don't need a cron entry.
+
 <a name="running-the-scheduler-locally"></a>
 ### Running the scheduler locally
 
