@@ -61,16 +61,16 @@ type Set struct {
 // replaces a namespace's view that doesn't exist.
 func New(options Options) (*Set, error) {
 	s := &Set{options: options}
-	c, err := s.compile()
 	if options.Reload {
 		// During development, a view that doesn't parse fails the pages
 		// that render it, until it's fixed.
-		if err != nil {
-			c = &compiled{err: err}
-		}
-		c.stamp = fingerprint(options.App)
-	} else if err != nil {
-		return nil, err
+		_, _ = s.load()
+		return s, nil
+	}
+
+	c := s.compile()
+	if c.err != nil {
+		return nil, c.err
 	}
 	s.current.Store(c)
 
@@ -81,7 +81,7 @@ func New(options Options) (*Set, error) {
 func (s *Set) Has(name string) bool {
 	c, err := s.load()
 
-	return err == nil && c.html.files[name] != nil
+	return err == nil && c.html[name] != nil
 }
 
 // Render renders the HTML view named name with data. Given fragments, it
@@ -92,13 +92,13 @@ func (s *Set) Render(ctx context.Context, w io.Writer, name string, data any, fr
 	if err != nil {
 		return err
 	}
-	v, err := c.view(s, name)
+	v, err := c.view(name)
 	if err != nil {
 		return err
 	}
 
 	b := v.get(s)
-	defer v.put(b)
+	defer v.pool.Put(b)
 	b.ctx.Context = ctx
 	defer func() { b.ctx.Context = nil }()
 	if len(fragments) == 0 {
@@ -123,7 +123,7 @@ func (s *Set) RenderText(ctx context.Context, w io.Writer, name string, data any
 	if err != nil {
 		return err
 	}
-	if c.text.files[name] == nil {
+	if c.text[name] == nil {
 		return fmt.Errorf("view: there's no text view named %s: add resources/views/%s.txt", name, strings.ReplaceAll(name, ".", "/"))
 	}
 
@@ -174,14 +174,11 @@ func (s *Set) load() (*compiled, error) {
 	if c := s.current.Load(); c != nil && c.stamp == stamp {
 		return c, c.err
 	}
-	c, err := s.compile()
-	if err != nil {
-		c = &compiled{err: err}
-	}
+	c = s.compile()
 	c.stamp = stamp
 	s.current.Store(c)
 
-	return c, err
+	return c, c.err
 }
 
 // fingerprint describes the files of fsys, so a change to one changes it.
@@ -204,7 +201,8 @@ func fingerprint(fsys fs.FS) string {
 	return stamp.String()
 }
 
-// compiled is every view, parsed.
+// compiled is every view, parsed, or the error that kept them from
+// parsing.
 type compiled struct {
 	html, text library
 	views      sync.Map
@@ -213,9 +211,7 @@ type compiled struct {
 }
 
 // A library is the parsed files of one kind, HTML or text, by name.
-type library struct {
-	files map[string]*file
-}
+type library map[string]*file
 
 // A file is one view's parse trees: its own, named after it, and its
 // {{define}} blocks.
@@ -240,7 +236,8 @@ func (f *file) ordered() []*parse.Tree {
 	return trees
 }
 
-func (s *Set) compile() (*compiled, error) {
+// compile parses every view.
+func (s *Set) compile() *compiled {
 	sources := map[string]source{}
 	var errs []error
 	for _, namespace := range slices.Sorted(maps.Keys(s.options.Namespaces)) {
@@ -267,26 +264,19 @@ func (s *Set) compile() (*compiled, error) {
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
-		return nil, err
+		return &compiled{err: err}
 	}
 
-	stubs := s.funcs(context.Background())
+	stubs := texttemplate.FuncMap(s.funcs(context.Background()))
 	stubs["render"] = func(string, any) (template.HTML, error) { return "", nil }
-	c := &compiled{
-		html: library{files: map[string]*file{}},
-		text: library{files: map[string]*file{}},
-	}
+	c := &compiled{html: library{}, text: library{}}
 	for _, id := range slices.Sorted(maps.Keys(sources)) {
 		src := sources[id]
-		var trees map[string]*parse.Tree
-		var err error
-		lib := &c.html
+		lib := c.html
 		if src.ext == ".txt" {
-			lib = &c.text
-			trees, err = parseText(src, stubs)
-		} else {
-			trees, err = parseHTML(src, stubs)
+			lib = c.text
 		}
+		trees, err := parseTrees(src, stubs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("view: %s doesn't parse: %w", src.path, err))
 			continue
@@ -295,10 +285,13 @@ func (s *Set) compile() (*compiled, error) {
 		for _, tree := range trees {
 			f.refs = append(f.refs, references(tree.Root)...)
 		}
-		lib.files[src.name] = f
+		lib[src.name] = f
+	}
+	if err := errors.Join(errs...); err != nil {
+		return &compiled{err: err}
 	}
 
-	return c, errors.Join(errs...)
+	return c
 }
 
 // A source is one view's file.
@@ -334,23 +327,11 @@ func collect(fsys fs.FS, prefix string, sources map[string]source) error {
 	})
 }
 
-func parseHTML(src source, funcs template.FuncMap) (map[string]*parse.Tree, error) {
-	t, err := template.New(src.name).Funcs(funcs).Parse(src.text)
-	if err != nil {
-		return nil, err
-	}
-	trees := map[string]*parse.Tree{}
-	for _, x := range t.Templates() {
-		if x.Tree != nil {
-			trees[x.Name()] = x.Tree
-		}
-	}
-
-	return trees, nil
-}
-
-func parseText(src source, funcs template.FuncMap) (map[string]*parse.Tree, error) {
-	t, err := texttemplate.New(src.name).Funcs(texttemplate.FuncMap(funcs)).Parse(src.text)
+// parseTrees parses a view's file into its parse trees, by name. HTML views
+// parse as text/template does too: html/template escapes a tree only when
+// it executes.
+func parseTrees(src source, funcs texttemplate.FuncMap) (map[string]*parse.Tree, error) {
+	t, err := texttemplate.New(src.name).Funcs(funcs).Parse(src.text)
 	if err != nil {
 		return nil, err
 	}
@@ -425,14 +406,14 @@ func references(node parse.Node) []string {
 // through other files, with the view's own file last. A name resolves only
 // to the file it names, so a block that a view doesn't define fails rather
 // than borrowing another view's.
-func (l *library) closure(name string) []*file {
+func (l library) closure(name string) []*file {
 	seen := map[string]bool{name: true}
 	queue := []string{name}
 	for len(queue) > 0 {
-		f := l.files[queue[0]]
+		f := l[queue[0]]
 		queue = queue[1:]
 		for _, ref := range f.refs {
-			if l.files[ref] != nil && !seen[ref] {
+			if l[ref] != nil && !seen[ref] {
 				seen[ref] = true
 				queue = append(queue, ref)
 			}
@@ -442,11 +423,11 @@ func (l *library) closure(name string) []*file {
 	var files []*file
 	for _, other := range slices.Sorted(maps.Keys(seen)) {
 		if other != name {
-			files = append(files, l.files[other])
+			files = append(files, l[other])
 		}
 	}
 
-	return append(files, l.files[name])
+	return append(files, l[name])
 }
 
 // A view is one HTML view's set, parsed and never executed, which each
@@ -457,11 +438,11 @@ type view struct {
 }
 
 // view returns the HTML view named name, building its set the first time.
-func (c *compiled) view(s *Set, name string) (*view, error) {
+func (c *compiled) view(name string) (*view, error) {
 	if v, ok := c.views.Load(name); ok {
 		return v.(*view), nil
 	}
-	if c.html.files[name] == nil {
+	if c.html[name] == nil {
 		return nil, fmt.Errorf("view: there's no view named %s: add resources/views/%s.html", name, strings.ReplaceAll(name, ".", "/"))
 	}
 
@@ -509,10 +490,6 @@ func (v *view) get(s *Set) *binding {
 	t.Funcs(funcs)
 
 	return b
-}
-
-func (v *view) put(b *binding) {
-	v.pool.Put(b)
 }
 
 // dict returns a map of the names and values given in pairs, for a
