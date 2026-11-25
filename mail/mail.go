@@ -434,7 +434,8 @@ func (m *Mailer) render(ctx context.Context, message Message, text bool) (string
 	if m.app.viewCtx != nil {
 		ctx = m.app.viewCtx(ctx)
 	}
-	ctx = viewrequest.With(ctx, viewApp{config: m.app.config})
+	// A mail view renders for no request, even when the caller has one.
+	ctx = viewrequest.With(ctx, nil)
 
 	var body bytes.Buffer
 	var err error
@@ -509,11 +510,3 @@ func IsText(ctx context.Context) bool {
 
 	return text
 }
-
-// viewApp is what a mail view reads, where there's no request: the
-// configuration of the mailer it renders for.
-type viewApp struct {
-	config *config.Config
-}
-
-func (a viewApp) Config() *config.Config { return a.config }
