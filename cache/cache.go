@@ -200,12 +200,12 @@ func (c *Cache) readMany(ctx context.Context, keys []string) ([][]byte, error) {
 		return raws, nil
 	}
 
-	if many, ok := c.store.(ManyStore); ok {
+	if _, ok := c.store.(ManyStore); ok {
 		prefixed := make([]string, len(missing))
 		for j, i := range missing {
 			prefixed[j] = c.prefix + keys[i]
 		}
-		read, err := many.GetMany(ctx, prefixed)
+		read, err := c.ops().GetMany(ctx, prefixed)
 		if err != nil {
 			return nil, err
 		}
@@ -251,8 +251,8 @@ func (c *Cache) PutMany(ctx context.Context, values map[string]any, ttl time.Dur
 	if len(raws) == 0 {
 		return nil
 	}
-	if many, ok := c.store.(ManyStore); ok {
-		return many.PutMany(ctx, raws, ttl)
+	if _, ok := c.store.(ManyStore); ok {
+		return c.ops().PutMany(ctx, raws, ttl)
 	}
 	for key, raw := range raws {
 		if err := c.ops().Put(ctx, key, raw, ttl); err != nil {

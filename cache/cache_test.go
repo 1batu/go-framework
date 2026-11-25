@@ -25,6 +25,7 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/redis"
+	"github.com/laravel/go-framework/web"
 )
 
 // each runs test on a memory store, and on a database store on SQLite, and
@@ -757,4 +758,37 @@ func TestTheApplicationsCacheIsReachedFromACommandAndATestsContext(t *testing.T)
 		}
 	}()
 	_, _, _ = cache.Get[string](t.Context(), "greeting")
+}
+
+func TestTheCacheLogsEachKeyWithoutItsPrefixOrValue(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
+	ctx := (&web.Kernel{Cache: cache.New(cache.NewMemoryStore(), "app_"), Logger: logger}).Context(t.Context())
+
+	if _, err := cache.Remember(ctx, "users:count", time.Minute, func(context.Context) (int, error) { return 42, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cache.Get[int](ctx, "users:count"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Forget(ctx, "users:count"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := `level=DEBUG msg="cache missed" store=memory key=users:count
+level=DEBUG msg="cache written" store=memory key=users:count
+level=DEBUG msg="cache hit" store=memory key=users:count
+level=DEBUG msg="cache forgotten" store=memory key=users:count
+`
+	if logs.String() != want {
+		t.Errorf("the cache logged\n%s\nwant\n%s", logs.String(), want)
+	}
 }

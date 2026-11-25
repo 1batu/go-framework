@@ -19,6 +19,7 @@
     - [Waiting for a lock](#waiting-for-a-lock)
     - [Managing locks across processes](#managing-locks-across-processes)
     - [Refreshing locks](#refreshing-locks)
+- [Logging](#logging)
 - [Cache stores of your own](#cache-stores-of-your-own)
 - [Testing](#testing)
 
@@ -464,6 +465,31 @@ A restored lock doesn't know the lifetime it was taken with, so `Refresh` fails 
 ```go
 refreshed, err := cache.RestoreLock(r, "processing", r.String("lock_owner")).RefreshFor(r, 2*time.Minute)
 ```
+
+<a name="logging"></a>
+## Logging
+
+When a page is slower than you expect, or a value you cached doesn't show up, it helps to see what the cache does on each request. Laravel [logs](logging.md) each key that the cache reads, writes, or removes at the `debug` level, so set `LOG_LEVEL` to `debug` in your `.env` file to see the lines:
+
+```ini
+LOG_LEVEL=debug
+```
+
+Each line names the store and the key without `CACHE_PREFIX`, and leaves out the value, so cached tokens stay out of your log. A line that a handler writes carries the request's ID, so you can find every key that one request read:
+
+```text
+time=2026-11-10T14:03:27.512Z level=DEBUG msg="cache missed" store=redis key=users:count request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
+```
+
+| Message | Laravel logs it when |
+| --- | --- |
+| `cache hit` | A read finds a value. |
+| `cache missed` | A read finds no value. |
+| `cache written` | A value is stored, or a counter changes. |
+| `cache forgotten` | A key is removed. |
+| `cache flushed` | A store is flushed. |
+
+A read that a [memo](#memoizing-reads) answers doesn't reach the store, so it isn't logged.
 
 <a name="cache-stores-of-your-own"></a>
 ## Cache stores of your own
