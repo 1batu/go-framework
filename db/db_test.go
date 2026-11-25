@@ -1516,6 +1516,92 @@ func TestDatabaseSQLMethodsTakeTurnsInATransaction(t *testing.T) {
 	})
 }
 
+// TestPreparedStatementsTakeTurnsInATransaction uses one statement that
+// PrepareContext prepared in a transaction from several goroutines, beside
+// the transaction's other queries, as sqlc's prepared queries do.
+func TestPreparedStatementsTakeTurnsInATransaction(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
+		defer cancel()
+		placeholder := "?"
+		if conn.Dialect() == db.Postgres {
+			placeholder = "$1"
+		}
+
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			title, err := db.From(ctx).PrepareContext(ctx, "select title from dbtest_posts where votes >= "+placeholder+" order by id")
+			if err != nil {
+				return err
+			}
+			defer title.Close()
+			vote, err := db.From(ctx).PrepareContext(ctx, "update dbtest_posts set votes = votes + 1 where id = "+placeholder)
+			if err != nil {
+				return err
+			}
+			defer vote.Close()
+
+			read := func(ctx context.Context) error {
+				for range 10 {
+					var first string
+					if err := title.QueryRowContext(ctx, 0).Scan(&first); err != nil || first == "" {
+						return fmt.Errorf("QueryRowContext read %q, %w", first, err)
+					}
+					rows, err := title.QueryContext(ctx, 0)
+					if err != nil {
+						return err
+					}
+					var titles []string
+					for rows.Next() {
+						var title string
+						if err := rows.Scan(&title); err != nil {
+							return err
+						}
+						titles = append(titles, title)
+					}
+					if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(titles) != 3 {
+						return fmt.Errorf("QueryContext read %q, %w", titles, err)
+					}
+					var posts []Post
+					if err := db.Table("dbtest_posts").Get(ctx, &posts); err != nil {
+						return err
+					}
+					if _, err := vote.ExecContext(ctx, posts[0].ID); err != nil {
+						return err
+					}
+				}
+
+				return nil
+			}
+
+			var wg sync.WaitGroup
+			errs := make(chan error, 8)
+			for range 8 {
+				wg.Go(func() { errs <- read(db.Concurrent(ctx)) })
+			}
+			wg.Wait()
+			close(errs)
+
+			var failures []error
+			for err := range errs {
+				failures = append(failures, err)
+			}
+			if err := errors.Join(failures...); err != nil {
+				return err
+			}
+
+			votes, err := db.Table("dbtest_posts").Sum[int64](ctx, "votes")
+			if err != nil || votes != 611+80 {
+				return fmt.Errorf("the posts have %d votes, %w, want each of the 80 prepared updates", votes, err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestWorkThatWouldWaitForItselfInATransactionFails(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
