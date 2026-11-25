@@ -274,7 +274,9 @@ func (f Field) base() string {
 }
 
 // Repeated reports whether another field that the same rule key names holds
-// the same value, such as another items.*.sku for items.2.sku. Text and
+// the same value, such as another items.*.sku for items.2.sku. A key of a
+// nested struct's Rules method names the fields of the same struct, so a
+// track's artists.* compares only with that track's artists. Text and
 // numbers compare by how they read, so "1" and 1 repeat each other, and
 // lists and objects compare in full.
 func (f Field) Repeated() bool {
@@ -282,13 +284,17 @@ func (f Field) Repeated() bool {
 		return false
 	}
 
-	counts, ok := f.run.counts[f.pattern]
+	pattern := f.pattern
+	if f.scope != "" {
+		pattern = f.base() + strings.TrimPrefix(f.pattern, f.scope)
+	}
+	counts, ok := f.run.counts[pattern]
 	if !ok {
 		counts = map[string]int{}
-		for _, found := range expand(f.run.data, f.pattern) {
+		for _, found := range expand(f.run.data, pattern) {
 			counts[sameness(found.value)]++
 		}
-		f.run.counts[f.pattern] = counts
+		f.run.counts[pattern] = counts
 	}
 
 	return counts[sameness(f.Value)] > 1
