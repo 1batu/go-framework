@@ -24,7 +24,6 @@ func Funcs(ctx context.Context) template.FuncMap {
 			return name
 		},
 		"editPost": EditPost,
-		"list":     func(items ...string) []string { return items },
 	}
 }
 
