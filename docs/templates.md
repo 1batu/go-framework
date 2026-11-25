@@ -513,7 +513,7 @@ Values often need formatting before they reach the page, such as a date in your 
 | `default` | A fallback for an empty value, such as `""`, `0`, `nil`, or a zero `time.Time`: `{{.Bio \| default "No bio yet."}}`. |
 | `round` | A number rounded to whole numbers, or to the decimals you give: `{{round 2 .Average}}`. A [`numeric.Decimal`](database.md#dates-times-and-decimals) rounds exactly and keeps those decimals, so `{{round 2 .Price}}` of `19.5` is `19.50`. |
 
-Both also take a [`date.Date`](time.md#calendar-dates), for which `forHumans` says `today`, `in 3 days`, or `2 weeks ago`. `date` and `forHumans` render nothing for a nil `*time.Time` or `*date.Date`, so a nullable column such as `PublishedAt` doesn't need an `if` around it.
+`date` and `forHumans` also accept a [`date.Date`](time.md#calendar-dates), where `forHumans` formats values as `today`, `in 3 days`, or `2 weeks ago`. Both render nothing for a nil `*time.Time` or `*date.Date`, so a nullable column such as `PublishedAt` doesn't need an `if` around it.
 
 <a name="working-with-lists"></a>
 ### Working with lists
@@ -592,9 +592,9 @@ ViewFuncs: func(ctx context.Context) template.FuncMap {
 <p>{{daysLeft .Trial.EndsAt}} days left in your trial.</p>
 ```
 
-`daysLeft` reads the time from the application's clock with `date.Now(ctx)`, so [time travel](testing.md#time-travel) in a test moves it too.
+`daysLeft` reads the current time from the application's clock with `date.Now(ctx)`, so [time travel](testing.md#time-travel) in tests affects it too.
 
-For a value rather than a function, such as the team the user works in, a middleware may share the value with every view instead. To learn how, check out the views guide's section on [sharing data with all views](views.md#sharing-data-with-all-views).
+To share a value rather than a function, such as the user's current team, use `view.Share` from a middleware instead. To learn how, check out the views guide's section on [sharing data with all views](views.md#sharing-data-with-all-views).
 
 If your function has the same name as one of Laravel's helpers, your views use your function instead.
 

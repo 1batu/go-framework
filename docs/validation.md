@@ -477,7 +477,7 @@ func Store(r *web.Request) *web.Response {
 
 To reject a nested field, name the field by its path, such as `items.0.quantity`.
 
-If you'd like to collect errors as you go, declare a `validation.Errors` and call `Add` with a field's path and a message for each problem you find. A field may get several messages. When you fail with the errors, Laravel redirects the user back to the form with every error you added, or gives an API client a `422` JSON response that lists them. For example, this handler checks each item of an order against the stock of its product:
+If you'd like to collect several errors as you check the input, declare a `validation.Errors` and call `Add` with a field path and message for each problem you find. You may add more than one message to the same field. When you return the errors through `web.Fail`, Laravel redirects a browser back to the form with every error you added, or returns a `422` JSON response to an API client. For example, this handler checks each item in an order against the product's available stock:
 
 ```go
 func Store(r *web.Request) *web.Response {
@@ -600,7 +600,7 @@ Most rules skip a field that's missing or empty. These rules check whether the f
 | `Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"`, as a checked box sends |
 | `Declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 
-When one of these rules fails, Laravel skips the field's later rules. The one rule that doesn't do this is `Prohibited`. If a field the user shouldn't have sent is also malformed, the user sees both errors.
+When one of these rules fails, Laravel skips the remaining rules on that field. `Prohibited` is an exception: if a prohibited field is also malformed, the user sees both errors.
 
 <a name="text-and-choices"></a>
 ### Text and choices
@@ -721,7 +721,7 @@ func (StoreBooking) Rules() validation.Rules {
 
 Laravel compares dates with today's date in UTC, from the application's clock, so a test may move today with the test client's `TravelTo`. For a user in another part of the world, today may already be tomorrow.
 
-A comparison such as `After` compares two dates, or two timestamps. When both fields hold timestamps, the rule compares the moments they describe, not the clock times as written, so `2026-02-28T09:30:00-05:00` is after `2026-02-28T10:00:00Z`. A comparison fails with its own message, such as "The ends on field must be a date after or equal to starts on.", when either field isn't a date or a timestamp, when one is a date and the other a timestamp, and when the other field is missing. Add `rule.Date` before the comparison to also tell the user that the text isn't a date.
+A comparison such as `After` compares two dates, or two timestamps. When both fields hold timestamps, the rule compares the moments they describe, not the clock times as written, so `2026-02-28T09:30:00-05:00` is after `2026-02-28T10:00:00Z`. A comparison fails with its own message, such as "The ends on field must be a date after or equal to starts on.", when either field isn't a date or a timestamp, when one is a date and the other is a timestamp, or when the other field is missing. Add `rule.Date` before the comparison if you also want to report that the value isn't a valid date.
 
 A browser's `datetime-local` input sends local time without a UTC offset, such as `2026-02-28T09:30`, which a `time.Time` field can't read. Declare that field as a `string` with `rule.DateFormat("2006-01-02T15:04")`, and parse the text in the handler with `time.ParseInLocation`.
 
@@ -777,7 +777,7 @@ func (UpdateAvatar) Rules() validation.Rules {
 }
 ```
 
-For an `<input type="file" name="photos[]" multiple>`, declare the field as a `[]*web.Upload`. Rules on `photos` count the files, and rules on `photos.*` check each file, so this form accepts up to 10 images of up to 5 MB each:
+To validate a multiple-file input such as `<input type="file" name="photos[]" multiple>`, declare the field as `[]*web.Upload`. Rules on `photos` check the list as a whole, such as how many files were uploaded, while rules on `photos.*` check each file. For example, this form accepts up to 10 images of up to 5 MB each:
 
 ```go
 type StoreAlbum struct {
@@ -937,7 +937,7 @@ func (UpdatePassword) Rules() validation.Rules {
 }
 ```
 
-The rule fails with "The password is incorrect." for a wrong password and for a guest. The [`hash.Password`](hashing.md#password-length) rule keeps the new password within the 72 bytes that bcrypt hashes. It reads the user from the session or a [request guard](authentication.md#authenticating-requests-without-a-session), so it works on routes that run either.
+`auth.CurrentPassword` fails with "The password is incorrect." for a wrong password or for a guest. It reads the user from the session or a [request guard](authentication.md#authenticating-requests-without-a-session), so it works on routes that run either. The [`hash.Password`](hashing.md#password-length) rule keeps the new password within the 72 bytes that bcrypt hashes.
 
 <a name="conditional-rules"></a>
 ## Conditional rules
@@ -1070,7 +1070,7 @@ func (OrderItem) Rules() validation.Rules {
 }
 ```
 
-If the shipping address is missing its street, Laravel reports the error under `shipping.street`, so your form can show it next to the right input. A rule that names another field, such as `RequiredIf("country", "US")` or `GT("cost")`, reads that field from the same struct, so each item's price compares with that item's own cost. `Billing` is a pointer, so a customer may leave out the billing address, such as to be billed at the shipping address. When the request sends a billing address, Laravel checks it with the same `Address` rules.
+If the shipping address is missing its street, Laravel reports the error under `shipping.street`, so your form can show it next to the right input. A rule that names another field, such as `RequiredIf("country", "US")` or `GT("cost")`, reads that field from the same struct, so each item's price is compared against that item's own cost. `Billing` is a pointer, so a customer may leave out the billing address, such as to be billed at the shipping address. When the request does include a billing address, Laravel checks it with the same `Address` rules.
 
 A nested struct's `Labels` and `Messages` methods apply to its own fields, so the `Address` struct may name `state` "state or province" in every form that holds an address. The form's own rules still run first, so `"shipping.street": {rule.Max(100)}` in `Checkout` adds to the address's rules rather than replacing them.
 
