@@ -1,6 +1,7 @@
 package vite_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func tags(t *testing.T, v *vite.Vite, entries ...string) string {
 	if len(entries) == 0 {
 		entries = []string{"resources/js/app.tsx"}
 	}
-	tags, err := v.Tags(entries...)
+	tags, err := v.Tags(context.Background(), entries...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,12 +144,12 @@ func TestTheDevelopmentServer(t *testing.T) {
 	if got := tags(t, v, "resources/css/app.css", "resources/js/app.tsx"); got != want {
 		t.Errorf("tags are\n%s\nwant\n%s", got, want)
 	}
-	if refresh := string(v.ReactRefresh()); !strings.Contains(refresh, "import RefreshRuntime from 'http://localhost:5173/@react-refresh'") {
+	if refresh := string(v.ReactRefresh(context.Background())); !strings.Contains(refresh, "import RefreshRuntime from 'http://localhost:5173/@react-refresh'") {
 		t.Errorf("ReactRefresh is %s", refresh)
 	}
 
 	os.Remove(filepath.Join(dir, "hot"))
-	if refresh := v.ReactRefresh(); refresh != "" {
+	if refresh := v.ReactRefresh(context.Background()); refresh != "" {
 		t.Errorf("ReactRefresh without the server is %s", refresh)
 	}
 }
@@ -163,14 +164,63 @@ func TestTagAttributesAreEscaped(t *testing.T) {
 	}
 }
 
+func TestTagsCarryTheRequestsNonce(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "build", "manifest.json"), `{
+		"resources/js/app.tsx": {"file": "assets/app.js", "css": ["assets/app.css"], "imports": ["_shared.js"]},
+		"_shared.js": {"file": "assets/shared.js"}
+	}`)
+	ctx := vite.WithCSPNonce(context.Background(), "r4nd0m")
+
+	got, err := vite.New(dir).Tags(ctx, "resources/js/app.tsx")
+	want := strings.Join([]string{
+		`<link rel="stylesheet" href="/build/assets/app.css" nonce="r4nd0m">`,
+		`<link rel="modulepreload" href="/build/assets/shared.js" nonce="r4nd0m">`,
+		`<script type="module" src="/build/assets/app.js" nonce="r4nd0m"></script>`,
+	}, "\n")
+	if string(got) != want || err != nil {
+		t.Errorf("tags are\n%s\n%v\nwant\n%s", got, err, want)
+	}
+
+	write(t, filepath.Join(dir, "hot"), "http://localhost:5173")
+	v := vite.New(dir)
+	if got, _ := v.Tags(ctx, "resources/css/app.css"); strings.Count(string(got), ` nonce="r4nd0m"`) != 2 {
+		t.Errorf("the development server's tags are\n%s\nwant the nonce on the client and the stylesheet", got)
+	}
+	if refresh := string(v.ReactRefresh(ctx)); !strings.HasPrefix(refresh, `<script type="module" nonce="r4nd0m">`) {
+		t.Errorf("ReactRefresh is %s", refresh)
+	}
+}
+
+func TestTagsCarryTheManifestsIntegrityHashes(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "build", "manifest.json"), `{
+		"resources/js/app.tsx": {"file": "assets/app.js", "css": ["assets/app.css"], "imports": ["_shared.js"], "integrity": "sha384-app"},
+		"_shared.js": {"file": "assets/shared.js", "integrity": "sha384-shared"},
+		"resources/css/app.css": {"file": "assets/app.css", "integrity": "sha384-css"},
+		"resources/js/admin.tsx": {"file": "assets/admin.js", "css": ["assets/admin.css"]}
+	}`)
+
+	want := strings.Join([]string{
+		`<link rel="stylesheet" href="/build/assets/app.css" integrity="sha384-css">`,
+		`<link rel="stylesheet" href="/build/assets/admin.css">`,
+		`<link rel="modulepreload" href="/build/assets/shared.js" integrity="sha384-shared">`,
+		`<script type="module" src="/build/assets/app.js" integrity="sha384-app"></script>`,
+		`<script type="module" src="/build/assets/admin.js"></script>`,
+	}, "\n")
+	if got := tags(t, vite.New(dir), "resources/js/app.tsx", "resources/js/admin.tsx"); got != want {
+		t.Errorf("tags are\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestMissingBuildsAndEntriesAreErrors(t *testing.T) {
-	if _, err := vite.New(t.TempDir()).Tags("resources/js/app.tsx"); !errors.Is(err, vite.ErrNoManifest) {
+	if _, err := vite.New(t.TempDir()).Tags(context.Background(), "resources/js/app.tsx"); !errors.Is(err, vite.ErrNoManifest) {
 		t.Errorf("without a build, Tags returned %v", err)
 	}
 
 	dir := t.TempDir()
 	build(t, dir, "app.js", 1)
-	if _, err := vite.New(dir).Tags("resources/js/missing.tsx"); err == nil || !strings.Contains(err.Error(), "resources/js/missing.tsx") {
+	if _, err := vite.New(dir).Tags(context.Background(), "resources/js/missing.tsx"); err == nil || !strings.Contains(err.Error(), "resources/js/missing.tsx") {
 		t.Errorf("for a missing entry, Tags returned %v", err)
 	}
 }

@@ -93,8 +93,9 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"vite":        func(entries ...string) (template.HTML, error) { return viteTags(ctx, entries) },
 		"viteAsset":   func(path string) (string, error) { return viteAsset(ctx, path) },
 		"viteReactRefresh": func() template.HTML {
-			return vite.From(ctx).ReactRefresh()
+			return vite.From(ctx).ReactRefresh(ctx)
 		},
+		"cspNonce":    func() string { return vite.CSPNonce(ctx) },
 		"head":        func(title ...string) (template.HTML, error) { return headTags(ctx, title) },
 		"csrfToken":   func() string { return csrfToken(ctx, "csrfToken") },
 		"csrfField":   func() template.HTML { return csrfField(ctx) },
@@ -357,7 +358,7 @@ func logger(ctx context.Context) *slog.Logger {
 // when the application restarts or a view changes.
 func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 	assets := vite.From(ctx)
-	tags, err := assets.Tags(entries...)
+	tags, err := assets.Tags(ctx, entries...)
 	if errors.Is(err, vite.ErrNoManifest) {
 		logger(ctx).WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
 		tags = "<!-- Vite manifest not found -->"

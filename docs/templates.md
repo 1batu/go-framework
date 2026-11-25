@@ -336,12 +336,13 @@ Laravel gives every view functions for the work most pages share, such as loadin
 | `{{vite "resources/js/app.tsx"}}` | The tags that load Vite entry points |
 | `{{viteReactRefresh}}` | React Fast Refresh, while Vite's development server runs |
 | `{{viteAsset "resources/images/logo.png"}}` | The URL of a file that [Vite](vite.md#in-views) versioned |
+| `{{cspNonce}}` | The request's [Content Security Policy nonce](vite.md#content-security-policy), for a script of your own |
 | `{{dict "Title" "Orders"}}`, `{{render "orders" .}}`, `{{merge ...}}` | A map, a block's HTML, and a component's attributes, for [components](#components) |
 | `{{json .Chart}}` | The value as JSON |
 
 Every helper works in views that `web.View` renders, and in views that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job or a command renders, has no request. There, these helpers fail the render: `csrfField`, `csrfToken`, `old`, `selected`, `checked`, `error`, `errors`, `session`, `auth`, `guest`, `can`, `cannot`, and `head`.
 
-The other helpers still work without a request. `user` returns nothing, `route` and `url` build URLs that start with `APP_URL`, and `vite`, `viteAsset`, and `vendorAsset` need only the application.
+The other helpers still work without a request. `user` returns nothing, `cspNonce` returns `""`, `route` and `url` build URLs that start with `APP_URL`, and `vite`, `viteAsset`, and `vendorAsset` need only the application.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite

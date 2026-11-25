@@ -2,7 +2,7 @@
 // or Vite's development server while it runs:
 //
 //	assets := vite.New("public")
-//	tags, err := assets.Tags("resources/css/app.css", "resources/js/app.ts")
+//	tags, err := assets.Tags(ctx, "resources/css/app.css", "resources/js/app.ts")
 //
 // The tags for a build come from its manifest: public/build/manifest.json,
 // where laravel-vite-plugin writes it, or Vite's own
@@ -11,8 +11,12 @@
 // load the entry points from the server.
 //
 // The package doesn't build assets or start the development server.
-// Applications reach it through view.Vite in their views, so few import it.
-// Code that holds a context reaches the application's with [From].
+// Applications reach it through the vite helper in their views, so few
+// import it, other than to give a request a [Content Security Policy]
+// nonce with [WithCSPNonce]. Code that holds a context reaches the
+// application's Vite with [From].
+//
+// [Content Security Policy]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP
 package vite
 
 import (
@@ -80,13 +84,42 @@ type chunk struct {
 	File    string   `json:"file"`
 	CSS     []string `json:"css"`
 	Imports []string `json:"imports"`
+	// Integrity is the file's Subresource Integrity hash, which plugins
+	// such as vite-plugin-manifest-sri add.
+	Integrity string `json:"integrity"`
 }
 
 type manifest struct {
 	path     string
 	modified time.Time
 	chunks   map[string]chunk
-	hash     string
+	// integrity holds each built file's integrity hash, since a chunk names
+	// its stylesheets by their files rather than their chunks.
+	integrity map[string]string
+	hash      string
+}
+
+type nonceKey struct{}
+
+// WithCSPNonce returns a copy of ctx in which the tags that load Vite's
+// assets, and React Fast Refresh's script, carry nonce as their nonce
+// attribute. A middleware gives each request a fresh nonce, and allows it
+// in the response's Content-Security-Policy header:
+//
+//	nonce := rand.Text()
+//	res := next(r.WithContext(vite.WithCSPNonce(r.Context(), nonce)))
+//
+//	return res.WithHeader("Content-Security-Policy", "script-src 'nonce-"+nonce+"'")
+func WithCSPNonce(ctx context.Context, nonce string) context.Context {
+	return context.WithValue(ctx, nonceKey{}, nonce)
+}
+
+// CSPNonce returns the nonce that [WithCSPNonce] gave ctx, or "" when it
+// gave none. Views read it with cspNonce, for a script of their own.
+func CSPNonce(ctx context.Context) string {
+	nonce, _ := ctx.Value(nonceKey{}).(string)
+
+	return nonce
 }
 
 // manifestPath returns the path of the build's manifest:
@@ -123,17 +156,20 @@ func (v *Vite) HotURL() (string, bool) {
 // Tags returns the tags that load the entry points, such as
 // resources/js/app.tsx, with their stylesheets and the modules they import.
 // While the development server runs, the tags load them from the server.
+// Each tag carries the nonce that [WithCSPNonce] gave ctx, and the
+// integrity hash that the build's manifest has for its file.
 //
 // Tags returns an error wrapping [ErrNoManifest] when there is no build, and
 // an error when an entry point isn't in the build.
-func (v *Vite) Tags(entries ...string) (template.HTML, error) {
+func (v *Vite) Tags(ctx context.Context, entries ...string) (template.HTML, error) {
+	nonce := CSPNonce(ctx)
 	if url, ok := v.HotURL(); ok {
-		tags := []string{script(url + "/@vite/client")}
+		tags := []string{script(url+"/@vite/client", "", nonce)}
 		for _, entry := range entries {
 			if isCSS(entry) {
-				tags = append(tags, stylesheet(url+"/"+entry))
+				tags = append(tags, stylesheet(url+"/"+entry, "", nonce))
 			} else {
-				tags = append(tags, script(url+"/"+entry))
+				tags = append(tags, script(url+"/"+entry, "", nonce))
 			}
 		}
 
@@ -152,34 +188,34 @@ func (v *Vite) Tags(entries ...string) (template.HTML, error) {
 			return "", fmt.Errorf("vite: %s isn't in the manifest %s: add it to the plugin's input and build again", entry, m.path)
 		}
 
-		v.collect(m.chunks, entry, map[string]bool{}, &stylesheets, &preloads)
+		collect(m.chunks, entry, map[string]bool{}, &stylesheets, &preloads)
 		if isCSS(c.File) {
-			stylesheets = appendUnique(stylesheets, v.asset(c.File))
+			stylesheets = appendUnique(stylesheets, c.File)
 		} else {
-			scripts = appendUnique(scripts, v.asset(c.File))
+			scripts = appendUnique(scripts, c.File)
 		}
 	}
 
 	var tags []string
-	for _, href := range stylesheets {
-		tags = append(tags, stylesheet(href))
+	for _, file := range stylesheets {
+		tags = append(tags, stylesheet(v.asset(file), m.integrity[file], nonce))
 	}
-	for _, href := range preloads {
-		if !slices.Contains(scripts, href) {
-			tags = append(tags, `<link rel="modulepreload" href="`+html.EscapeString(href)+`">`)
+	for _, file := range preloads {
+		if !slices.Contains(scripts, file) {
+			tags = append(tags, `<link rel="modulepreload" href="`+html.EscapeString(v.asset(file))+`"`+attributes(m.integrity[file], nonce)+`>`)
 		}
 	}
-	for _, src := range scripts {
-		tags = append(tags, script(src))
+	for _, file := range scripts {
+		tags = append(tags, script(v.asset(file), m.integrity[file], nonce))
 	}
 
 	return template.HTML(strings.Join(tags, "\n")), nil
 }
 
-// collect gathers the stylesheets and modules that key imports. Imported
-// stylesheets come first at every depth, so a chunk's own styles win the
-// cascade.
-func (v *Vite) collect(chunks map[string]chunk, key string, visited map[string]bool, stylesheets, preloads *[]string) {
+// collect gathers the files of the stylesheets and modules that key
+// imports. Imported stylesheets come first at every depth, so a chunk's own
+// styles win the cascade.
+func collect(chunks map[string]chunk, key string, visited map[string]bool, stylesheets, preloads *[]string) {
 	if visited[key] {
 		return
 	}
@@ -191,24 +227,25 @@ func (v *Vite) collect(chunks map[string]chunk, key string, visited map[string]b
 	}
 	for _, imported := range c.Imports {
 		if dependency, ok := chunks[imported]; ok {
-			*preloads = appendUnique(*preloads, v.asset(dependency.File))
+			*preloads = appendUnique(*preloads, dependency.File)
 		}
-		v.collect(chunks, imported, visited, stylesheets, preloads)
+		collect(chunks, imported, visited, stylesheets, preloads)
 	}
 	for _, css := range c.CSS {
-		*stylesheets = appendUnique(*stylesheets, v.asset(css))
+		*stylesheets = appendUnique(*stylesheets, css)
 	}
 }
 
 // ReactRefresh returns the script that sets up React Fast Refresh while the
 // development server runs, and nothing otherwise. Put it before the tags.
-func (v *Vite) ReactRefresh() template.HTML {
+// The script carries the nonce that [WithCSPNonce] gave ctx.
+func (v *Vite) ReactRefresh(ctx context.Context) template.HTML {
 	url, ok := v.HotURL()
 	if !ok {
 		return ""
 	}
 
-	return template.HTML(`<script type="module">
+	return template.HTML(`<script type="module"` + attributes("", CSPNonce(ctx)) + `>
 import RefreshRuntime from '` + html.EscapeString(url) + `/@react-refresh'
 RefreshRuntime.injectIntoGlobalHook(window)
 window.$RefreshReg$ = () => {}
@@ -280,9 +317,16 @@ func (v *Vite) load() (*manifest, error) {
 		return nil, fmt.Errorf("vite: %s isn't a Vite manifest: %w", path, err)
 	}
 
+	integrity := map[string]string{}
+	for _, c := range chunks {
+		if c.Integrity != "" {
+			integrity[c.File] = c.Integrity
+		}
+	}
+
 	hash := fnv.New64a()
 	hash.Write(raw)
-	v.loaded = &manifest{path: path, modified: info.ModTime(), chunks: chunks, hash: fmt.Sprintf("%016x", hash.Sum64())}
+	v.loaded = &manifest{path: path, modified: info.ModTime(), chunks: chunks, integrity: integrity, hash: fmt.Sprintf("%016x", hash.Sum64())}
 
 	return v.loaded, nil
 }
@@ -326,10 +370,24 @@ func appendUnique(items []string, item string) []string {
 	return append(items, item)
 }
 
-func script(src string) string {
-	return `<script type="module" src="` + html.EscapeString(src) + `"></script>`
+func script(src, integrity, nonce string) string {
+	return `<script type="module" src="` + html.EscapeString(src) + `"` + attributes(integrity, nonce) + `></script>`
 }
 
-func stylesheet(href string) string {
-	return `<link rel="stylesheet" href="` + html.EscapeString(href) + `">`
+func stylesheet(href, integrity, nonce string) string {
+	return `<link rel="stylesheet" href="` + html.EscapeString(href) + `"` + attributes(integrity, nonce) + `>`
+}
+
+// attributes renders a tag's integrity and nonce attributes, leaving out
+// the empty ones.
+func attributes(integrity, nonce string) string {
+	var attrs string
+	if integrity != "" {
+		attrs += ` integrity="` + html.EscapeString(integrity) + `"`
+	}
+	if nonce != "" {
+		attrs += ` nonce="` + html.EscapeString(nonce) + `"`
+	}
+
+	return attrs
 }

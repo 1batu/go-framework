@@ -26,6 +26,7 @@ import (
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -53,6 +54,12 @@ func (book) Rules() validation.Rules {
 		"author": {rule.Required},
 		"blurb":  {rule.Required},
 	}
+}
+
+func contentSecurityPolicy(r *web.Request, next web.Next) *web.Response {
+	res := next(r.WithContext(vite.WithCSPNonce(r.Context(), "r4nd0m")))
+
+	return res.WithHeader("Content-Security-Policy", "script-src 'nonce-r4nd0m'")
 }
 
 func shareUser(r *web.Request, next web.Next) *web.Response {
@@ -118,6 +125,7 @@ func viewApp(debug bool) laravel.Options {
 			})
 			route.View("/broken", "broken", nil)
 			route.View("/assets", "assets", nil)
+			route.View("/secure", "secure", nil).Middleware(web.MiddlewareFunc(contentSecurityPolicy))
 			route.Get("/forbidden", func(*web.Request) *web.Response { return web.Abort(http.StatusForbidden) })
 			route.Get("/teapot", func(*web.Request) *web.Response { return web.Abort(http.StatusTeapot) })
 			route.Get("/fails", func(*web.Request) *web.Response { return web.Fail(os.ErrPermission) })
@@ -312,6 +320,24 @@ func TestViewsLoadTheViteBuild(t *testing.T) {
 	if _, err := view.Render(client.Context(), "asset", "resources/images/missing.png"); err == nil {
 		t.Error("for a file the build doesn't have, viteAsset returned no error")
 	}
+}
+
+func TestViewsGiveTheirScriptsTheRequestsNonce(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "public", "build", "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(`{"resources/js/app.tsx": {"file": "assets/app.js"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	client := laraveltest.New(t, viewApp(false))
+	client.Get("/secure").AssertOK().
+		AssertHeader("Content-Security-Policy", "script-src 'nonce-r4nd0m'").
+		AssertSee(`<script type="module" src="/build/assets/app.js" nonce="r4nd0m"></script><script nonce="r4nd0m">start()</script>`)
+	client.Get("/assets").AssertOK().AssertDontSee("nonce")
 }
 
 func TestPagesReloadWhenTheApplicationOrAViewChanges(t *testing.T) {
