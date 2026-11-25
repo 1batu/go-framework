@@ -8,9 +8,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/netutil"
 
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
@@ -61,7 +62,7 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 		return err
 	}
 	if maxConns := a.Config().Server.MaxConnections; maxConns > 0 {
-		listener = limitConnections(listener, maxConns)
+		listener = netutil.LimitListener(listener, maxConns)
 	}
 
 	ctx, release := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -126,55 +127,4 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 	}
 
 	return nil
-}
-
-// limitConnections wraps l so at most max connections are open at once.
-// Accept blocks while max connections are open until one closes or l closes.
-func limitConnections(l net.Listener, max int) net.Listener {
-	return &limitedListener{
-		Listener: l,
-		sem:      make(chan struct{}, max),
-		done:     make(chan struct{}),
-	}
-}
-
-type limitedListener struct {
-	net.Listener
-	sem       chan struct{}
-	closeOnce sync.Once
-	done      chan struct{}
-}
-
-func (l *limitedListener) Accept() (net.Conn, error) {
-	select {
-	case <-l.done:
-		return nil, net.ErrClosed
-	case l.sem <- struct{}{}:
-	}
-
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		<-l.sem
-		return nil, err
-	}
-
-	return &limitedConn{Conn: conn, release: func() { <-l.sem }}, nil
-}
-
-func (l *limitedListener) Close() error {
-	err := l.Listener.Close()
-	l.closeOnce.Do(func() { close(l.done) })
-	return err
-}
-
-type limitedConn struct {
-	net.Conn
-	once    sync.Once
-	release func()
-}
-
-func (c *limitedConn) Close() error {
-	err := c.Conn.Close()
-	c.once.Do(c.release)
-	return err
 }
