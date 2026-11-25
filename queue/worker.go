@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -260,7 +261,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 		Job string `json:"job"`
 	}
 	_ = json.Unmarshal(job.Payload(), &stored)
-	name := cmpOr(stored.Job, "an unreadable job")
+	name := cmp.Or(stored.Job, "an unreadable job")
 	ctx = values.WithEntry(ctx, slog.String("job", name))
 	held, kept, deleteErr := remove(ctx, job, err)
 	if deleteErr != nil {
@@ -268,7 +269,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 	}
 	if held && !kept {
 		w.q.recordFailed(ctx, FailedJob{
-			ID: JobID(cmpOr(string(stored.ID), NewID())), Connection: w.connection, Queue: job.Queue(),
+			ID: JobID(cmp.Or(string(stored.ID), NewID())), Connection: w.connection, Queue: job.Queue(),
 			Payload: job.Payload(), Error: err.Error(), FailedAt: scope.Now(ctx),
 		})
 	}

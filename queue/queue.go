@@ -22,6 +22,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -349,7 +350,7 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 	}
 	p := newPayload(ctx, e)
 	p.DebounceID = ""
-	queue := cmpOr(q.queue, options.Queue, "default")
+	queue := cmp.Or(q.queue, options.Queue, "default")
 	if q.recorded(p, e.value, "sync", queue, 0) {
 		return nil
 	}
@@ -454,7 +455,7 @@ func (q *Queue) Sizes(ctx context.Context, connection, queue string) (Sizes, boo
 	if !ok {
 		return Sizes{}, false, nil
 	}
-	sizes, err := sizer.Sizes(ctx, cmpOr(queue, conn.Queue))
+	sizes, err := sizer.Sizes(ctx, cmp.Or(queue, conn.Queue))
 
 	return sizes, err == nil, err
 }
@@ -467,7 +468,7 @@ func (q *Queue) Clear(ctx context.Context, connection, queue string) (int64, err
 		return 0, fmt.Errorf("queue: there is no queue connection named %q", connection)
 	}
 
-	return conn.Driver.Clear(ctx, cmpOr(queue, conn.Queue))
+	return conn.Driver.Clear(ctx, cmp.Or(queue, conn.Queue))
 }
 
 // QueueOf names the default queue of a connection, and reports whether the
@@ -475,7 +476,7 @@ func (q *Queue) Clear(ctx context.Context, connection, queue string) (int64, err
 func (q *Queue) QueueOf(connection string) (string, bool) {
 	conn, ok := q.shared.cfg.Connections[connection]
 
-	return cmpOr(conn.Queue, "default"), ok
+	return cmp.Or(conn.Queue, "default"), ok
 }
 
 // Failed returns where failed jobs are kept, or nil when none are.
@@ -534,7 +535,7 @@ func (q *Queue) definitionOf(job any) (*definition, error) {
 
 // route returns the connection and queue a job with options goes to.
 func (q *Queue) route(options Options) (connection, queue string) {
-	return q.routeTo(q.connection, cmpOr(q.queue, options.Queue))
+	return q.routeTo(q.connection, cmp.Or(q.queue, options.Queue))
 }
 
 // options returns the options of the job named name that data stores.
@@ -549,13 +550,13 @@ func (q *Queue) options(name string, data []byte) Options {
 // routeTo returns the connection a job named for connection goes to, and
 // its queue: queue, or else the connection's.
 func (q *Queue) routeTo(connection, queue string) (string, string) {
-	connection = cmpOr(connection, q.shared.cfg.Default)
+	connection = cmp.Or(connection, q.shared.cfg.Default)
 	own := q.shared.cfg.Connections[connection].Queue
 	if q.shared.testing {
 		connection = q.shared.cfg.Default
 	}
 
-	return connection, cmpOr(queue, own, q.shared.cfg.Connections[connection].Queue, "default")
+	return connection, cmp.Or(queue, own, q.shared.cfg.Connections[connection].Queue, "default")
 }
 
 // send pushes a payload, or runs it on the sync connection.
@@ -585,14 +586,4 @@ func (q *Queue) send(ctx context.Context, p *payload, value any, connection, que
 	}
 
 	return err
-}
-
-func cmpOr(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-
-	return ""
 }

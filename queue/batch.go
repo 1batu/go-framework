@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -236,8 +237,8 @@ func (q *Queue) dispatchBatch(ctx context.Context, spec *batchSpec) error {
 		return q.continueAfter(ctx, spec.Options)
 	}
 	for _, member := range spec.Jobs {
-		member.Connection = cmpOr(member.Connection, spec.Connection)
-		member.Queue = cmpOr(member.Queue, spec.Queue)
+		member.Connection = cmp.Or(member.Connection, spec.Connection)
+		member.Queue = cmp.Or(member.Queue, spec.Queue)
 		if err := q.dispatchChain(ctx, member, spec.ID, 0); err != nil {
 			return err
 		}

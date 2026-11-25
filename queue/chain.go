@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -153,7 +154,7 @@ func (q *Queue) dispatchChain(ctx context.Context, c chain, batch BatchID, delay
 	p := q.payload(ctx, *first.Job)
 	p.Chain, p.Batch = rest, batch
 	own := q.options(first.Job.Job, first.Job.Data).Queue
-	connection, queue := q.routeTo(c.Connection, cmpOr(c.Queue, own))
+	connection, queue := q.routeTo(c.Connection, cmp.Or(c.Queue, own))
 
 	return q.send(ctx, p, first.Job.value, connection, queue, delay)
 }
