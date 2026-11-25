@@ -46,7 +46,7 @@ type Task struct {
 	location *time.Location
 	repeat   time.Duration
 
-	sequential   bool
+	blocking     bool
 	onOneRunner  bool
 	overlapFor   time.Duration
 	environments []string
@@ -102,11 +102,11 @@ func (t *Task) Timezone(name string) *Task {
 	return t
 }
 
-// Sequential makes the tasks scheduled after this one wait for it, and its
+// Blocking makes the tasks scheduled after this one wait for it, and its
 // hooks, to finish before they start. It doesn't wait for the tasks
 // scheduled before it.
-func (t *Task) Sequential() *Task {
-	t.sequential = true
+func (t *Task) Blocking() *Task {
+	t.blocking = true
 
 	return t
 }

@@ -241,11 +241,11 @@ s.Job(jobs.SendDigest{Plan: "free"}).Name("free-digest").Daily().OnOneRunner()
 <a name="running-tasks-in-order"></a>
 ## Running tasks in order
 
-Due tasks start in the order you defined them, but they run at the same time, so they may finish in any order. Sometimes a later task needs an earlier one's results, such as sending statements only after the accounts are reconciled. Mark the earlier task `Sequential`, and the tasks defined after it wait for it to finish:
+Due tasks start in the order you defined them, but they run at the same time, so they may finish in any order. Sometimes a later task needs an earlier one's results, such as sending statements only after the accounts are reconciled. Mark the earlier task `Blocking`, and the tasks defined after it wait for it to finish:
 
 ```go
 s.Command("reports:generate").Hourly()
-s.Command("accounts:reconcile").Hourly().Sequential()
+s.Command("accounts:reconcile").Hourly().Blocking()
 s.Command("statements:send").Hourly()
 ```
 

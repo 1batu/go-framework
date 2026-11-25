@@ -179,7 +179,7 @@ func TestRunStopsStartingRepeatsWhenItsContextEnds(t *testing.T) {
 	})
 }
 
-func TestSequentialTasksHoldBackTheTasksAfterThem(t *testing.T) {
+func TestBlockingTasksHoldBackTheTasksAfterThem(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ran recorder
 		step := func(name string, d time.Duration) func(context.Context) error {
@@ -191,7 +191,7 @@ func TestSequentialTasksHoldBackTheTasksAfterThem(t *testing.T) {
 		}
 		s := newSchedule(nil, nil, nil)
 		s.Call("report", step("report", 3*time.Second))
-		s.Call("reconcile", step("reconcile", 2*time.Second)).Sequential()
+		s.Call("reconcile", step("reconcile", 2*time.Second)).Blocking()
 		s.Call("statements", step("statements", 0))
 
 		toMinute(t, "2026-10-06 12:00")
@@ -320,7 +320,7 @@ func TestChecksAndHooksRunAroundTheTask(t *testing.T) {
 				return nil
 			}).
 			After(func(context.Context, Result) error { panic("the hook broke") }).
-			Sequential()
+			Blocking()
 		s.Call("christmas", func(context.Context) error { ran.add("christmas"); return nil }).
 			Skip(func(context.Context) (bool, error) { return true, nil })
 

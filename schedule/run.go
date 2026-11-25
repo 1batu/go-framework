@@ -23,7 +23,7 @@ import (
 // due and whether any failed, after every task it started has finished.
 //
 // Due tasks start in the order they were added, and run at the same time,
-// except that a [Task.Sequential] task makes the tasks after it wait for
+// except that a [Task.Blocking] task makes the tasks after it wait for
 // it. A sub-minute task keeps Run going for the rest of the minute, and
 // repeats within it; a repeat that comes due while the previous run is in
 // progress is skipped. When ctx ends, Run starts nothing more, and waits
@@ -118,7 +118,7 @@ type election struct {
 }
 
 // start runs the task, unless its previous run is still in progress. A
-// sequential task finishes before start returns.
+// blocking task finishes before start returns.
 func (r *run) start(ctx context.Context, task *Task) {
 	r.mu.Lock()
 	if r.active[task] {
@@ -138,7 +138,7 @@ func (r *run) start(ctx context.Context, task *Task) {
 		r.active[task] = false
 		r.failed = r.failed || failed
 	})
-	if task.sequential {
+	if task.blocking {
 		<-done
 	}
 }
