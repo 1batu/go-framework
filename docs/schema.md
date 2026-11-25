@@ -171,7 +171,8 @@ Each column reads into the same Go type on every database, whether you scan it i
 | `UUID`, `ForeignUUID` | `uuid.UUID`, from the standard library's `uuid` package |
 | `IPAddress` | `netip.Addr`, from `net/netip` |
 | `JSON`, `JSONB` | Your own type in [`db.JSON`](database.md#json-columns-and-types-of-your-own), or `string` or `[]byte` |
-| `Date`, `DateTime`, `Timestamp`, and their `TZ` forms, and the columns of `Timestamps()` and `SoftDeletes()` | `time.Time` |
+| `Date` | [`date.Date`](time.md#calendar-dates), or `time.Time` |
+| `DateTime`, `Timestamp`, and their `TZ` forms, and the columns of `Timestamps()` and `SoftDeletes()` | `time.Time` |
 | `Time`, `TimeTZ` | `string` |
 | `Year` | `int64` |
 | `Binary` | `[]byte` |

@@ -212,9 +212,6 @@ func ForEveryone() Everyone {
 // own:
 //
 //	feature.Fake(client.Context(), features.NewAPI, true)
-//
-// laraveltest.FakeFeature fakes a feature from the moment the test's
-// application is built.
 func Fake[S Scope, V any](ctx context.Context, flag *Flag[S, V], value V) {
 	owned(ctx, "feature.Fake", flag).shared.setFake(flag.name, &fake[S, V]{value: value})
 }
