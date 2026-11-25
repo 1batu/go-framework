@@ -22,6 +22,7 @@
     - [Managing a transaction yourself](#managing-a-transaction-yourself)
     - [Work after the commit](#after-commit-work)
     - [Work outside the transaction](#work-outside-the-transaction)
+    - [Concurrent work in a transaction](#concurrent-work-in-a-transaction)
 - [Using more than one database](#using-more-than-one-database)
     - [Opening databases at runtime](#opening-databases-at-runtime)
 - [Read and write connections](#read-and-write-connections)
@@ -257,7 +258,7 @@ for user, err := range db.Cursor[models.User](ctx, "select * from users order by
 }
 ```
 
-The cursor holds a connection until the loop ends, so keep slow work out of the loop. Inside a transaction, the loop can't run other queries, because the cursor holds the transaction's connection. To update the rows as you go, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time.
+The cursor holds a connection until the loop ends, so keep slow work out of the loop. Inside a transaction, a query inside the loop fails with `db.ErrCursorOpen`, because the cursor holds the transaction's connection until the loop ends. To update the rows as you go, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time.
 
 A stored procedure on MySQL or MariaDB may return several result sets, such as a customer's details and then their orders. `db.SelectSets` scans each result set into the slice at the same position in its list:
 
@@ -657,7 +658,7 @@ Everything that runs with the function's context joins the transaction. That inc
 
 When a handler calls `accounts.Transfer` with `r`, the function runs a transaction of its own. When code that's already in a transaction calls `accounts.Transfer`, its `db.Transaction` call creates a savepoint inside the outer transaction instead. If the savepoint's function fails, only that function's writes roll back, and the outer transaction carries on.
 
-A transaction runs one query at a time, so don't run queries with its context from several goroutines at once. On MySQL and MariaDB, keep statements that change a table, such as `create table`, out of transactions, because they commit the transaction as they run.
+On MySQL and MariaDB, keep statements that change a table, such as `create table`, out of transactions, because they commit the transaction as they run.
 
 <a name="handling-deadlocks"></a>
 ### Handling deadlocks
@@ -761,6 +762,51 @@ func Pay(ctx context.Context, orderID int64) error {
 SQLite lets only one transaction write at a time, and the transaction holds that lock from the moment it begins. A write with `db.Outside` from inside the transaction's function waits for that lock, and fails after five seconds. On SQLite, make such writes before `Transaction` begins or after it returns.
 
 Work that outlives the transaction never runs in it. [`r.Background`](context.md#background-work) work, functions that `AfterCommit` holds, and queued jobs all run outside their caller's transaction. A goroutine that you start yourself gets no such treatment. If the goroutine queries with the function's context after `Transaction` returns, its queries fail with `db.ErrTransactionEnded`, so give the goroutine `db.Outside(ctx)` instead.
+
+<a name="concurrent-work-in-a-transaction"></a>
+### Concurrent work in a transaction
+
+Sometimes the work inside a transaction splits into parts that don't depend on each other, such as reserving the stock of each item in an order. A transaction runs on one connection, which runs one query at a time, so Laravel makes the parts take turns. A nested `db.Transaction` keeps the connection until it ends, so another part's writes can't land inside its savepoint. To run the parts in goroutines, give each goroutine `db.Concurrent(ctx)`, which marks the goroutine's queries as work that waits for the others:
+
+```go
+// orders/orders.go
+package orders
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+
+	"app/inventory"
+	"app/models"
+)
+
+func Place(ctx context.Context, order models.Order, items []models.OrderItem) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		if err := model.Create(ctx, &order); err != nil {
+			return err
+		}
+
+		var wg sync.WaitGroup
+		errs := make([]error, len(items))
+		for i, item := range items {
+			wg.Go(func() {
+				errs[i] = inventory.Reserve(db.Concurrent(ctx), item)
+			})
+		}
+		wg.Wait()
+
+		return errors.Join(errs...)
+	})
+}
+```
+
+Here `app/inventory` stands for a package of your own whose `Reserve` runs its own queries and nested transactions. Taking turns doesn't make the queries faster, because they share one connection, but each goroutine's work between its queries, such as a call to another service, runs at the same time.
+
+A query that would wait for its own work fails instead of waiting forever. Inside a nested `db.Transaction`, a query with the outer function's `ctx` fails with `db.ErrSavepointOpen`, so run the queries with the `ctx` that the inner function receives. A query from a goroutine without `db.Concurrent` fails the same way while another goroutine's nested transaction is open.
 
 <a name="using-more-than-one-database"></a>
 ## Using more than one database

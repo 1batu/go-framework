@@ -365,15 +365,15 @@ func (q *Query) source(conn *DB) source {
 	return source{table: q.table, everyColumn: every}
 }
 
-// query runs the query on conn, and returns its rows and where they come
-// from.
-func (q *Query) query(ctx context.Context) (*rows, source, error) {
+// query runs the query on conn, holding a transaction's level as kind, and
+// returns its rows and where they come from.
+func (q *Query) query(ctx context.Context, kind holdKind) (*rows, source, error) {
 	conn := q.conn(ctx)
 	sql, args, err := q.compileSelect(conn)
 	if err != nil {
 		return nil, source{}, err
 	}
-	rows, err := conn.rows(ctx, conn.rebind(sql), args...)
+	rows, err := conn.rows(ctx, kind, conn.rebind(sql), args...)
 
 	return rows, q.source(conn), err
 }
@@ -381,7 +381,7 @@ func (q *Query) query(ctx context.Context) (*rows, source, error) {
 // Get scans every row into dst, which points to a slice of structs or of
 // single values.
 func (q *Query) Get(ctx context.Context, dst any) error {
-	rows, source, err := q.query(ctx)
+	rows, source, err := q.query(ctx, statementHold)
 	if err != nil {
 		return err
 	}
@@ -392,7 +392,7 @@ func (q *Query) Get(ctx context.Context, dst any) error {
 // First scans the first row into dst, which points to a struct or a single
 // value. No row is a [*NotFoundError], which responds with a 404.
 func (q *Query) First(ctx context.Context, dst any) error {
-	rows, source, err := q.Limit(1).query(ctx)
+	rows, source, err := q.Limit(1).query(ctx, statementHold)
 	if err != nil {
 		return err
 	}
@@ -505,7 +505,7 @@ func (q *Query) Exists(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	rows, err := conn.rows(ctx, conn.rebind(sql), args...)
+	rows, err := conn.rows(ctx, statementHold, conn.rebind(sql), args...)
 	if err != nil {
 		return false, err
 	}
@@ -620,7 +620,7 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 		return err
 	}
 
-	rows, err := conn.rows(ctx, conn.rebind(sql), args...)
+	rows, err := conn.rows(ctx, statementHold, conn.rebind(sql), args...)
 	if err != nil {
 		return err
 	}
@@ -831,11 +831,11 @@ func (q *Query) ChunkFunc[T any](ctx context.Context, size int, get func(context
 //	}
 //
 // It holds a connection until the loop ends, so keep slow work out of the
-// loop. Inside a transaction, the loop can't run other queries, since the
-// rows hold the transaction's connection.
+// loop. Inside a transaction, a query inside the loop fails with
+// [ErrCursorOpen], since the rows hold the transaction's connection.
 func (q *Query) Cursor[T any](ctx context.Context) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		rows, source, err := q.query(ctx)
+		rows, source, err := q.query(ctx, cursorHold)
 		yieldRows(rows, source, err, yield)
 	}
 }

@@ -239,7 +239,7 @@ for email, err := range db.Table("subscribers").Select("email").OrderBy("id").Cu
 }
 ```
 
-A cursor holds a connection from the pool until the loop ends, so keep slow work out of the loop. Inside a transaction, the loop can't run other queries, since the cursor holds the transaction's connection. Read the rows with `Get` first when the loop needs to write.
+A cursor holds a connection from the pool until the loop ends, so keep slow work out of the loop. Inside a transaction, a query inside the loop fails with `db.ErrCursorOpen`, because the cursor holds the transaction's connection until the loop ends. Read the rows with `Get` first when the loop needs to write.
 
 <a name="select-statements"></a>
 ## Select statements

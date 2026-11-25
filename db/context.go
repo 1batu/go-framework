@@ -154,8 +154,8 @@ func SelectSets(ctx context.Context, dsts []any, query string, args ...any) erro
 //	}
 //
 // It holds a connection until the loop ends, so keep slow work out of the
-// loop. Inside a transaction, the loop can't run other queries, since the
-// rows hold the transaction's connection.
+// loop. Inside a transaction, a query inside the loop fails with
+// [ErrCursorOpen], since the rows hold the transaction's connection.
 func Cursor[T any](ctx context.Context, query string, args ...any) iter.Seq2[T, error] {
 	conn := connection(ctx, "db.Cursor")
 
@@ -166,7 +166,7 @@ func Cursor[T any](ctx context.Context, query string, args ...any) iter.Seq2[T, 
 			yield(zero, err)
 			return
 		}
-		rows, err := conn.rows(ctx, conn.rebind(query), args...)
+		rows, err := conn.rows(ctx, cursorHold, conn.rebind(query), args...)
 		yieldRows(rows, source{}, err, yield)
 	}
 }

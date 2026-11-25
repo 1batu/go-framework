@@ -206,8 +206,9 @@ func cmpOr[T comparable](value, fallback T) T {
 }
 
 // DB runs queries on a connection pool, or on a transaction when it came
-// from [Transaction] or [DB.Begin]. A *DB is safe for concurrent use,
-// except that a transaction runs one query at a time.
+// from [Transaction] or [DB.Begin]. A *DB is safe for concurrent use. A
+// transaction runs one query at a time, so concurrent queries on it wait for
+// each other, as [Concurrent] describes.
 type DB struct {
 	pool *sql.DB
 	// readers are the read replicas' pools, or none.
@@ -227,6 +228,11 @@ type DB struct {
 	tx                  *sql.Tx
 	depth               int
 	statementSavepoints bool
+	// level is the transaction's or savepoint's hold on the connection,
+	// and releaseParent lets go of the parent's level that a savepoint
+	// holds while it's open.
+	level         *level
+	releaseParent func()
 
 	// frame holds the work waiting for the transaction to commit. A
 	// transaction without one runs that work at once.
@@ -375,7 +381,7 @@ func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) err
 	if err != nil {
 		return err
 	}
-	rows, err := d.rows(ctx, d.rebind(query), args...)
+	rows, err := d.rows(ctx, statementHold, d.rebind(query), args...)
 	if err != nil {
 		return err
 	}
@@ -390,7 +396,7 @@ func (d *DB) SelectOne(ctx context.Context, dst any, query string, args ...any) 
 	if err != nil {
 		return err
 	}
-	rows, err := d.rows(ctx, d.rebind(query), args...)
+	rows, err := d.rows(ctx, statementHold, d.rebind(query), args...)
 	if err != nil {
 		return err
 	}
@@ -414,7 +420,7 @@ func (d *DB) SelectSets(ctx context.Context, dsts []any, query string, args ...a
 	if err != nil {
 		return err
 	}
-	rows, err := d.rows(ctx, d.rebind(query), args...)
+	rows, err := d.rows(ctx, statementHold, d.rebind(query), args...)
 	if err != nil {
 		return err
 	}
@@ -448,62 +454,121 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 	if err != nil {
 		return nil, err
 	}
-	start := time.Now()
-
-	var result sql.Result
-	if d.tx != nil {
-		d.guard(ctx)
-		result, err = d.tx.ExecContext(ctx, query, args...)
-	} else {
+	if d.tx == nil {
+		start := time.Now()
 		d.wrote(ctx)
-		result, err = d.pool.ExecContext(ctx, query, args...)
+		result, err := d.pool.ExecContext(ctx, query, args...)
+		return result, d.finish(ctx, query, start, err)
 	}
+
+	release, err := d.hold(ctx, statementHold)
+	if err != nil {
+		return nil, err
+	}
+
+	return d.execHeld(ctx, release, query, args...)
+}
+
+// execHeld runs a statement on the transaction, whose level the caller
+// holds, lets go of the level, and then finishes the statement.
+func (d *DB) execHeld(ctx context.Context, release func(), query string, args ...any) (sql.Result, error) {
+	start := time.Now()
+	d.guard(ctx)
+	result, err := d.tx.ExecContext(ctx, query, args...)
+	release()
 
 	return result, d.finish(ctx, query, start, err)
 }
 
-// QueryContext runs a query as written.
-func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if err := d.usable(); err != nil {
+// hold takes the transaction's level as kind, and fails as a query does when
+// the transaction has ended while it waited.
+func (d *DB) hold(ctx context.Context, kind holdKind) (func(), error) {
+	release, err := d.level.take(ctx, kind)
+	if err != nil {
 		return nil, err
+	}
+	if err := d.usable(); err != nil {
+		release()
+		return nil, err
+	}
+
+	return release, nil
+}
+
+// QueryContext runs a query as written. In a transaction, the rows hold the
+// transaction's connection until they're closed, so close them before the
+// transaction's next query.
+func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	rows, release, err := d.query(ctx, statementHold, query, args...)
+	if release != nil {
+		release()
+	}
+
+	return rows, err
+}
+
+// query runs a query as written. In a transaction, it holds the level as
+// kind and returns the function that lets go of it, once the rows are read.
+func (d *DB) query(ctx context.Context, kind holdKind, query string, args ...any) (*sql.Rows, func(), error) {
+	if err := d.usable(); err != nil {
+		return nil, nil, err
 	}
 	args, err := d.bound(ctx, args)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if d.tx == nil {
+		start := time.Now()
+		rows, err := d.reader(ctx, query).QueryContext(ctx, query, args...)
+		return rows, nil, d.finish(ctx, query, start, err)
+	}
+
+	release, err := d.hold(ctx, kind)
+	if err != nil {
+		return nil, nil, err
 	}
 	start := time.Now()
-
-	var rows *sql.Rows
-	if d.tx != nil {
-		d.guard(ctx)
-		rows, err = d.tx.QueryContext(ctx, query, args...)
-	} else {
-		rows, err = d.reader(ctx, query).QueryContext(ctx, query, args...)
+	d.guard(ctx)
+	rows, err := d.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		release()
+		return nil, nil, d.finish(ctx, query, start, err)
 	}
 
-	return rows, d.finish(ctx, query, start, err)
+	return rows, release, d.finish(ctx, query, start, nil)
 }
 
-// rows runs a query as written, as QueryContext does. An error that the
+// rows runs a query as written, as QueryContext does, holding a
+// transaction's level as kind until the rows close. An error that the
 // database reports while the rows are read, such as MySQL's for a row that
 // NoWait found locked, is a [*QueryError] too, so FailureOf classifies it.
-func (d *DB) rows(ctx context.Context, query string, args ...any) (*rows, error) {
-	sqlRows, err := d.QueryContext(ctx, query, args...)
+func (d *DB) rows(ctx context.Context, kind holdKind, query string, args ...any) (*rows, error) {
+	sqlRows, release, err := d.query(ctx, kind, query, args...)
 	if err != nil {
 		return nil, err
 	}
 
-	return &rows{sqlRows, d, query}, nil
+	return &rows{Rows: sqlRows, db: d, sql: query, release: release}, nil
 }
 
 type rows struct {
 	*sql.Rows
-	db  *DB
-	sql string
+	db      *DB
+	sql     string
+	release func()
 }
 
 func (r *rows) Err() error {
 	return r.db.wrap(r.sql, r.Rows.Err())
+}
+
+func (r *rows) Close() error {
+	err := r.Rows.Close()
+	if r.release != nil {
+		r.release()
+	}
+
+	return err
 }
 
 // QueryRowContext runs a query that returns at most one row, as written.
@@ -511,19 +576,30 @@ func (r *rows) Err() error {
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	args, err := d.bound(ctx, args)
 	if unusable := d.usable(); unusable != nil || err != nil {
-		pool := sql.OpenDB(failing{cmp.Or(unusable, err)})
-		defer pool.Close()
-		return pool.QueryRowContext(ctx, query)
+		return failed(ctx, cmp.Or(unusable, err))
 	}
 	start := time.Now()
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
 
 	if d.tx != nil {
+		release, err := d.hold(ctx, statementHold)
+		if err != nil {
+			return failed(ctx, err)
+		}
+		defer release()
 		d.guard(ctx)
 		return d.tx.QueryRowContext(ctx, query, args...)
 	}
 
 	return d.reader(ctx, query).QueryRowContext(ctx, query, args...)
+}
+
+// failed returns a row whose Scan returns err.
+func failed(ctx context.Context, err error) *sql.Row {
+	pool := sql.OpenDB(failing{err})
+	defer pool.Close()
+
+	return pool.QueryRowContext(ctx, "")
 }
 
 // PrepareContext prepares a statement as written.
@@ -532,6 +608,11 @@ func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error
 		return nil, err
 	}
 	if d.tx != nil {
+		release, err := d.hold(ctx, statementHold)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		d.guard(ctx)
 		return d.tx.PrepareContext(ctx, query)
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/numeric"
+	"github.com/laravel/go-framework/str"
 )
 
 var drivers = []db.Driver{postgres.Driver, mysql.Driver, sqlite.Driver}
@@ -1364,6 +1366,94 @@ func TestTypesWithTextMethodsBindAndScanAsText(t *testing.T) {
 		var bad uuid.UUID
 		if err := db.SelectOne(ctx, &bad, "select ip_address from dbtest_logins where id = ?", id); err == nil {
 			t.Errorf("an address scanned into a UUID as %v, want an error", bad)
+		}
+	})
+}
+
+func TestConcurrentWorkInATransactionTakesTurns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
+		defer cancel()
+
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			var wg sync.WaitGroup
+			errs := make(chan error, 16)
+			for i := range 8 {
+				wg.Go(func() {
+					ctx := db.Concurrent(ctx)
+					for range 5 {
+						var posts []Post
+						if err := db.Table("dbtest_posts").OrderBy("id").Get(ctx, &posts); err != nil {
+							errs <- err
+							return
+						}
+						if _, err := db.Table("dbtest_posts").Where("id", "=", posts[i%3].ID).Increment(ctx, "votes", 1); err != nil {
+							errs <- err
+							return
+						}
+						err := db.Transaction(ctx, func(ctx context.Context) error {
+							_, err := db.Table("dbtest_users").InsertGetID(ctx, db.Values{"name": "Nested", "email": str.UUID()})
+							if err == nil && i%2 == 0 {
+								err = errors.New("roll back")
+							}
+							return err
+						})
+						if err != nil && err.Error() != "roll back" {
+							errs <- err
+							return
+						}
+					}
+				})
+			}
+			wg.Wait()
+			close(errs)
+
+			return <-errs
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var votes int64
+		if err := db.Table("dbtest_posts").Sum(ctx, "votes", &votes); err != nil || votes != 611+40 {
+			t.Errorf("the posts have %d votes, %v, want each of the 40 increments", votes, err)
+		}
+		nested, err := db.Table("dbtest_users").Where("name", "=", "Nested").Count(ctx)
+		if err != nil || nested != 20 {
+			t.Errorf("%d nested inserts committed, %v, want the 20 whose savepoints were released", nested, err)
+		}
+	})
+}
+
+func TestWorkThatWouldWaitForItselfInATransactionFails(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 20*time.Second)
+		defer cancel()
+
+		err := db.Transaction(ctx, func(outer context.Context) error {
+			err := db.Transaction(outer, func(context.Context) error {
+				_, err := db.Table("dbtest_posts").Count(outer)
+				return err
+			})
+			if !errors.Is(err, db.ErrSavepointOpen) {
+				t.Errorf("a query with the outer ctx inside a nested transaction returned %v, want ErrSavepointOpen", err)
+			}
+
+			for _, err := range db.Cursor[Post](outer, "select * from dbtest_posts") {
+				if err != nil {
+					return err
+				}
+				if _, err := db.Table("dbtest_posts").Count(outer); !errors.Is(err, db.ErrCursorOpen) {
+					t.Errorf("a query inside a cursor loop returned %v, want ErrCursorOpen", err)
+				}
+				break
+			}
+
+			_, err = db.Table("dbtest_posts").Count(outer)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 }
