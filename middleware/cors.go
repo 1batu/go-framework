@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"regexp"
 	"slices"
 	"time"
 
@@ -22,8 +23,15 @@ type HandleCORS struct {
 	Paths []string
 	// AllowedOrigins are the origins that may call, such as
 	// "https://app.example.com". An origin may hold one *, as in
-	// "https://*.example.com". Empty means every origin.
+	// "https://*.example.com". Empty, with no AllowedOriginPatterns, means
+	// every origin.
 	AllowedOrigins []string
+	// AllowedOriginPatterns match the other origins that may call, such as
+	// each pull request's preview. An origin passes when a pattern's
+	// MatchString does, so anchor a pattern with ^ and $:
+	//
+	//	regexp.MustCompile(`^https://pr-\d+\.preview\.example\.com$`)
+	AllowedOriginPatterns []*regexp.Regexp
 	// AllowedMethods are the methods that other origins may use. Empty
 	// means every method.
 	AllowedMethods []string
@@ -72,9 +80,17 @@ func (m HandleCORS) options() cors.Options {
 
 	// Browsers refuse a credentialed response whose allowed origin is *, so
 	// every origin is allowed by name instead.
-	everyOrigin := len(m.AllowedOrigins) == 0 || slices.Contains(m.AllowedOrigins, "*")
-	if everyOrigin && m.AllowCredentials {
+	everyOrigin := len(m.AllowedOrigins)+len(m.AllowedOriginPatterns) == 0 || slices.Contains(m.AllowedOrigins, "*")
+	switch {
+	case everyOrigin && m.AllowCredentials:
 		options.AllowOriginFunc = func(string) bool { return true }
+	case !everyOrigin && len(m.AllowedOriginPatterns) > 0:
+		named := cors.New(cors.Options{AllowedOrigins: m.AllowedOrigins})
+		options.AllowOriginVaryRequestFunc = func(r *http.Request, origin string) (bool, []string) {
+			matches := func(pattern *regexp.Regexp) bool { return pattern.MatchString(origin) }
+
+			return len(m.AllowedOrigins) > 0 && named.OriginAllowed(r) || slices.ContainsFunc(m.AllowedOriginPatterns, matches), nil
+		}
 	}
 
 	return options

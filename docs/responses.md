@@ -124,6 +124,17 @@ return web.Created(post)
 return web.NoContent()
 ```
 
+If you'd also like to tell the client where the new post lives, attach a `Location` header with the post's URL:
+
+```go
+link, err := urls.Route(r, "posts.show", "post", &post)
+if err != nil {
+	return web.Fail(err)
+}
+
+return web.Created(post).WithHeader("Location", link)
+```
+
 <a name="status-codes-and-headers"></a>
 ### Status codes and headers
 
@@ -181,13 +192,15 @@ You don't need to redirect back yourself when a submitted form is invalid. When 
 To redirect to one of your application's [named routes](routing.md#named-routes), return `web.RedirectRoute` with the route's name. If you change the route's path later, the redirect follows it. Pass the route's parameters after the name, as names and values in pairs. For example, this redirects to the page of the post a handler created:
 
 ```go
-return web.RedirectRoute("posts.show", "post", post.ID)
+return web.RedirectRoute("posts.show", "post", &post)
 ```
+
+Laravel fills the `post` parameter with the post's ID, or with its slug when the route names the slug, as in `/posts/{post:slug}`. To learn more, check out the URL generation guide's section on [models and your own types](urls.md#models-and-your-own-types).
 
 To scroll the user to a specific section of the destination page, such as the comments on a post, chain `WithFragment` onto the redirect. For example, this redirects to `/posts/42#comments`:
 
 ```go
-return web.RedirectRoute("posts.show", "post", post.ID).WithFragment("comments")
+return web.RedirectRoute("posts.show", "post", &post).WithFragment("comments")
 ```
 
 <a name="redirecting-with-flashed-session-data"></a>

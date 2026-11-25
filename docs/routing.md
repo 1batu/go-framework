@@ -110,6 +110,37 @@ Routes: laravel.Routes{
 
 By default, the [CORS](#cors) middleware only answers other origins on paths under `/api`. If your prefix starts somewhere else, such as `/v1`, add its paths to the CORS middleware's `Paths` too.
 
+Some routes belong in neither file. For example, a payment provider's webhooks don't come from a browser, so they need no session or CSRF check, and the provider expects them at a path you choose, such as `/webhooks/stripe`, rather than under `/api`. Register these routes in a function of their own, and pass it to Laravel as `Bare`. Its routes run no middleware group and get no prefix, so you choose their middleware yourself:
+
+```go
+// bootstrap/app.go
+Routes: laravel.Routes{
+	Web:    routes.Web,
+	API:    routes.API,
+	Bare:   routes.Webhooks,
+	Health: "/up",
+},
+```
+
+```go
+// routes/webhooks.go
+package routes
+
+import (
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/webhooks"
+	"app/stripe"
+)
+
+func Webhooks(route *routing.Router, cfg *config.Config) {
+	route.Middleware(stripe.VerifySignature{}).Post("/webhooks/stripe", webhooks.Stripe)
+}
+```
+
+[Global middleware](middleware.md#global-middleware) still runs on these routes, as it does on every request.
+
 Each route function receives your application's [configuration](configuration.md), so you may register some routes only in some environments. For example, a page that previews your emails is useful while you work on them, but it shouldn't exist in production:
 
 ```go
@@ -404,6 +435,14 @@ import (
 link, err := urls.Route(r, "users.show", "user", 7) // http://localhost/users/7
 
 return web.RedirectRoute("users.show", "user", 7)
+```
+
+You may pass a model in place of its ID. Laravel fills the parameter with the model's route key, which is its ID unless the model [finds itself by another column](models.md#finding-a-model-from-a-route), or with the column that the route names, such as the slug for `/blog/{post:slug}`:
+
+```go
+link, err := urls.Route(r, "posts.show", "post", &post) // http://localhost/posts/42
+
+return web.RedirectRoute("blog.show", "post", &post) // http://localhost/blog/hello-world
 ```
 
 Because your links name the route rather than its path, you may change the route's path later without touching any code that links to it. To learn more, including adding query strings and creating signed URLs, check out the [URL generation guide](urls.md).
@@ -763,14 +802,24 @@ These are the settings `HandleCORS` takes:
 | Field | What it allows | When empty |
 | --- | --- | --- |
 | `Paths` | The paths that answer other origins, where `*` stands for any text | `api/*` |
-| `AllowedOrigins` | The origins that may call your application, such as `https://*.example.com` | Every origin |
+| `AllowedOrigins` | The origins that may call your application, such as `https://*.example.com` | Every origin, unless you set `AllowedOriginPatterns` |
+| `AllowedOriginPatterns` | Regular expressions for other origins that may call your application | None |
 | `AllowedMethods` | The methods other origins may use | Every method |
 | `AllowedHeaders` | The request headers other origins may send | Every header |
 | `ExposedHeaders` | The response headers their JavaScript may read | None |
 | `MaxAge` | How long a browser may remember a preflight's answer | The browser's default |
 | `AllowCredentials` | Whether requests may carry the visitor's cookies | `false` |
 
-If you set `AllowCredentials`, also list the origins you trust in `AllowedOrigins`. Otherwise, any site may call your application as the signed-in visitor.
+Some origins follow a pattern that a `*` can't express, such as a preview deployment for each pull request at `https://pr-42.preview.example.com`. List a regular expression for them in `AllowedOriginPatterns`. Laravel allows an origin when the expression matches any part of it, so start the expression with `^` and end it with `$` to match the whole origin:
+
+```go
+m.Replace(middleware.HandleCORS{
+	AllowedOrigins:        []string{"https://app.example.com"},
+	AllowedOriginPatterns: []*regexp.Regexp{regexp.MustCompile(`^https://pr-\d+\.preview\.example\.com$`)},
+})
+```
+
+If you set `AllowCredentials`, also list the origins you trust in `AllowedOrigins` or `AllowedOriginPatterns`. Otherwise, any site may call your application as the signed-in visitor.
 
 <a name="the-health-route"></a>
 ## The health route

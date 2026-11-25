@@ -259,7 +259,7 @@ If several routes need the same exception, call `Without` on the router instead,
 When a request reaches a route, its middleware run in this order:
 
 1. The global middleware, which run on every request.
-2. The `web` or `api` middleware group, depending on whether the route is defined in `routes/web.go` or `routes/api.go`.
+2. The `web` or `api` middleware group, depending on whether the route is defined in `routes/web.go` or `routes/api.go`. [Bare routes](routing.md#the-default-route-files) skip this step.
 3. Any middleware you assigned to a [route group](routing.md#route-groups) that contains the route. When groups are nested, the outer group's middleware run before the inner group's.
 4. Any middleware attached directly to the route's definition, such as `route.Get(...).Middleware(auth.Authenticate{})`.
 
