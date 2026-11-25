@@ -380,7 +380,7 @@ The send function's argument types are the channel's route and message types. A 
 
 When the message type has a `Validate() error` method, as `Message` does, Laravel validates each message as the notification builds it. A message that the provider would refuse then fails in the code that sends it, and in your tests, before anything goes out. Use `Validate` for limits that the provider documents, such as Discord's 2,000 characters.
 
-A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. When the send function fails, the job tries again, unless the error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists.
+A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. When the send function fails, the job tries again, unless the error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists. The error that `EnsureSuccessful` returns for a `4xx` status other than `408`, `409`, or `429` already has that method, so the Discord channel above fails for good on a deleted webhook's `404` with no code of its own.
 
 List the channel in your application's options, in `bootstrap/app.go`:
 
