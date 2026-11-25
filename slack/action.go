@@ -147,11 +147,13 @@ func (i *Interaction) post(ctx context.Context, body []byte) error {
 }
 
 // A QueuedAction is an action on its way to the queue: its name in the
-// clear, and the action and interaction as JSON, which [Bot.Run] takes
-// back.
+// clear, the action and interaction as JSON, which [Bot.Run] takes back,
+// and the job options the action gives with a JobOptions method, such as
+// its queue and tries.
 type QueuedAction struct {
-	Action string
-	Data   []byte
+	Action  string
+	Data    []byte
+	Options queue.Options
 }
 
 // QueueFunc pushes a queued action to the queue, as [Options.Queue].
@@ -338,9 +340,14 @@ func (b *Bot) interaction(ctx context.Context, body []byte) (*QueuedAction, erro
 	if p.Container == nil || p.Container.ChannelID == "" || p.Container.MessageTS == "" {
 		return nil, errors.New("slack: the interaction doesn't name the message that holds the element")
 	}
-	if _, err := b.decode(name, []byte(value)); err != nil {
+	action, err := b.decode(name, []byte(value))
+	if err != nil {
 		b.logger.WarnContext(ctx, "A Slack interaction's action couldn't be decoded", "action", name, "error", err)
 		return nil, nil
+	}
+	var options queue.Options
+	if with, ok := action.(interface{ JobOptions() queue.Options }); ok {
+		options = with.JobOptions()
 	}
 	team := p.User.TeamID
 	if p.Team != nil {
@@ -362,7 +369,7 @@ func (b *Bot) interaction(ctx context.Context, body []byte) (*QueuedAction, erro
 		return nil, err
 	}
 
-	return &QueuedAction{Action: name, Data: data}, nil
+	return &QueuedAction{Action: name, Data: data, Options: options}, nil
 }
 
 func (b *Bot) dispatch(ctx context.Context, action QueuedAction) error {

@@ -22,6 +22,7 @@ import (
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/notification"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queuetest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/slack"
@@ -56,6 +57,18 @@ func (a assign) Handle(ctx context.Context, interaction *slack.Interaction) erro
 	return interaction.Reply(ctx, slack.Message{Text: slack.Markdownf("#%d assigned to %s", a.Incident, slack.Mention(interaction.SelectedUser))})
 }
 
+type escalate struct {
+	Incident int `json:"incident"`
+}
+
+func (escalate) JobOptions() queue.Options {
+	return queue.Options{Queue: "pager", Tries: 5, Backoff: []time.Duration{time.Minute}}
+}
+
+func (a escalate) Handle(ctx context.Context, interaction *slack.Interaction) error {
+	return nil
+}
+
 func interactive(t *testing.T, with ...laraveltest.Option) *laraveltest.Client {
 	cfg := laraveltest.Config()
 	cfg.Slack.BotToken = "xoxb-app"
@@ -63,7 +76,7 @@ func interactive(t *testing.T, with ...laraveltest.Option) *laraveltest.Client {
 
 	return laraveltest.New(t, laravel.Options{
 		Config:       cfg,
-		SlackActions: []slack.Action{refund{}, setPriority{}, assign{}},
+		SlackActions: []slack.Action{refund{}, setPriority{}, assign{}, escalate{}},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Handle("POST /slack/interactions", slack.Interactions{})
 		}},
@@ -371,4 +384,28 @@ func TestAQueuedActionKeepsItsResponseURLEncryptedAndAWorkerRunsIt(t *testing.T)
 	api.AssertSent(func(req *httpclienttest.Request) bool {
 		return req.Data()["text"] == "Invoice #42 refunded by <@U777>"
 	})
+}
+
+func TestAQueuedActionRunsWithItsOwnJobOptions(t *testing.T) {
+	client := interactive(t)
+	jobs := queuetest.New(client)
+	button := map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.escalate#0"}
+
+	client.Do(signed(clicked(button, map[string]any{"value": `{"incident":7}`}), 0, secret)).AssertOK()
+
+	pushed := jobs.Pushed[any]()
+	if len(pushed) != 1 {
+		t.Fatalf("pushed %d jobs, want 1", len(pushed))
+	}
+	if pushed[0].Queue != "pager" {
+		t.Errorf("the action joined the %q queue, want pager", pushed[0].Queue)
+	}
+	options, ok := pushed[0].Job.(interface{ JobOptions() queue.Options })
+	if !ok {
+		t.Fatalf("the job %T has no JobOptions", pushed[0].Job)
+	}
+	want := queue.Options{Queue: "pager", Tries: 5, Backoff: []time.Duration{time.Minute}}
+	if diff := cmp.Diff(want, options.JobOptions()); diff != "" {
+		t.Errorf("the job's options differ from the action's (-want +got):\n%s", diff)
+	}
 }

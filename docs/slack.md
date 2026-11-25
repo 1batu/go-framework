@@ -296,6 +296,14 @@ The message stores the action's fields as JSON, and Slack limits how much data a
 
 The action runs in a queued job, so an error that `Handle` returns fails the job as other jobs fail. If a click names an action type that your options don't list, Laravel logs a warning and the click does nothing.
 
+An action may give its job the same [options](queues.md#retries-and-timeouts) as other jobs with a `JobOptions` method, such as its own queue and a few tries for a call that may fail:
+
+```go
+func (Refund) JobOptions() queue.Options {
+	return queue.Options{Queue: "slack", Tries: 3, Backoff: []time.Duration{10 * time.Second}}
+}
+```
+
 Slack sends the action's name back with each click. By default, the name is the type's package path and name, such as `app/actions.Refund`. Before you move or rename an action, give it an `ActionName` method that returns its old name. Otherwise the buttons in messages you've already sent stop working. For example, if you rename `Refund` to `IssueRefund`, keep the name that Slack already holds:
 
 ```go
