@@ -792,3 +792,24 @@ level=DEBUG msg="cache forgotten" store=memory key=users:count
 		t.Errorf("the cache logged\n%s\nwant\n%s", logs.String(), want)
 	}
 }
+
+func TestCacheStoreAndNamedReachTheApplicationsOwnStores(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Cache.Store = "memcached"
+	memcached, reports := cache.NewMemoryStore(), cache.NewMemoryStore()
+	ctx := laraveltest.New(t, laravel.Options{Config: cfg, CacheStores: map[string]cache.Store{"memcached": memcached, "reports": reports}}).Context()
+
+	if err := cache.Put(ctx, "theme", "dark", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Named(ctx, "reports").Put(ctx, "monthly", "ready", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	if raw, _ := memcached.Get(t.Context(), cfg.Cache.Prefix+"theme"); string(raw) != `"dark"` {
+		t.Errorf("the store CACHE_STORE names holds %s, want \"dark\"", raw)
+	}
+	if raw, _ := reports.Get(t.Context(), cfg.Cache.Prefix+"monthly"); string(raw) != `"ready"` {
+		t.Errorf("the store Named(reports) reached holds %s, want \"ready\"", raw)
+	}
+}

@@ -168,7 +168,7 @@ total, err := reports.Remember[int](r, "reports:total", time.Hour, func(ctx cont
 })
 ```
 
-`cache.Named` takes the name of any store in the [table of stores](#configuration), or of a store that a [package](packages.md) added. Each store opens the first time you name it and stays open while the application runs, so naming the `memory` store twice gives you the same values both times. Naming a store that doesn't exist, or the `database` store in an application without a database, panics with a message that says what to fix.
+`cache.Named` takes the name of any store in the [table of stores](#configuration), of a [store of your own](#cache-stores-of-your-own), or of a store that a [package](packages.md) added. Each store opens the first time you name it and stays open while the application runs, so naming the `memory` store twice gives you the same values both times. Naming a store that doesn't exist, or the `database` store in an application without a database, panics with a message that says what to fix.
 
 <a name="using-the-cache"></a>
 ## Using the cache
@@ -512,17 +512,25 @@ type Store interface {
 
 Each method's Go doc comment says what the method must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it. If your backend can read and write several keys in one round trip, you may also implement the `GetMany` and `PutMany` methods of `cache.ManyStore`, and the cache's `Many` and `PutMany` functions will use them. If your backend keeps expired values until something deletes them, implement the `Prune` method of `cache.PruningStore`, and `cache:prune` will call it.
 
-Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds `CACHE_PREFIX` in front of every key, and the `cache` package's functions use your store. In this example, `stores` is a package of your own that holds the Memcached store:
+Give the store a name in the `CacheStores` option of `bootstrap/app.go`. In this example, `stores` is a package of your own that holds the Memcached store:
 
 ```go
 return laravel.Options{
 	// ...
 
-	Cache: stores.NewMemcachedStore("127.0.0.1:11211"),
+	CacheStores: map[string]cache.Store{
+		"memcached": stores.NewMemcachedStore("127.0.0.1:11211"),
+	},
 }
 ```
 
-When you set the `Cache` option, Laravel ignores `CACHE_STORE`. To fail over from your store to another store, wrap both stores yourself, as in `Cache: cache.NewFailoverStore(stores.NewMemcachedStore("127.0.0.1:11211"), cache.NewMemoryStore())`.
+Then choose the store in your `.env` file, as you'd choose a built-in store. Laravel adds `CACHE_PREFIX` in front of every key, and the `cache` package's functions use your store:
+
+```ini
+CACHE_STORE=memcached
+```
+
+The name also works everywhere else a store's name does. `cache.Named(r, "memcached")` reaches the store while `CACHE_STORE` names another store, and `CACHE_FAILOVER_STORES=memcached,memory` fails over from your store to the `memory` store. A store with the name of a built-in store, such as `redis`, replaces the built-in store.
 
 <a name="testing"></a>
 ## Testing
