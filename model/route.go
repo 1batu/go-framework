@@ -72,11 +72,12 @@ func (b *Builder[T]) FromRouteBy(r Request, param, column string) (T, error) {
 // RouteKey returns what a URL holds for value as a route parameter: the
 // model's column, when column isn't empty, or else its route key, which is
 // its ID unless it has a RouteKeyName method, as [FromRoute] reads it. A
-// value that isn't a model, or a pointer to one, is returned as it is. It
-// fails when the model has no column by that name.
+// value that isn't a model, or a pointer to one, is returned as it is. A
+// related model with its join row, such as a UserRole, links to the model
+// it embeds. It fails when the model has no column by that name.
 func RouteKey(value any, column string) (any, error) {
 	v := reflect.Indirect(reflect.ValueOf(value))
-	if v.Kind() != reflect.Struct || holdsJoinRow(v.Type()) {
+	if v.Kind() != reflect.Struct {
 		return value, nil
 	}
 	if _, ok := v.Type().FieldByName("ID"); !ok {
