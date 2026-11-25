@@ -496,7 +496,7 @@ if err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order}); err != n
 
 `Queue` renders the email right away, so a view that fails to render or a missing recipient returns an error in the handler, as it does with `Send`. The job holds the rendered email, encrypted with your application key, and a worker sends it through the same mailer. The worker tries three times, ten seconds and then a minute apart. When the provider rejects the email for good, such as for an address that doesn't exist, the job fails without another try, and `go run . queue:failed` lists it.
 
-The job stores where each attachment's file is, not the file itself, so the file must still exist when the worker sends the email. `AttachData` is the exception, because the job keeps its bytes. `Queue` returns an error for an attachment from `AttachFS`, which the job can't store, so attach that file with `AttachDisk`, `AttachFile`, or `AttachData` instead.
+The job stores where each attachment's file is, not the file itself, so the file must still exist when the worker sends the email. `AttachData` and `AttachUpload` are the exceptions, because the job keeps their bytes. `Queue` returns an error for an attachment from `AttachFS`, which the job can't store, so attach that file with `AttachDisk`, `AttachFile`, or `AttachData` instead.
 
 Queued email goes to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. To change them for one email, call `OnConnection` or `OnQueue` before `Queue`. You may also call `Delay`, which holds the email for a while before a worker may send it. For example, this email goes to the `mail` queue and waits ten minutes:
 
@@ -572,6 +572,7 @@ A file may come from memory, from your application's own files, from a storage d
 | Function | Attaches | Reads the file |
 | --- | --- | --- |
 | `AttachData(data, name)` | Bytes you already have | Already in memory |
+| `AttachUpload(upload, name)` | A file that the visitor [uploaded](requests.md#files) | When the email renders |
 | `AttachFile(path)` | A file on disk. A relative path is relative to your application's base path. | When the email sends |
 | `AttachDisk(disk, name)` | A file on one of your application's [storage disks](filesystem.md), by the disk's name | When the email sends |
 | `AttachFS(fsys, name)` | A file in any `fs.FS`, such as files you embed | When the email sends |
@@ -585,7 +586,29 @@ mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf")
 
 By default, the name is the last part of the path or URL, and the content type is the one the name suggests, such as `application/pdf` for `Contract.pdf`. An email's attachments may hold up to 25 MiB together.
 
-Laravel deletes an [uploaded file](requests.md) once the response is sent. You may attach an upload with `AttachFile(upload.Path()).As(upload.Name)` when you call `Send` before the handler returns. To queue an email with an upload, store the file on a disk first, and attach it with `AttachDisk`.
+Laravel deletes an uploaded file once the response is sent, so `AttachUpload` reads the file when you call `Send` or `Queue`, and a queued email's job holds the file's bytes. The content type is the one the file's contents show, such as `application/pdf`, rather than one the visitor's browser claims. For example, this handler emails the user a copy of the signed contract they upload:
+
+```go
+func StoreContract(r *web.Request) *web.Response {
+	contract := r.File("contract")
+	if contract == nil {
+		return web.Invalid("contract", "Choose the signed contract to upload.")
+	}
+
+	err := mail.To(r.User[models.User]()).Queue(r, mail.Message{
+		Subject:     "Your signed contract",
+		Text:        "Here's a copy of the contract you signed.",
+		Attachments: []mail.Attachment{mail.AttachUpload(contract, "Contract.pdf")},
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+```
+
+The visitor's browser names the file, so give the attachment a name of your own, such as `Contract.pdf`, or pass `contract.Name` to keep the visitor's. The job keeps the whole file until a worker sends the email, so for a large file, [store the upload](requests.md#keeping-uploaded-files) on a disk your workers can reach and attach it with `AttachDisk` instead.
 
 <a name="inline-images"></a>
 ### Inline images

@@ -22,9 +22,10 @@ import (
 const AttachmentLimit = 25 << 20
 
 // An Attachment is a file attached to an email, or an image its HTML body
-// shows inline. Make one with [AttachData], [AttachFile], [AttachDisk],
-// [AttachFS], or [AttachURL]. Each but AttachData reads the file when the
-// email sends.
+// shows inline. Make one with [AttachData], [AttachUpload], [AttachFile],
+// [AttachDisk], [AttachFS], or [AttachURL]. AttachData holds its bytes,
+// AttachUpload reads its file when the email renders, and the others read
+// theirs when the email sends.
 //
 // An attachment encodes to JSON with its source, such as a file's path or
 // a disk's name, rather than its contents, so a queued email holds only
@@ -33,9 +34,12 @@ const AttachmentLimit = 25 << 20
 type Attachment struct {
 	data []byte
 	file string
-	disk string
-	fsys fs.FS
-	url  string
+	// upload reports that file is an upload's temporary file, which the
+	// email reads when it renders, before the request deletes it.
+	upload bool
+	disk   string
+	fsys   fs.FS
+	url    string
 	// base is the application's base path, which a relative file is
 	// relative to, set when a mailer renders or sends the email.
 	base string
@@ -49,6 +53,27 @@ type Attachment struct {
 // application rendered, under the given file name.
 func AttachData(data []byte, name string) Attachment {
 	return Attachment{data: data, name: name}
+}
+
+// An Upload is a file that a visitor uploaded, such as the *web.Upload that
+// r.File returns.
+type Upload interface {
+	// Path returns the upload's temporary file.
+	Path() string
+	// ContentType returns the content type of what the file holds.
+	ContentType() string
+}
+
+// AttachUpload attaches a file that a visitor uploaded, under the given
+// file name, with the content type of what the file holds:
+//
+//	mail.AttachUpload(r.File("contract"), "Contract.pdf")
+//
+// The application deletes an upload once the response is sent, so the
+// email reads the file when it renders, and a queued email holds its
+// bytes.
+func AttachUpload(upload Upload, name string) Attachment {
+	return Attachment{file: upload.Path(), upload: true, name: name, contentType: upload.ContentType()}
 }
 
 // AttachFile attaches a file on disk, such as one that ships with your
@@ -201,10 +226,19 @@ func download(ctx context.Context, link string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(res.Body, limit+1))
 }
 
-// bind returns the attachment ready to read: a relative file made relative
-// to base, and a disk opened with disks.
+// bind returns the attachment ready to read: an upload read, a relative
+// file made relative to base, and a disk opened with disks.
 func (a Attachment) bind(base string, disks func(name string) (fs.FS, error)) (Attachment, error) {
 	a.base = base
+	if a.upload {
+		data, err := a.Read(context.Background())
+		if err != nil {
+			return a, err
+		}
+		a.data, a.file, a.upload = data, "", false
+
+		return a, nil
+	}
 	if a.disk == "" || a.fsys != nil {
 		return a, nil
 	}
