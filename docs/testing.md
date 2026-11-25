@@ -7,11 +7,18 @@
 - [Making requests](#making-requests)
     - [Customizing request headers](#customizing-request-headers)
     - [Sending input](#sending-input)
+    - [Uploading files](#uploading-files)
     - [Cookies and sessions](#cookies-and-sessions)
     - [Acting as a user](#acting-as-a-user)
     - [Following redirects](#following-redirects)
     - [Redirecting back](#redirecting-back)
 - [Available assertions](#available-assertions)
+    - [Status assertions](#status-assertions)
+    - [Redirect assertions](#redirect-assertions)
+    - [Header and download assertions](#header-and-download-assertions)
+    - [Content assertions](#content-assertions)
+    - [Validation assertions](#validation-assertions)
+    - [Inspecting responses directly](#inspecting-responses-directly)
 - [Testing JSON APIs](#testing-json-apis)
     - [Fluent JSON assertions](#fluent-json-assertions)
 - [Testing Inertia pages](#testing-inertia-pages)
@@ -22,17 +29,16 @@
     - [Refreshing the database](#refreshing-the-database)
     - [Seeding the database](#seeding-the-database)
     - [Database assertions](#database-assertions)
-- [Testing commands](#testing-commands)
-- [Calling your code directly](#calling-your-code-directly)
+- [Fakes](#fakes)
 - [Replacing dependencies](#replacing-dependencies)
-    - [Laravel's fakes](#laravels-fakes)
 - [Time travel](#time-travel)
-- [Testing without the application](#testing-without-the-application)
+- [Calling your code directly](#calling-your-code-directly)
+- [Testing console commands](#testing-console-commands)
 
 <a name="introduction"></a>
 ## Introduction
 
-Every change you make to an application can break a page you didn't touch, and tests catch that before your visitors do. A Laravel test sends requests through your whole application without starting a server, then checks the responses. For example, a test that proves your welcome page works takes three lines:
+Laravel is built with testing in mind. You can send HTTP requests through your application's middleware, routing, and handlers without starting a server, then check the responses in a few lines of code:
 
 ```go
 package feature_test
@@ -50,14 +56,16 @@ func TestTheWelcomePageRenders(t *testing.T) {
 }
 ```
 
-`tests.New` builds your application and returns a client for it. `Get` sends a `GET` request, and `AssertOK` checks for a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. When a handler starts [background work](context.md#background-work), the request returns once the work has finished, so the test may check what it did. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
+In this test, `tests.New` builds your application and returns a client for it. `Get` sends a `GET` request through your middleware, routing, and error handling, as a request from a browser goes, and `AssertOK` checks for a `200` status code. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
+
+When a handler starts [background work](context.md#background-work), the request returns once the work has finished, so the test may check what the work did.
 
 <a name="writing-tests"></a>
 ## Writing tests
 
 Laravel tests are ordinary Go tests, so you run them with the tools you already use. A test is a function whose name starts with `Test`, in a file whose name ends in `_test.go`.
 
-Your application's tests live in the `tests/feature` directory, in the `feature_test` package. New applications start with one test file, `tests/feature/welcome_test.go`, which checks the welcome page. Add a file beside it for each part of your application, such as `posts_test.go` for your posts. Each test builds your application with `tests.New`, which `tests/tests.go` defines:
+Your application's tests live in the `tests/feature` directory, in the `feature_test` package. New applications start with `tests/feature/welcome_test.go`, which checks the welcome page. Add a file beside it for each part of your application, such as `posts_test.go` for your posts. Each test builds your application with `tests.New`, which `tests/tests.go` defines:
 
 ```go
 package tests
@@ -77,11 +85,21 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 }
 ```
 
-`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory). Each option in `with` changes the application for one test, such as [`laraveltest.FakeDisk("public")`](filesystem.md#testing). Your application's `tests.New` adds [`RefreshDatabase`](#refreshing-the-database), so every test gets a database of its own. Keep what every test needs in `tests.New`, so each test only names what it changes.
+`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory). Each option in `with` changes the application for one test, such as [`laraveltest.FakeDisk("public")`](filesystem.md#testing). Your application's `tests.New` adds [`RefreshDatabase`](#refreshing-the-database), so every test gets a database of its own. Keep what every test needs in `tests.New`, so each test only names what it changes. Tests of your jobs, listeners, and commands use `tests.New` too, so they belong in `tests/feature` as well.
 
-Tests of your jobs, listeners, and commands use `tests.New` too, so they belong in `tests/feature` as well. Only a test that doesn't need the application sits beside the code it tests, as [Testing without the application](#testing-without-the-application) shows.
+Code that only computes a value, such as a function that prices an order, doesn't need the application. Test it with a plain Go test beside the code, in the same package:
 
-Each call to `tests.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
+```go
+package orders
+
+import "testing"
+
+func TestShippingIsFreeOverFiftyDollars(t *testing.T) {
+	if got := Shipping(Order{Subtotal: 6000}); got != 0 {
+		t.Errorf("shipping was %d, want 0", got)
+	}
+}
+```
 
 When an assertion fails, it reports the failure on the test, with what it expected and the response it got, and the test carries on. Each assertion returns the response, so you may chain them:
 
@@ -89,37 +107,36 @@ When an assertion fails, it reports the failure on the test, with what it expect
 client.Get("/").AssertOK().AssertSee("Laravel").AssertHeader("Content-Type", "text/html; charset=utf-8")
 ```
 
-For a check that has no assertion, read the response's `Status`, `Header`, and `Body` fields and report with `t.Errorf`, as in any Go test.
+Each call to `tests.New` builds a new application that has its own services, clock, sessions, and configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
 <a name="running-tests"></a>
 ### Running tests
 
-Run your tests with Go's test runner:
+Run your tests with Go's test runner. To run only some of them, name the package and pass a pattern that matches part of their names:
 
 ```shell
 go test ./...
+
+go test ./tests/feature -run Invitations
 ```
 
-To run one test, name its package and pass a pattern that matches the test's name:
-
-```shell
-go test ./tests/feature -run TestTheWelcomePageRenders
-```
-
-The application under test logs to the test, so a failing test shows each request it sent and each error the application reported. Pass `-v` to see the log of passing tests too.
-
-Add `-race` on your CI server. It runs your tests with Go's race detector, which finds handlers that share data without a lock.
+The application under test logs to the test, so a failing test shows each request it sent and each error the application reported. Pass `-v` to see the log of passing tests too. On your CI server, add `-race` to run your tests with Go's race detector, which finds handlers that share data without a lock.
 
 <a name="configuring-your-tests"></a>
 ## Configuring your tests
 
-A test shouldn't depend on the machine it runs on, so the application under test ignores your `.env` file and the process's environment. It uses the configuration that `laraveltest.Config()` returns:
+A test shouldn't depend on the machine it runs on, so the application under test ignores your `.env` file and your shell's environment. It uses the configuration that `laraveltest.Config()` returns, which sets these variables:
 
-- The [environment](configuration.md#determining-the-current-environment) is `testing`.
-- [Debug mode](errors.md#debug-mode) is on, so an error response describes the error.
-- The [encryption key](encryption.md#configuration) is a new random one.
-- [Sessions](session.md#configuration) and [feature flag](feature-flags.md) values are kept in memory.
-- [Passwords](hashing.md) are hashed with bcrypt's fewest rounds, so tests that log users in stay fast.
+| Variable | Value |
+| --- | --- |
+| `APP_ENV` | `testing` |
+| `APP_DEBUG` | `true` |
+| `APP_KEY` | A new key for each application |
+| `SESSION_DRIVER` | `memory` |
+| `FEATURE_STORE` | `memory` |
+| `BCRYPT_ROUNDS` | `4` |
+
+Every other setting gets its fallback. For example, the cache keeps its values in memory, and the queue connection is `sync`, so a job runs as soon as it's dispatched.
 
 To test with another setting, take that configuration, change it, and pass it in the options. This test checks a page with debug mode off, as production runs:
 
@@ -129,30 +146,50 @@ func TestErrorsHideTheirDetailsInProduction(t *testing.T) {
 	options.Config = laraveltest.Config()
 	options.Config.App.Debug = false
 
-	client := laraveltest.New(t, options)
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 
 	client.Get("/reports/broken").AssertStatus(500).AssertDontSee("connection refused")
 }
 ```
 
-[Packages](packages.md) read their settings from an empty environment in tests. To give them values, pass `laraveltest.Env` to `tests.New`, as [Testing packages](packages.md#testing-packages) shows.
+To change a setting for every test, set it on the configuration that `New` builds in `tests/tests.go`:
 
-Settings of [your own](configuration.md#your-own-settings) come from the same empty environment, so they get their fallbacks. [Replacing dependencies](#replacing-dependencies) shows how to give them values.
+```go
+func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	options := bootstrap.Options()
+	options.Config = laraveltest.Config()
+	options.Config.Session.Lifetime = 5 * time.Minute
+
+	with = append([]laraveltest.Option{laraveltest.RefreshDatabase}, with...)
+
+	return laraveltest.New(t, options, with...)
+}
+```
+
+Settings of [your own](configuration.md#your-own-settings), which `services.New` reads, and those of your [packages](packages.md#testing-packages) come from an empty environment, so they get their fallbacks too. To give them values, pass `laraveltest.Env` to `tests.New`:
+
+```go
+func TestPricesAreShownInEuros(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"BILLING_CURRENCY": "eur"}))
+
+	client.Get("/pricing").AssertSee("€")
+}
+```
 
 <a name="making-requests"></a>
 ## Making requests
 
-The client has a method for each HTTP method. Each takes a path, which may include a query string, and returns the response:
+The client has a method for each HTTP method. Each takes a path, which may include a query string, and returns a `*webtest.Response` for chaining [assertions](#available-assertions):
 
 ```go
-client.Get("/users?page=2")
-client.Post("/users", url.Values{"name": {"Taylor"}})
-client.Put("/users/1", url.Values{"name": {"Taylor Otwell"}})
-client.Patch("/users/1", url.Values{"name": {"Taylor Otwell"}})
-client.Delete("/users/1")
+func TestPostsAreListed(t *testing.T) {
+	client := tests.New(t)
+
+	client.Get("/posts?page=2").AssertOK().AssertSee("Posts")
+}
 ```
 
-`Head` sends a `HEAD` request. For anything else, such as an `OPTIONS` request or a body in another format, build an `*http.Request` with `httptest.NewRequest` and send it with `client.Do`.
+`Post`, `Put`, and `Patch` take the form to send, and `Delete` and `Head` take only the path. The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser does for your own pages, so its requests pass [CSRF protection](csrf.md#testing) without a token.
 
 <a name="customizing-request-headers"></a>
 ### Customizing request headers
@@ -163,56 +200,56 @@ client.Delete("/users/1")
 client.WithHeader("Accept-Language", "fr").Get("/").AssertSee("Bienvenue")
 ```
 
-To send an API request with a bearer token, call `WithToken`, which sets the `Authorization` header:
+To authenticate an API request with a bearer token, call `WithToken`, which sets the `Authorization` header:
 
 ```go
-client := tests.New(t).WithToken("test-token")
-
-client.GetJSON("/api/user").AssertOK()
+client.WithToken("test-token").GetJSON("/api/user").AssertOK()
 ```
 
-The client that `WithHeader` or `WithToken` returns shares its cookies with the client it came from, so you may add a header for a single request without losing the session. It's a client of the same application, so you may chain `ActingAs` or `Travel` after it too:
-
-```go
-client.WithHeader("X-Requested-With", "XMLHttpRequest").ActingAs(&user).Get("/notifications").AssertOK()
-```
-
-The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser does for your own pages, so its requests pass [CSRF protection](csrf.md#testing) without a token.
+The client that `WithHeader` or `WithToken` returns shares its cookies with the client it came from, so you may add a header for a single request without losing the session.
 
 Requests come from the address `192.0.2.1`. To send them from another IP address, such as when you test [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), use `WithIP`:
 
 ```go
-client.WithIP("203.0.113.7").Get("/").AssertOK()
+client.WithIP("203.0.113.7").Post("/login", nil).AssertRedirect("/login")
 ```
 
 <a name="sending-input"></a>
 ### Sending input
 
-`Post`, `Put`, and `Patch` send a form, as a browser submits one. The form is a `url.Values`, the standard library's type for form fields:
+`Post`, `Put`, and `Patch` send a form, as a browser submits one, so a form that fails validation redirects back with its errors. The form is a `url.Values`, the standard library's type for form fields, and `nil` sends no input. To send JSON to an API instead, use `PostJSON`, `PutJSON`, or `PatchJSON`, which [Testing JSON APIs](#testing-json-apis) covers:
 
 ```go
-func TestAUserCanBeCreated(t *testing.T) {
+func TestUsersCanSignUp(t *testing.T) {
 	client := tests.New(t)
 
-	form := url.Values{
-		"name":  {"Taylor"},
-		"email": {"taylor@laravel.com"},
-		"roles": {"admin", "editor"},
-	}
+	client.Post("/sign-up", url.Values{
+		"name":                  {"Taylor"},
+		"email":                 {"taylor@laravel.com"},
+		"password":              {"secret123"},
+		"password_confirmation": {"secret123"},
+	}).AssertRedirect("/dashboard")
 
-	client.Post("/users", form).AssertRedirect("/users")
+	client.PostJSON("/api/users", map[string]any{"name": "Abigail", "email": "abigail@laravel.com"}).
+		AssertCreated()
 }
 ```
 
-Pass `nil` to send no input.
-
-`PostJSON`, `PutJSON`, and `PatchJSON` send a value encoded as JSON, which [Testing JSON APIs](#testing-json-apis) covers.
-
-`Upload` sends a multipart form in a `POST` request, with any fields and files you give it. A `webtest.File` names the form field, the file, and the file's content:
+To send a raw body exactly as you wrote it, such as a signed webhook payload, build an `*http.Request` with the standard library's `httptest.NewRequest`, set its content type, and send it with `Do`:
 
 ```go
-import "github.com/laravel/go-framework/webtest"
+request := httptest.NewRequest("POST", "/webhooks/stripe", strings.NewReader(`{"type": "invoice.paid"}`))
+request.Header.Set("Content-Type", "application/json")
 
+client.Do(request).AssertOK()
+```
+
+<a name="uploading-files"></a>
+### Uploading files
+
+To test a file upload, call `Upload`, which sends a multipart form in a `POST` request with the fields and files you give it. A `webtest.File` names the form field, the file, and the file's content, which you may read from a fixture in your `testdata` directory:
+
+```go
 png, err := os.ReadFile("testdata/avatar.png")
 if err != nil {
 	t.Fatal(err)
@@ -225,7 +262,7 @@ client.Upload("/profile/avatar", url.Values{"caption": {"Me"}}, webtest.File{
 }).AssertRedirect("/profile")
 ```
 
-To test a size limit or an image upload without a file of your own, use `webtest.FakeFile(field, name, kilobytes)`, a file of that size, or `webtest.FakeImage(field, name, width, height)`, a PNG of those dimensions:
+To test a size limit or an image upload without keeping a fixture file in your repository, use `webtest.FakeFile(field, name, kilobytes)`, which makes a file of that size, or `webtest.FakeImage(field, name, width, height)`, which makes a valid PNG of those dimensions:
 
 ```go
 client.Upload("/profile/avatar", nil, webtest.FakeImage("avatar", "avatar.png", 640, 480)).
@@ -235,12 +272,12 @@ client.Upload("/documents", nil, webtest.FakeFile("document", "report.pdf", 6000
 	AssertInvalid("document")
 ```
 
-A fake file holds only zeros, so rules that check what a file contains, such as `rule.Image` and `rule.Mimes`, reject it.
+Because `FakeFile` fills the file with zeros, validation rules that check what a file contains, such as `rule.Image` and `rule.Mimes`, reject it.
 
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
 
-The client keeps the cookies it receives and sends them with its later requests, as a browser does. One test can follow a visitor across several requests, with the session carried between them:
+The client keeps the cookies it receives and sends them with its later requests, as a browser does. So one test can follow a visitor across several requests, and the session carries over from each request to the next:
 
 ```go
 func TestTheCartRemembersItsItems(t *testing.T) {
@@ -252,25 +289,37 @@ func TestTheCartRemembersItsItems(t *testing.T) {
 }
 ```
 
-Every test starts with no session. To test a page that needs something in the session, send the request that puts it there first, as the test above does, or start the session with [`WithSession`](session.md#testing).
-
-`AssertSessionHas` and `AssertSessionMissing` check the session as the request left it, including the [flash data](session.md#flash-data) for the next request:
+Every test starts with no session. To start one with data already in it, such as a coupon that an earlier page stored, call `WithSession`. Then use `AssertSessionHas` and `AssertSessionMissing` to check what the handler stored or [flashed](session.md#flash-data):
 
 ```go
-client.Post("/cart", url.Values{"product": {"42"}}).
-	AssertSessionHas("cart.items", []any{"42"}).
-	AssertSessionHas("status", "Added to your cart.")
+client.WithSession(map[string]any{"coupon": "WELCOME10"}).
+	Post("/checkout", nil).
+	AssertRedirect("/orders").
+	AssertSessionHas("status", "Order placed!").
+	AssertSessionMissing("coupon")
 ```
 
-`WithCookie` returns a client that also sends a cookie of your choosing, and shares the session with the client it came from. Give it the plain value, even when the route [encrypts its cookies](cookies.md#cookies-and-encryption). `AssertCookie` checks a cookie's value as your application set it, before encryption:
+Session keys may use dot notation, such as `settings.theme`. Use `AssertSessionPresent` to check only that a key has a value, or `AssertSessionWhere` to check the value with a function of your own, whose argument type is the type to read the value as:
 
 ```go
-client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
-
-client.Post("/settings", url.Values{"theme": {"light"}}).AssertCookie("theme", "light")
+client.Post("/cart", url.Values{"product": {"7"}}).
+	AssertSessionPresent("cart").
+	AssertSessionWhere("cart", func(cart []int) bool { return slices.Contains(cart, 7) })
 ```
 
-A client acts as one browser. Every client you make from it with `WithHeader`, `From`, or `ActingAs` shares its cookies, and so shares its session. To follow a second visitor, or the same user on a second device, call `NewBrowser`. It returns a client of the same application, with the same database, clock, and fakes, but with a cookie jar of its own. For example, this test checks that changing a password logs the user out on their other devices:
+The session assertions work only on routes that run the session middleware, such as the routes in `routes/web.go`.
+
+To send a cookie of your own, call `WithCookie` with its plain value, even when the route [encrypts its cookies](cookies.md#cookies-and-encryption). On the response, `AssertCookie` checks a cookie's value as your application set it, before encryption, and `AssertCookieExpired` checks that the response removes a cookie. `AssertCookiePresent` and `AssertCookieMissing` check whether the response sets a cookie at all:
+
+```go
+client.WithCookie("theme", "dark").Get("/").AssertSee("dark")
+
+client.Post("/theme", url.Values{"theme": {"dark"}}).AssertCookie("theme", "dark")
+
+client.Post("/tour/dismiss", nil).AssertCookieExpired("tour")
+```
+
+A client acts as one browser. Every client you make from it with `WithHeader`, `WithCookie`, `From`, or `ActingAs` shares its cookies, and so shares its session. To follow a second visitor, or the same user on a second device, call `NewBrowser`. It returns a client of the same application, with the same database, clock, and fakes, but with a cookie jar of its own. For example, this test checks that changing a password logs the user out on their other devices:
 
 ```go
 func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
@@ -294,7 +343,7 @@ func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
 }
 ```
 
-Calling `tests.New` a second time doesn't give you a second browser. It builds a separate application, with its own encryption key, database transaction, and clock.
+Calling `tests.New` a second time doesn't give you a second browser. It builds a separate application that has its own encryption key, database transaction, and clock.
 
 <a name="acting-as-a-user"></a>
 ### Acting as a user
@@ -319,7 +368,7 @@ func TestUsersSeeTheirDashboard(t *testing.T) {
 }
 ```
 
-To check who is logged in after a request, such as after your login form, use `AssertAuthenticated`, `AssertAuthenticatedAs(&user)`, or `AssertGuest`. They read the session that the request left, so a request sent with `ActingAs` counts as a guest's unless your handler logs the user in:
+To check who is logged in after a login, registration, or logout request, use `AssertAuthenticated`, `AssertAuthenticatedAs(&user)`, or `AssertGuest`. They read the session that the request left, so a request sent with `ActingAs` counts as a guest's unless your handler logs the user in. A user from your factory has the password `password`:
 
 ```go
 client.Post("/login", url.Values{"email": {user.Email}, "password": {"password"}}).
@@ -335,37 +384,29 @@ To learn more, check out the authentication guide's section on [testing](authent
 <a name="following-redirects"></a>
 ### Following redirects
 
-A form usually answers with a redirect, and the visitor sees the page the redirect leads to. The client follows redirects as a browser does, so one request checks both steps. `AssertRedirect` checks where the request you sent redirected, and the assertions after it check the page the visitor lands on, including its [flash message](session.md#flash-data):
+A form usually answers with a redirect, and the visitor sees the page the redirect leads to. The client follows each redirect as a browser does: it sends a `GET` request with the cookies it received, so one request checks both steps. `AssertRedirect` checks where the request you sent redirected, and the assertions after it check the page the visitor lands on, including its [flash message](session.md#flash-data):
 
 ```go
-client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).
-	AssertRedirect("/dashboard").
+client.Post("/posts", url.Values{"title": {"Hello"}}).
+	AssertRedirect("/posts").
 	AssertOK().
-	AssertSee("Welcome back, Taylor")
+	AssertSee("Post created!")
 ```
 
-`AssertInvalid`, `AssertSessionHas`, and `AssertSessionMissing` read the session as the request you sent left it, before the client followed its redirect, so they still see the errors and data it flashed. The response's `Redirects` field holds each redirect the client followed, in order.
+The validation and session assertions read the session as the request you sent left it, before the client followed its redirect, so they still see the errors and data it flashed.
 
-The client follows redirects to paths on your application, and returns a redirect to another site, such as a payment provider's checkout, as it is. To check a redirect's own status or headers, send the request with `WithoutRedirects`:
+The client stops at a redirect to another site, such as a payment provider's checkout, and returns that redirect for you to check with `AssertRedirect`. To check a redirect's own status or headers, send the request with `WithoutRedirects`:
 
 ```go
-client.WithoutRedirects().Post("/posts", form).
+client.WithoutRedirects().Post("/posts", url.Values{"title": {"Hello"}}).
 	AssertFound().
-	AssertHeader("Location", "/posts/1")
-```
-
-To check that a redirect goes to a named route, use `AssertRedirectToRoute` with the route's name and parameters, as [`urls.Route`](urls.md) takes them. `AssertRedirectToSignedRoute` also checks that the URL has a valid [signature](urls.md#signed-urls) that hasn't expired:
-
-```go
-client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirectToRoute("posts.show", "post", 1)
-
-client.Post("/invitations", form).AssertRedirectToSignedRoute("invitations.accept", "invitation", 7)
+	AssertHeader("Location", "/posts")
 ```
 
 <a name="redirecting-back"></a>
 ### Redirecting back
 
-A form that fails validation sends the browser back to the page it came from, with the errors and the input it sent. The test client doesn't know which page that was until you tell it, so send the request `From` the page, then check the redirect with `AssertRedirectBackWithErrors`:
+A form that fails validation sends the browser back to the page it came from and flashes the errors and the input it sent. Tell the test client which page the request came from with `From`, then check the redirect with `AssertRedirectBackWithErrors`:
 
 ```go
 func TestSignUpsNeedAValidEmail(t *testing.T) {
@@ -385,51 +426,120 @@ func TestSignUpsNeedAValidEmail(t *testing.T) {
 <a name="available-assertions"></a>
 ## Available assertions
 
-| Assertion | What it checks |
+Every assertion on a response returns the response, so you can chain several checks together. Besides the assertions below, dedicated sections cover [cookies and sessions](#cookies-and-sessions), [authentication](#acting-as-a-user), [JSON](#testing-json-apis), [Inertia](#testing-inertia-pages), [views](#testing-views), [head metadata](#testing-head-metadata), and [errors](#testing-errors).
+
+<a name="status-assertions"></a>
+### Status assertions
+
+Use `AssertStatus` with a status code, or call one of the named assertions for common HTTP statuses:
+
+```go
+client.Get("/posts").AssertOK()
+client.PostJSON("/api/posts", map[string]any{"title": "Hello"}).AssertCreated()
+client.Delete("/api/posts/1").AssertNoContent()
+client.Get("/missing").AssertNotFound()
+client.Get("/custom").AssertStatus(http.StatusTeapot)
+```
+
+| Assertion | Asserts |
 | --- | --- |
-| `AssertStatus(status)` | The status code. |
-| `AssertOK()`, `AssertCreated()`, `AssertAccepted()` | A `200`, `201`, or `202`. |
-| `AssertNoContent()` | A `204` with an empty body. |
-| `AssertSuccessful()`, `AssertClientError()`, `AssertServerError()` | Any `2xx`, `4xx`, or `5xx`. |
-| `AssertBadRequest()`, `AssertUnauthorized()`, `AssertPaymentRequired()`, `AssertForbidden()`, `AssertNotFound()` | A `400`, `401`, `402`, `403`, or `404`. |
-| `AssertMethodNotAllowed()`, `AssertNotAcceptable()`, `AssertRequestTimeout()`, `AssertConflict()`, `AssertGone()` | A `405`, `406`, `408`, `409`, or `410`. |
-| `AssertUnsupportedMediaType()`, `AssertUnprocessable()`, `AssertFailedDependency()`, `AssertTooManyRequests()` | A `415`, `422`, `424`, or `429`. |
-| `AssertInternalServerError()`, `AssertServiceUnavailable()` | A `500` or `503`. |
-| `AssertMovedPermanently()`, `AssertFound()`, `AssertNotModified()`, `AssertTemporaryRedirect()`, `AssertPermanentRedirect()` | A `301`, `302`, `304`, `307`, or `308`, which you see only [without following redirects](#following-redirects). |
-| `AssertRedirect(location)`, `AssertRedirectContains(text)` | That the request you sent redirected to the path or URL, or to a location that contains the text. |
-| `AssertRedirectToRoute(name, params...)`, `AssertRedirectToSignedRoute(name, params...)` | A redirect to the named route, or to a valid [signed URL](urls.md#signed-urls) of it. |
-| `AssertRedirectBack()`, `AssertRedirectBackWithErrors(fields...)`, `AssertRedirectBackWithoutErrors()` | A redirect to the page the request came [from](#redirecting-back). |
-| `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
-| `AssertInvalidMessage(field, text)` | A validation error for the field whose message contains the text. |
-| `AssertInvalidIn`, `AssertInvalidMessageIn`, `AssertValidIn` | The same checks, for a form that puts its errors in a [named bag](validation.md#pages-with-several-forms). |
-| `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
-| `AssertHeader(key, value)`, `AssertHeaderContains(key, text)` | A header's value, or part of it. |
-| `AssertHeaderPresent(key)`, `AssertHeaderMissing(key)` | That the response has the header, or doesn't. |
-| `AssertDownload(name)` | That the response downloads a file with the name. |
-| `AssertSee(text)`, `AssertDontSee(text)` | That the body contains the text, or doesn't, as written or as a template escapes it. |
-| `AssertSeeInOrder(texts...)` | That the body contains the texts in order. |
-| `AssertSeeHTML(markup)`, `AssertDontSeeHTML(markup)` | That the body contains the markup exactly as written, or doesn't. |
-| `AssertRenders(name, data)` | That the body is the view with that data, rendered with the response's request, as [Testing views](views.md#testing-views) describes. |
-| `AssertViewIs(name)`, `AssertViewHas(path, want)` | The [view](views.md#testing-views) the response rendered, and its data. |
-| `AssertViewWhere(path, check)` | That a value of the view's data passes your check. |
-| `AssertViewPresent(path)`, `AssertViewMissing(path)` | That the view's data has a value at the path, or has nothing there. |
-| `AssertJSON(want)` and the other JSON assertions | The JSON body, as [Testing JSON APIs](#testing-json-apis) describes. |
-| `AssertCookie(name, value)` | The value of a cookie that the response sets. |
-| `AssertCookiePresent(name)` | That the response sets the cookie, with any value. |
-| `AssertCookieExpired(name)` | That the response removes the cookie from the browser. |
-| `AssertCookieMissing(name)` | That the response neither sets nor removes the cookie. |
-| `AssertSessionHas(key, want)`, `AssertSessionMissing(key)` | The value at a key in the session, or that it has nothing there. |
-| `AssertSessionPresent(key)`, `AssertSessionWhere(key, check)` | That the session has a value at the key, or one that passes your check. |
-| `AssertSessionHasInput(key, want)`, `AssertSessionMissingInput(key)` | The [old input](#redirecting-back) flashed for the next page. |
-| `AssertAuthenticated()`, `AssertAuthenticatedAs(&user)`, `AssertGuest()` | Who the session has [logged in](authentication.md#testing). |
-| `AssertError(target)`, `AssertErrorWhere(check)` | The [error](#testing-errors) the response was rendered from. |
-| `AssertReported(target)`, `AssertReportedWhere(check)`, `AssertNotReported(target)`, `AssertNothingReported()` | The errors the request reported. |
+| `AssertStatus(status)` | The exact status code |
+| `AssertOK()`, `AssertCreated()`, `AssertAccepted()`, `AssertNoContent()` | A `200`, `201`, `202`, or `204` with an empty body |
+| `AssertSuccessful()`, `AssertClientError()`, `AssertServerError()` | Any `2xx`, `4xx`, or `5xx` status |
+| `AssertBadRequest()`, `AssertUnauthorized()`, `AssertPaymentRequired()`, `AssertForbidden()`, `AssertNotFound()` | A `400`, `401`, `402`, `403`, or `404` |
+| `AssertMethodNotAllowed()`, `AssertNotAcceptable()`, `AssertRequestTimeout()`, `AssertConflict()`, `AssertGone()` | A `405`, `406`, `408`, `409`, or `410` |
+| `AssertUnsupportedMediaType()`, `AssertUnprocessable()`, `AssertFailedDependency()`, `AssertTooManyRequests()` | A `415`, `422`, `424`, or `429` |
+| `AssertInternalServerError()`, `AssertServiceUnavailable()` | A `500` or `503` |
 
-The assertions with a `check` take a function, and Laravel reads the value as that function's argument type, such as `func(items []int) bool`.
+<a name="redirect-assertions"></a>
+### Redirect assertions
 
-To check an Inertia page, a view's data, or a page's head metadata, use the assertions in [Testing Inertia pages](#testing-inertia-pages), [Testing views](#testing-views), and [Testing head metadata](#testing-head-metadata).
+To check where a request redirected, pass the path or URL to `AssertRedirect`. To check that it redirected to a named route, use `AssertRedirectToRoute` with the route's name and parameters, as [`urls.Route`](urls.md) takes them. `AssertRedirectToSignedRoute` also checks that the URL has a valid [signature](urls.md#signed-urls) that hasn't expired:
 
-The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
+```go
+client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirect("/posts")
+
+client.Post("/orders", url.Values{"plan": {"pro"}}).AssertRedirectToRoute("orders.show", "order", 1)
+
+client.Post("/invitations", url.Values{"email": {"abigail@laravel.com"}}).
+	AssertRedirectToSignedRoute("invitations.accept", "invitation", 7)
+```
+
+| Assertion | Asserts |
+| --- | --- |
+| `AssertRedirect(location)`, `AssertRedirectContains(text)` | That the request you sent redirected to the path or URL, or to a location that contains the text |
+| `AssertRedirectToRoute(name, params...)` | A redirect to the named route |
+| `AssertRedirectToSignedRoute(name, params...)` | A redirect to a valid [signed URL](urls.md#signed-urls) of the named route |
+| `AssertRedirectBack()`, `AssertRedirectBackWithErrors(fields...)`, `AssertRedirectBackWithoutErrors()` | A redirect back to the page the request came [from](#redirecting-back) |
+| `AssertMovedPermanently()`, `AssertFound()`, `AssertNotModified()`, `AssertTemporaryRedirect()`, `AssertPermanentRedirect()` | A `301`, `302`, `304`, `307`, or `308`, which you see only [without following redirects](#following-redirects) |
+
+<a name="header-and-download-assertions"></a>
+### Header and download assertions
+
+To check a response's headers, or that a response downloads a file, use the header and download assertions:
+
+```go
+client.Get("/api/posts").
+	AssertHeader("X-Request-Id", "req_123").
+	AssertHeaderContains("Cache-Control", "no-store").
+	AssertHeaderPresent("ETag").
+	AssertHeaderMissing("X-Powered-By")
+
+client.Get("/invoices/1/download").AssertOK().AssertDownload("invoice-1.pdf")
+```
+
+| Assertion | Asserts |
+| --- | --- |
+| `AssertHeader(key, value)`, `AssertHeaderContains(key, text)` | A header's exact value, or part of it |
+| `AssertHeaderPresent(key)`, `AssertHeaderMissing(key)` | That the response has the header, or doesn't |
+| `AssertDownload(name)` | That the response downloads a file with the name |
+
+<a name="content-assertions"></a>
+### Content assertions
+
+To check the text or HTML in a response's body, use the content assertions:
+
+```go
+client.Get("/posts").
+	AssertOK().
+	AssertSee("Taylor's Post").
+	AssertDontSee("Draft Post").
+	AssertSeeInOrder("First Post", "Second Post").
+	AssertSeeHTML("<h1>Posts</h1>")
+```
+
+| Assertion | Asserts |
+| --- | --- |
+| `AssertSee(text)`, `AssertDontSee(text)` | That the body contains the text, or doesn't, as written or as a template escapes it |
+| `AssertSeeInOrder(texts...)` | That the body contains the texts in order |
+| `AssertSeeHTML(markup)`, `AssertDontSeeHTML(markup)` | That the body contains the markup exactly as written, or doesn't |
+
+<a name="validation-assertions"></a>
+### Validation assertions
+
+To check which fields failed or passed validation, use the validation assertions. They read the errors from a `422` JSON response, or from the session when a form was sent back:
+
+```go
+client.Post("/sign-up", url.Values{"name": {"Taylor"}, "email": {"not-an-email"}}).
+	AssertInvalid("email", "password").
+	AssertValid("name").
+	AssertInvalidMessage("email", "valid email")
+
+client.Post("/settings/password", url.Values{"password": {"short"}}).
+	AssertInvalidIn("password", "password")
+```
+
+| Assertion | Asserts |
+| --- | --- |
+| `AssertInvalid(fields...)` | That validation failed with an error for each field |
+| `AssertValid(fields...)` | That none of the fields has an error, or with no fields, that validation passed |
+| `AssertInvalidMessage(field, text)` | That one of the field's error messages contains the text |
+| `AssertInvalidIn(bag, fields...)`, `AssertInvalidMessageIn(bag, field, text)`, `AssertValidIn(bag, fields...)` | The same checks, for a form that puts its errors in a [named bag](validation.md#pages-with-several-forms) |
+
+<a name="inspecting-responses-directly"></a>
+### Inspecting responses directly
+
+For a check that no assertion covers, read the response's `Status`, `Header`, and `Body` fields, and report with `t.Errorf`, as in any Go test. `Cookie(name)` returns a cookie that the response set, holding its decrypted value, and `JSON` decodes the body into a value of yours. The `Request` field holds the request as your application saw it, such as which route answered:
 
 ```go
 res := client.Get("/users/7").AssertOK()
@@ -437,85 +547,84 @@ res := client.Get("/users/7").AssertOK()
 if name := res.Request.Route().Name; name != "users.show" {
 	t.Errorf("the route was %q", name)
 }
+
+t.Log(res.Body)
 ```
+
+Go shows what a test logs only when the test fails, or when you pass `-v` to `go test`.
 
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
-`GetJSON` sends a `GET` request that asks for JSON back. `PostJSON`, `PutJSON`, and `PatchJSON` do the same and send a value of yours as the JSON body. The value may be anything that encodes to JSON, such as a struct or a map:
+`GetJSON` sends a `GET` request that asks for JSON back. `PostJSON`, `PutJSON`, and `PatchJSON` do the same and send a value of yours as the JSON body, such as a struct or a map.
 
-```go
-package feature_test
+`AssertJSON` checks that the body contains a value. Mirror the structure down to the fields you care about, and Laravel ignores the keys of an object that you don't mention, such as `id`, `email`, or `meta`, and the items of a list after the ones you give. A list's items are compared in order, starting from the first. For example, if `/api/users` returns:
 
-import (
-	"testing"
-
-	"app/tests"
-)
-
-func TestAUserCanBeCreatedThroughTheAPI(t *testing.T) {
-	client := tests.New(t)
-
-	client.PostJSON("/api/users", map[string]any{"name": "Taylor", "email": "taylor@laravel.com"}).
-		AssertCreated().
-		AssertJSONPath("data.name", "Taylor")
+```json
+{
+	"data": [
+		{ "id": 1, "name": "Taylor", "email": "taylor@laravel.com" },
+		{ "id": 2, "name": "Abigail", "email": "abigail@laravel.com" }
+	],
+	"meta": { "total": 2 }
 }
 ```
 
-`AssertJSON` checks that the body contains a value. The body may have keys the value doesn't mention, and a list may have more items after the ones you give, so a response that gains a field, such as a timestamp, still passes. The order of an object's keys doesn't matter:
+You only need to give the keys you want to check:
 
 ```go
-client.GetJSON("/api/users").AssertOK().AssertJSON(map[string]any{
-	"data": []any{map[string]any{"name": "Taylor"}, map[string]any{"name": "Abigail"}},
-})
+func TestUsersAreListed(t *testing.T) {
+	client := tests.New(t)
+
+	client.GetJSON("/api/users").AssertOK().AssertJSON(map[string]any{
+		"data": []any{
+			map[string]any{"name": "Taylor"},
+			map[string]any{"name": "Abigail"},
+		},
+	})
+}
 ```
 
-A failure names where the JSON first differs, such as `data.1.name`. To check the whole body, with no other keys or items, use `AssertExactJSON`. `AssertSimilarJSON` is the same, but accepts lists in any order.
+When the assertion fails, the failure names where the JSON first differs, such as `data.1.name`.
 
-`AssertJSONPath` checks one value and ignores the rest of the body. The path's segments are object keys and list indexes, joined by dots, so `0.name` reads the first item's name from a body that is a list. `AssertJSONCount` counts the items of the list or object at a path, and the path `""` counts the body itself:
+To check one value by its dot path, call `AssertJSONPath`. A path's segments are object keys and list indexes, so `data.0.name` reads the first user's name. To count the items of a list or object, use `AssertJSONCount`, where the path `""` counts the body itself:
 
 ```go
-client.GetJSON("/api/users").AssertOK().
+client.GetJSON("/api/users").
 	AssertJSONPath("data.0.name", "Taylor").
 	AssertJSONCount("data", 2)
 ```
 
-To check a value with your own code, use `AssertJSONPathWhere`, whose function's argument type is the type to read the value as. To check that a path has no value, use `AssertJSONMissingPath`:
+To check a value with your own code, pass a function to `AssertJSONPathWhere`, whose argument type is the type to read the value as. To check that a path has no value, use `AssertJSONMissingPath`:
 
 ```go
-client.GetJSON("/api/users").AssertOK().
+client.GetJSON("/api/users").
 	AssertJSONPathWhere("meta.total", func(total int) bool { return total >= 2 }).
 	AssertJSONMissingPath("data.0.password")
 ```
 
-A key with dots in it can't be part of a path, because the dots split it. The keys of a `422`'s `errors` object are like this, such as `items.0.quantity`. Check those with `AssertInvalidMessage`, described below. For other keys like these, read the object that holds them with `AssertJSONPathWhere`:
+To match the whole body, with no other keys or items, use `AssertExactJSON`, or `AssertSimilarJSON` to accept lists in any order.
+
+Whereas `AssertJSON` matches from the top of the body, `AssertJSONFragment` checks that an object appears anywhere in it, such as one user in a list, and `AssertJSONMissing` checks that it appears nowhere:
 
 ```go
-res.AssertJSONPathWhere("errors", func(errors map[string][]string) bool {
-	return slices.Contains(errors["items.0.quantity"], "The items.0.quantity field must be at least 1.")
-})
-```
-
-`AssertJSON` matches from the top of the body. To find a value anywhere in it, such as one user in a list, use `AssertJSONFragment`. `AssertJSONMissing` checks that the value appears nowhere:
-
-```go
-client.GetJSON("/api/users").AssertOK().
+client.GetJSON("/api/users").
 	AssertJSONFragment(map[string]any{"name": "Taylor", "role": "admin"}).
 	AssertJSONMissing(map[string]any{"name": "Jess"})
 ```
 
-To check the shape of a response without its values, use `AssertJSONStructure`. A list names keys, a map names keys with the structure of their values, and the key `*` gives the structure of every item in a list:
+To check the keys and nesting of a body without pinning down its values, use `AssertJSONStructure`. A list names required keys, a map gives the structure of each key's value, and the key `*` gives the structure of every item in a list:
 
 ```go
-client.GetJSON("/api/users").AssertOK().AssertJSONStructure(map[string]any{
+client.GetJSON("/api/users").AssertJSONStructure(map[string]any{
 	"data": map[string]any{"*": []any{"id", "name", map[string]any{"team": []any{"id", "name"}}}},
 	"meta": []any{"total"},
 })
 ```
 
-`AssertExactJSONStructure` also fails when the body has a key the structure doesn't name.
+Use `AssertExactJSONStructure` if a key that the structure doesn't name should also fail the test.
 
-To work with the body as your own type, decode it with `JSON`, which fails the test when the body isn't valid JSON for that type. A field matches the key with exactly its name, so give each field a `json` tag:
+To work with the body as your own type, decode it with `JSON`, which fails the test when the body isn't valid JSON for that type. A field matches only the key with exactly its name, so give each field a `json` tag:
 
 ```go
 var body struct {
@@ -524,24 +633,12 @@ var body struct {
 	} `json:"data"`
 }
 client.GetJSON("/api/users").AssertOK().JSON(&body)
-
-if len(body.Data) != 2 {
-	t.Errorf("got %d users, want 2", len(body.Data))
-}
-```
-
-`AssertInvalid` checks that the application rejected the input and reported an error for each field you name. It reads the errors from a `422`'s JSON, or from the session when a form was sent back. `AssertInvalidMessage` checks that one of a field's messages contains some text, and `AssertValid` checks the opposite of `AssertInvalid`:
-
-```go
-client.PostJSON("/api/users", map[string]any{"name": ""}).
-	AssertInvalid("name", "email").
-	AssertInvalidMessage("email", "The email field is required.")
 ```
 
 <a name="fluent-json-assertions"></a>
 ### Fluent JSON assertions
 
-An API response often grows a field nobody meant to send, such as a password hash. `AssertJSONMatches` gives a function of yours the body as a `*webtest.JSON`, and fails unless the function checks every key, so a new key fails your test until you check it:
+An API response can start sending a field nobody meant to send, such as a sensitive column added to a model. `AssertJSONMatches` passes the body to a function of yours as a `*webtest.JSON`, and fails if any key in the body is left unchecked, unless you allow the rest with `Etc`:
 
 ```go
 package feature_test
@@ -566,7 +663,7 @@ func TestUsersAreShownWithoutTheirPassword(t *testing.T) {
 }
 ```
 
-`Scope` checks the object or list at a path, with paths that start there, and the same rule applies inside it. Call `Etc` to allow the keys you don't check. For a list, `First` checks its first item and `Each` checks every item:
+Use `Scope` to check the object or list at a path, with paths inside the function that start there, `First` to check a list's first item, `Each` to check every item, and `Etc` to allow the keys you don't check:
 
 ```go
 client.GetJSON("/api/users").AssertJSONMatches(func(j *webtest.JSON) {
@@ -579,17 +676,15 @@ client.GetJSON("/api/users").AssertJSONMatches(func(j *webtest.JSON) {
 })
 ```
 
-| Method | What it checks |
+| Method | Asserts |
 | --- | --- |
-| `Has(path)`, `HasAny(paths...)`, `Missing(path)` | That a path has a value, that one of the paths does, or that it has none. |
-| `Equals(path, want)` | The value at a path. |
-| `Where(path, check)` | That the value at a path passes your check, read as the function's argument type. |
-| `Contains(path, item)` | That a list or object has the item. |
-| `Count(path, n)`, `CountBetween(path, least, most)` | How many items a list or object has. |
-| `Scope(path, check)`, `First(path, check)`, `Each(path, check)` | The value at a path, a list's first item, or each item, with a function of its own. |
-| `Etc()` | Nothing. It allows the keys the function doesn't check. |
-
-`AssertInertiaMatches` checks an [Inertia page's](inertia.md#testing-pages) props with the same methods.
+| `Has(path)`, `HasAny(paths...)`, `Missing(path)` | That a path has a value, that one of the paths does, or that it has none |
+| `Equals(path, want)` | The value at a path |
+| `Where(path, check)` | That the value at a path passes your check, read as the function's argument type |
+| `Contains(path, item)` | That a list or object has the item |
+| `Count(path, n)`, `CountBetween(path, least, most)` | How many items a list or object has |
+| `Scope(path, check)`, `First(path, check)`, `Each(path, check)` | The value at a path, a list's first item, or each item, with a function of its own |
+| `Etc()` | Nothing: it allows the keys the function doesn't check |
 
 <a name="testing-inertia-pages"></a>
 ## Testing Inertia pages
@@ -597,7 +692,7 @@ client.GetJSON("/api/users").AssertJSONMatches(func(j *webtest.JSON) {
 To test an [Inertia](inertia.md) page, call `AssertInertia` with the page's component, then check its props by their dot paths with `AssertProp` and `AssertPropMissing`:
 
 ```go
-client.Get(fmt.Sprintf("/users/%d", user.ID)).
+client.Get("/users/1").
 	AssertOK().
 	AssertInertia("Users/Show").
 	AssertProp("user.name", "Taylor").
@@ -609,13 +704,18 @@ For deferred props, flash data, partial reloads, and checking every prop with `A
 <a name="testing-views"></a>
 ## Testing views
 
-A response that rendered a [view](views.md) keeps the view's name and the data your handler passed it, so you may check them without matching the HTML. `AssertViewIs` checks the name, and `AssertViewHas` checks a value at a dot path, such as `Posts.0.Title`:
+A response that rendered a [view](views.md) keeps the view's name and the data your handler passed it, so you may check them without matching the HTML. `AssertViewIs` checks the name, and `AssertViewHas` checks a value at a dot path, such as `Users.0.Name`:
 
 ```go
-client.Get("/posts").
-	AssertOK().
-	AssertViewIs("posts.index").
-	AssertViewHas("Posts.0.Title", "Hello")
+func TestTheUserListShowsEachUser(t *testing.T) {
+	client := tests.New(t)
+	client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
+
+	client.Get("/users").
+		AssertOK().
+		AssertViewIs("users.index").
+		AssertViewHas("Users.0.Name", "Taylor")
+}
 ```
 
 To compare the whole page with a view rendered from the data you expect, use `AssertRenders`, which the views guide's section on [testing views](views.md#testing-views) describes.
@@ -633,32 +733,34 @@ client.Get("/posts/1").
 	AssertMetaMissing("robots")
 ```
 
-For a product page with [structured data](head.md#structured-data), `AssertSchema` checks that the head has a JSON-LD schema of a type, such as `AssertSchema("Product")`. To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
+For structured data, links such as a canonical URL, and the rest of the head assertions, check out the head guide's section on [testing the head](head.md#testing-the-head).
 
 <a name="testing-errors"></a>
 ## Testing errors
 
-To test an error page, assert on the error response's status and body, as you would for any other response:
+A response rendered for an [error](errors.md) keeps the error it came from, so you can check the error itself instead of matching the page's text. For example, say your checkout handler fails with `store.ErrCardDeclined` when a card is declined. `AssertError` checks the response's error as `errors.Is` does, and `AssertErrorWhere` finds an error of a type, as `errors.As` does, and checks its fields:
 
 ```go
-client.Get("/users/999").AssertNotFound()
+client.Post("/checkout", nil).AssertPaymentRequired().AssertError(store.ErrCardDeclined)
 
-client.GetJSON("/api/users/999").AssertNotFound().AssertJSONPath("message", "Not Found")
+client.Post("/checkout", nil).AssertErrorWhere(func(err *store.DeclinedError) bool {
+	return err.Reason == "insufficient funds"
+})
 ```
 
-Because the application under test runs in debug mode and logs to the test, a `500` you didn't expect explains itself. The failing test's output includes the error that the application reported.
+`AssertReported` checks that the request [reported](errors.md) a matching error, either because the request failed with it or because your code passed it to `r.Report`. `AssertNotReported` checks that the request reported no matching error, and `AssertNothingReported` checks that it reported no errors at all.
 
-To check which error a response came from, use `AssertError`, which matches it as `errors.Is` does. `AssertReported` and `AssertNothingReported` check the errors the request reported. The client has both too, for every error the application reported during the test, including those that `laravel.Report` reported from a job or a command. The [error handling guide](errors.md#testing-errors) shows them, and how to test an error handler of your own.
+When `laravel.Report` reports an error outside a request, such as from a job, no response holds that error. Call `AssertReported` on the client instead, which checks every error the application reported during the test. To learn more, check out the error handling guide's section on [testing errors](errors.md#testing-errors).
 
 <a name="testing-the-database"></a>
 ## Testing the database
 
-A test that signs a user up or publishes a post needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database that your migrations built, and rolls back what the test wrote.
+A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database that your migrations built, and rolls back what the test wrote when the test ends.
 
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
 
-Your application's `tests.New` passes `laraveltest.RefreshDatabase` to `laraveltest.New`, so every test that it builds has a database:
+Your application's `tests.New` passes `laraveltest.RefreshDatabase` to `laraveltest.New`, so every test it builds has a database:
 
 ```go
 package feature_test
@@ -681,71 +783,34 @@ func TestPublishingAPostSavesIt(t *testing.T) {
 }
 ```
 
-Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. Instead, they use a numbered test database beside it, whose name adds `_test` and a number. For example, when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test_1`. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or the process's environment, even though the rest of the test's configuration ignores them, and creates the copies when they're missing.
+Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. Instead, each test package borrows a numbered copy of a test database beside it, which no other running package uses, so `go test ./...` can run your packages at once. For example, when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test_1`, `laravel_test_2`, and so on. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or your shell's environment, even though the rest of the test's configuration ignores them. It creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases. On SQLite, each client gets a new database in memory instead.
 
-On SQLite, each client gets a new database in memory, and your migrations run for each client.
+The copies stay between test runs, so your tests don't wait for the migrations every time. When your application's code or the package's tests change, including a migration, Laravel rebuilds the package's copy from all of your [migrations](migrations.md).
 
-If your application has no database, remove `laraveltest.RefreshDatabase` from `tests/tests.go`. Without it, your tests don't need a database server running.
+If your application has no database, remove `laraveltest.RefreshDatabase` from `tests/tests.go`, and your tests won't need a database server.
 
-To use another database, such as on your CI server, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is, running only the migrations it hasn't run:
-
-```go
-options := bootstrap.Options()
-options.Config = laraveltest.Config()
-options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
-
-client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
-```
-
-`go test ./...` runs the tests of several packages at once, so each package claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. The copies stay between runs, so your tests don't wait for the migrations every time. Laravel rebuilds a package's copy from all of your [migrations](migrations.md) when your application's code or the package's tests have changed, so a migration you edit applies on the next run.
-
-Each client runs in a transaction that's never committed, so its changes disappear when the test ends. The client's requests, its factories, and the code you call with [`client.Context()`](#calling-your-code-directly) all read and write through that transaction, so [the queries](database.md#running-queries) in your handlers see the rows the test created. Keep two differences in mind:
+Each client runs in a transaction that's never committed, so its changes disappear when the test ends. The client's requests, its factories, and the code you call with [`client.Context()`](#calling-your-code-directly) all use that transaction, and your application's own transactions run as savepoints inside it. Keep these differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
+- Rows that a test writes aren't visible to other connections, such as a queue worker you started yourself.
 
-Your application's own transactions run as savepoints of the test's transaction. Work that waits for a commit, such as [`db.AfterCommit`](database.md#after-commit-work) and the listeners of events dispatched in a transaction, runs once your transaction's savepoint is released, as it would after a real commit.
-
-To give a test the rows it needs, create them with a [model factory](factories.md). The client's `Create` inserts the model through the client's transaction and fails the test when the insert fails:
-
-```go
-package feature_test
-
-import (
-	"fmt"
-	"testing"
-
-	"app/database/factories"
-	"app/models"
-	"app/tests"
-)
-
-func TestThePostPageShowsThePost(t *testing.T) {
-	client := tests.New(t)
-	user := client.Create(factories.User)
-
-	post := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Title = "Hello" })
-
-	client.Get(fmt.Sprintf("/posts/%d", post.ID)).AssertOK().AssertSee("Hello")
-}
-```
-
-New applications include a factory for `User`. [Model factories](factories.md) shows how to write one for `Post`. To check that a model's row exists or is gone, use `AssertModelExists` and `AssertModelMissing`, which the [assertions below](#database-assertions) list. To write rows another way, such as with the [query builder](queries.md), pass it [`client.Context()`](#calling-your-code-directly).
+To give a test the rows it needs, create them with the client's `Create` and a [model factory](factories.md), as in [Acting as a user](#acting-as-a-user). `Create` inserts the model through the client's transaction and fails the test when the insert fails.
 
 <a name="seeding-the-database"></a>
 ### Seeding the database
 
-To give a test the rows that one of your [seeders](seeding.md) writes, call the client's `Seed` with the seeder's name. It runs in the client's transaction, so its rows disappear when the test ends, and with no names, it runs every seeder, as `db:seed` does:
+If a test only needs one or two records, prefer [model factories](factories.md) over a seeder, so each test shows the data it relies on:
 
 ```go
-package feature_test
+user := client.Create(factories.User)
 
-import (
-	"testing"
+posts := client.CreateMany(3, factories.Post.For("user", user))
+```
 
-	"app/tests"
-)
+When a test needs a larger set of rows, call the client's `Seed` with the name of one of your [seeders](seeding.md). It runs in the client's transaction, so its rows disappear when the test ends. With no names, it runs every seeder, as `db:seed` does:
 
+```go
 func TestTheArchiveListsEveryPost(t *testing.T) {
 	client := tests.New(t)
 
@@ -756,17 +821,6 @@ func TestTheArchiveListsEveryPost(t *testing.T) {
 When most of your tests need the same rows, such as your roles, seed each copy of the test database once instead. Add `laraveltest.SeedOnce` beside `RefreshDatabase` in `tests/tests.go`:
 
 ```go
-// tests/tests.go
-package tests
-
-import (
-	"testing"
-
-	"github.com/laravel/go-framework/laraveltest"
-
-	"app/bootstrap"
-)
-
 func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	with = append([]laraveltest.Option{laraveltest.RefreshDatabase, laraveltest.SeedOnce("roles")}, with...)
 
@@ -774,11 +828,11 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 }
 ```
 
-The seeders run right after the migrations rebuild a copy, and their rows are committed. Each test rolls back only its own changes, so every test starts with the seeded rows, including tests that count or list rows. Like the migrations, the seeders run again when your code or tests change. They run without the test's fakes.
+The seeders run right after the migrations rebuild a copy, and their rows are committed. Each test rolls back only its own changes, so every test starts with the seeded rows, including tests that count or list rows. Like the migrations, the seeders run again when your code or tests change, and they run without the test's fakes.
 
-A package's tests share one copy, so every test of a package needs the same `SeedOnce`, which is why `tests.New` is the place for it. A test that passes other seeders fails and says which seeders the copy has.
+The tests of a package share one copy, so every test of a package needs the same `SeedOnce`, which is why `tests.New` is the place for it. A test that passes other seeders fails and says which seeders the copy has.
 
-`Seed` and `SeedOnce` need `RefreshDatabase`, so a test can't write seed data to your development database.
+Both `Seed` and `SeedOnce` need `RefreshDatabase`, so a test can't write seed data to your development database.
 
 <a name="database-assertions"></a>
 ### Database assertions
@@ -786,11 +840,15 @@ A package's tests share one copy, so every test of a package needs the same `See
 To check what your application wrote, use `AssertDatabaseHas` and the other database assertions on the client. Each one reads the table through the client's transaction:
 
 ```go
-client.Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
+func TestCancellingAnImportFailsIt(t *testing.T) {
+	client := tests.New(t)
 
-client.AssertDatabaseMissing("posts", db.Values{"id": post.ID})
-client.AssertDatabaseHas("posts", db.Values{"title": "Draft", "published_at": nil})
-client.AssertDatabaseCount("posts", 1)
+	client.Post("/imports/7/cancel", nil).AssertRedirect("/imports")
+
+	client.AssertDatabaseHas("imports", db.Values{"id": 7, "status": "failed"})
+	client.AssertDatabaseMissing("imports", db.Values{"id": 7, "failed_at": nil})
+	client.AssertDatabaseEmpty("import_chunks")
+}
 ```
 
 | Assertion | Asserts |
@@ -802,33 +860,187 @@ client.AssertDatabaseCount("posts", 1)
 | `AssertModelExists(&model)` | That the model's row exists, found by its ID |
 | `AssertModelMissing(&model)` | That the model's row doesn't exist |
 
-A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what the application wrote instead.
+A `nil` value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what your application wrote instead.
 
 The assertions read your default database. If your application writes to a [named connection](database.md#using-more-than-one-database), such as audit rows in a `reporting` database, call `OnConnection` with the connection's name first:
 
 ```go
-client.OnConnection("reporting").AssertDatabaseHas("audits", db.Values{"action": "login"})
+client.OnConnection("reporting").AssertDatabaseCount("audits", 1)
 ```
 
-<a name="testing-commands"></a>
-## Testing commands
-
-`Command` runs a [console command](console.md) in the client's application, in the client's transaction, and captures what it printed and its exit status:
+You may also load a model with `client.Context()` and check its fields yourself, which is often clearer for dates and computed values:
 
 ```go
-client := tests.New(t)
+imported, err := model.Find[models.Import](client.Context(), importID)
+if err != nil {
+	t.Fatal(err)
+}
 
-client.Command("posts:prune --days=30").AssertSuccessful().AssertOutputContains("Deleted")
+if imported.FailedAt == nil {
+	t.Error("the import has no failed_at time")
+}
 ```
 
-To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testing commands](console.md#testing-commands) shows the rest.
+<a name="fakes"></a>
+## Fakes
+
+Instead of calling external APIs, sending real emails, or running external processes in your tests, Laravel provides fakes that record what your application sent so you can check it. Build the client first, then pass it to each fake's `New`, which installs the fake in that client's application and returns it. Once the request has run, check what it sent with the fake's own assertions:
+
+```go
+func TestPlacingAnOrder(t *testing.T) {
+	client := tests.New(t)
+	dispatched := eventtest.New(client)
+	emails := mailtest.New(client)
+
+	client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
+
+	emails.AssertSent[mails.OrderConfirmed]()
+	dispatched.AssertDispatched[events.OrderPlaced]()
+}
+```
+
+Each subsystem's guide covers its fake and assertions:
+
+- [Broadcasting](broadcasting.md#testing) (`broadcasttest.New`)
+- [Events](events.md#testing-events) (`eventtest.New`)
+- [HTTP client](http-client.md#testing) (`httpclienttest.New`)
+- [Mail](mail.md#testing) (`mailtest.New`)
+- [Notifications](notifications.md#testing) (`notificationtest.New`)
+- [Processes](processes.md#testing) (`processtest.New`)
+- [Queues](queues.md#faking-the-queue) (`queuetest.New`)
+- [Slack](slack.md#testing) (`slacktest.New`)
+- [SMS](sms.md#testing) (`smstest.New`)
+
+A few fakes change what a request reads rather than what it sends. The `laraveltest.FakeDisk("public")` option replaces [storage disks](filesystem.md#testing) with temporary directories, and `feature.Fake(client.Context(), features.NewAPI, true)` pins a [feature flag](feature-flags.md#testing) to a value.
+
+> [!NOTE]
+> An application holds one fake of each kind, so a second call to the same package's `New` for one client fails the test. Keep the fake that the first call returned.
+
+<a name="replacing-dependencies"></a>
+## Replacing dependencies
+
+To test code that talks to an external system, such as a payment provider, replace the service your application uses with one that doesn't leave your process. Your handlers and jobs get their services from `services.From(ctx)`, which returns the services that `services.New` built for the application. Each test builds its own application, so a test may replace a service and has nothing to swap back afterwards.
+
+If the service sends its requests with Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients), fake them with `httpclienttest`, as [Fakes](#fakes) shows. For a client that makes its own requests, such as a provider's SDK, point it at a server your test starts. For example, say your `billing.Client` calls a provider at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package, and sets the `Billing` field of the services that `services.From(client.Context())` returns:
+
+```go
+package feature_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"app/billing"
+	"app/services"
+	"app/tests"
+)
+
+func TestInvoicesAreListed(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"id": 1, "total": 4200}]`)
+	}))
+	t.Cleanup(provider.Close)
+
+	billingClient := billing.NewClient("sk_test_key", "usd")
+	billingClient.BaseURL = provider.URL
+
+	client := tests.New(t)
+	services.From(client.Context()).Billing = billingClient
+
+	client.Get("/invoices").AssertOK().AssertSee("4200")
+}
+```
+
+The application reads its services on every request, so the next request uses the replacement, and the other services stay as `services.New` built them.
+
+When a service is an interface, such as a `Geocoder` that finds the coordinates of an address, your fake can be a small type of its own that implements the interface. This fake returns fixed coordinates and records each address it's asked about, so the test never calls the real geocoding service:
+
+```go
+package feature_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"app/geo"
+	"app/services"
+	"app/tests"
+)
+
+type fakeGeocoder struct {
+	addresses []string
+}
+
+func (g *fakeGeocoder) Locate(ctx context.Context, address string) (geo.Coordinates, error) {
+	g.addresses = append(g.addresses, address)
+
+	return geo.Coordinates{Latitude: 41.8781, Longitude: -87.6298}, nil
+}
+
+func TestStoresAreFoundNearTheAddress(t *testing.T) {
+	client := tests.New(t)
+	geocoder := &fakeGeocoder{}
+	services.From(client.Context()).Geocoder = geocoder
+
+	client.Get("/stores?address=Chicago").AssertOK()
+
+	if !slices.Equal(geocoder.addresses, []string{"Chicago"}) {
+		t.Errorf("geocoded %v, want [Chicago]", geocoder.addresses)
+	}
+}
+```
+
+> [!WARNING]
+> Replace a service before the first request that uses it, and don't change it while a request is running.
+
+<a name="time-travel"></a>
+## Time travel
+
+To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. For example, say your invitation links work for a day:
+
+```go
+package feature_test
+
+import (
+	"testing"
+	"time"
+
+	"app/tests"
+)
+
+func TestInvitationsExpireAfterADay(t *testing.T) {
+	client := tests.New(t)
+
+	var invitation struct {
+		Link string `json:"link"`
+	}
+	client.PostJSON("/invitations", nil).AssertCreated().JSON(&invitation)
+
+	client.Travel(25 * time.Hour)
+
+	client.Get(invitation.Link).AssertForbidden()
+}
+```
+
+`Travel` moves the time forward by a `time.Duration`. After it travels, the application's time stands still until you call `TravelBack`. Each method returns the client, so you may chain a request after it. You may also call these methods:
+
+- `TravelTo(t)` travels to a `time.Time`. For a month or a year, add it to the current time, as in `client.TravelTo(client.Now().AddDate(0, 1, 0))`.
+- `Now()` returns the application's current time, for building times that your application compares with its own, such as a post scheduled two hours from now: `client.Now().Add(2 * time.Hour)`.
+- `Freeze()` stops time where it is.
+- `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
+- `TravelBack()` returns to the present.
+
+Laravel reads the moved time wherever it checks a time, such as for sessions, cache values, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), delayed jobs, and model timestamps. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with [`date.Now(ctx)`](time.md#the-current-time) rather than `time.Now()`, so tests can move it.
 
 <a name="calling-your-code-directly"></a>
 ## Calling your code directly
 
-Not everything worth testing sits behind a route. A listener, a model's hook, or a function that ranks posts may deserve a test of its own. Call it as you would any Go function, and where it takes a context, pass `client.Context()`. That context carries the client's application, so your code reaches the same configuration, services, and fakes as the client's requests do, and with `RefreshDatabase`, its queries run in the client's transaction.
+Some code is easier to test by calling it directly than through a request, such as a listener, a model's hook, or a function that ranks posts. Call it as you would any Go function, and where it takes a context, pass `client.Context()`. That context carries the client's application, so your code reaches the same configuration, services, and fakes as the client's requests do, and its queries run in the client's transaction.
 
-Say your application has a `digest` package with a function that returns a user's most-voted posts:
+For example, say your application has a `digest` package with a function that returns a user's most-voted posts:
 
 ```go
 package digest
@@ -877,167 +1089,35 @@ func TestPopularPostsStartWithTheMostVoted(t *testing.T) {
 }
 ```
 
-Pass `client.Context()`, not `t.Context()` or `context.Background()`. Those don't carry an application, so Laravel's functions panic and tell you which context to pass. The client's context ends when the test does.
+For code that reads the logged-in user with `auth.User`, take the context from a client that acts as the user: `client.ActingAs(&user).Context()`. To run one attempt of a queued job as a worker would, through its middleware, use `client.Attempt`, which the queues guide's section on [testing](queues.md#testing) covers.
 
-The same context writes rows that no factory makes, such as with the [query builder](queries.md):
+> [!NOTE]
+> Pass `client.Context()`, not `t.Context()` or `context.Background()`. Those don't carry an application, so Laravel's functions panic and tell you which context to pass.
 
-```go
-err := db.Table("tags").Insert(client.Context(), db.Values{"name": "laravel"})
-```
+<a name="testing-console-commands"></a>
+## Testing console commands
 
-For code that reads the logged-in user with `auth.User`, take the context from a client that [acts as the user](authentication.md#testing): `client.ActingAs(&user).Context()`. To run one attempt of a queued job as a worker would, through its middleware, use `client.Attempt`, which [the queues guide](queues.md#testing) covers.
-
-<a name="replacing-dependencies"></a>
-## Replacing dependencies
-
-Your handlers and jobs get what they depend on, such as a payment provider's client, from your [services](structure.md#the-services-directory). `services.New` builds the services, and `services.From(ctx)` returns them from the application in the context. A test's application builds the same services, from the test's environment. That environment is empty, so each setting that `services.New` reads gets its fallback. Each test builds its own application, so a test changes only what it needs, and has nothing to swap back afterwards.
-
-To give a service other settings, pass them with `laraveltest.Env`, and `services.New` reads them as it reads `.env`:
+To run a [console command](console.md) in a test, call the client's `Command` with the command line as you'd type it after `laravel`. The command runs in the client's application and transaction, and Laravel captures its output and exit status for you to check:
 
 ```go
-client := tests.New(t, laraveltest.Env(map[string]string{"BILLING_CURRENCY": "eur"}))
-```
-
-When a service sends its requests with a client that a function of Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients) package started, fake them with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. To replace a service outright, set its field on the services that `services.From(client.Context())` returns. The test's application reads its services from there on every request, so the next request uses the replacement. For a client that makes its own requests, such as a provider's SDK, replace it with one that talks to a server of your own.
-
-Say your `billing.Client` calls a provider over HTTP, at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package and points the client at it:
-
-```go
-package feature_test
-
-import (
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"testing"
-
-	"app/billing"
-	"app/services"
-	"app/tests"
-)
-
-func TestInvoicesAreListed(t *testing.T) {
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `[{"id": 1, "total": 4200}]`)
-	}))
-	t.Cleanup(provider.Close)
-
-	billingClient := billing.NewClient("sk_test_key", "usd")
-	billingClient.BaseURL = provider.URL
-
-	client := tests.New(t)
-	services.From(client.Context()).Billing = billingClient
-
-	client.Get("/invoices").AssertOK().AssertSee("4200")
-}
-```
-
-The other services stay as `services.New` built them. Replace a service before the first request that uses it, and don't change it while a request is running. When a handler depends on an interface, set its field to a small type of your own that implements it. Whether you replace a client or an interface, the test builds the whole application, and only the edge of it that leaves your process is fake.
-
-<a name="laravels-fakes"></a>
-### Laravel's fakes
-
-Laravel has a fake for each service that reaches outside your process, so a test can check what a request sent without sending it. Build the client first, then pass it to each fake's `New`, which installs the fake in that client's application and returns it. Once the request has run, assert with the fake's own methods:
-
-```go
-func TestPlacingAnOrder(t *testing.T) {
-	client := tests.New(t)
-	dispatched := eventtest.New(client)
-	emails := mailtest.New(client)
-
-	client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
-
-	emails.AssertSent[mails.OrderConfirmed]()
-	dispatched.AssertDispatched[events.OrderPlaced]()
-}
-```
-
-| Fake | Records, in place of doing it | Guide |
-| --- | --- | --- |
-| `mailtest.New(client)` | Each email | [Mail](mail.md#testing) |
-| `notificationtest.New(client)` | Each notification | [Notifications](notifications.md#testing) |
-| `smstest.New(client)` | Each text message | [SMS](sms.md#testing) |
-| `slacktest.New(client)` | Each Slack message, and each response of a Slack action | [Slack](slack.md#testing) |
-| `eventtest.New(client)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
-| `queuetest.New(client)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
-| `broadcasttest.New(client)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
-| `httpclienttest.New(client)` | Each outgoing HTTP request, which it answers with a fake response | [HTTP client](http-client.md#testing) |
-| `processtest.New(client)` | Each process the application runs, which it answers with a fake result | [Processes](processes.md#testing) |
-
-An application holds one fake of each kind. A second call to the same package's `New` for one client fails the test, because the first fake would stop recording without telling you. Keep the fake the first call returned, and give an `httpclienttest` fake a pattern for each API it answers.
-
-A few fakes change what a request reads rather than what it sends. The `laraveltest.FakeDisk("public")` option replaces [storage disks](filesystem.md#testing) with temporary directories, and `feature.Fake(client.Context(), features.NewAPI, true)` pins a [feature flag](feature-flags.md#testing) to a value. `laraveltest.Queue("database")` sends jobs to a real queue in place of running them when they're dispatched, for [testing the worker](queues.md#testing-the-worker).
-
-<a name="time-travel"></a>
-## Time travel
-
-To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. Say your invitation links work for a day:
-
-```go
-package feature_test
-
-import (
-	"testing"
-	"time"
-
-	"app/tests"
-)
-
-func TestInvitationsExpireAfterADay(t *testing.T) {
+func TestStaleDraftsArePruned(t *testing.T) {
 	client := tests.New(t)
 
-	var invitation struct {
-		Link string `json:"link"`
-	}
-	client.PostJSON("/invitations", nil).AssertCreated().JSON(&invitation)
-
-	client.Travel(25 * time.Hour)
-
-	client.Get(invitation.Link).AssertForbidden()
+	client.Command("posts:prune --days=30").
+		AssertSuccessful().
+		AssertOutputContains("Deleted 2 drafts.")
 }
 ```
 
-`Travel` moves the time forward by a `time.Duration`. After it travels, the application's time stands still until you call `TravelBack`. Each method returns the client, so you may chain a request after it. You may also call these methods:
+Results and messages, such as those from `Line`, `Table`, `Info`, and `Success`, go to standard output, so check them with `AssertOutputContains`. Warnings and errors from `Warn` and `Error`, and the error that `Run` returns, go to standard error, so check them with `AssertErrorOutputContains`. You may also check that output is absent with `AssertOutputMissing`, `AssertErrorOutputMissing`, and `AssertNoOutput`.
 
-- `TravelTo(t)` travels to a `time.Time`. For a month or a year, add it to the current time, as in `client.TravelTo(client.Now().AddDate(0, 1, 0))`.
-- `Now()` returns the application's current time, which a test uses to build times the application compares with its own, such as a post scheduled two hours from now: `client.Now().Add(2 * time.Hour)`.
-- `Freeze()` stops time where it is.
-- `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
-- `TravelBack()` returns to the present.
-
-Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with [`date.Now(ctx)`](time.md#the-current-time), not `time.Now()`, so tests can move it. `date.Today(ctx)` returns today's date, and `date.TodayIn(ctx, loc)` returns today's date in a user's location. In a factory's definition, `fake.Now()` reads the same clock:
+To answer a command's prompts, pass a `laraveltest.Answer` for each one, in the order the command asks:
 
 ```go
-import "github.com/laravel/go-framework/date"
-
-if invitation.ExpiresAt.Before(date.Now(r)) {
-	return web.Abort(http.StatusForbidden)
-}
+client.Command("user:create",
+	laraveltest.Answer("What is the user's name?", "Taylor"),
+	laraveltest.Answer("Create the user?", "yes"),
+).AssertSuccessful()
 ```
 
-<a name="testing-without-the-application"></a>
-## Testing without the application
-
-Not every test needs a request. Code that only computes a value, such as a function that prices an order, is plain Go, so test it with a plain Go test in the same package:
-
-```go
-package orders
-
-import "testing"
-
-func TestShippingIsFreeOverFiftyDollars(t *testing.T) {
-	if got := Shipping(Order{Subtotal: 6000}); got != 0 {
-		t.Errorf("shipping was %d, want 0", got)
-	}
-}
-```
-
-The client works with any `http.Handler`, not only with your application. `webtest.New` takes the handler, so you may test a standard handler on its own with the same requests and assertions:
-
-```go
-client := webtest.New(t, http.FileServer(http.Dir("testdata")))
-
-client.Get("/robots.txt").AssertOK().AssertSee("User-agent")
-```
-
-The session assertions and the `Request` field need an application, so they aren't available on a client made this way.
+To learn more, check out the console guide's section on [testing commands](console.md#testing-commands).
