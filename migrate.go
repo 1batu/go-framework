@@ -69,8 +69,59 @@ func (m *migrateCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&m.seeder, "seeder", "", "Run the seeder with this `name` after migrating")
 }
 
+// Run runs the pending migrations, or with --fresh, drops every table and
+// runs every migration, then runs the seeders that --seed or --seeder
+// asks for.
 func (m *migrateCommand) Run(ctx context.Context, c *console.Console) error {
-	return m.app.migrate(ctx, c, m.database, m.force, m.fresh, m.seed, m.seeder)
+	target, err := m.app.migrationTarget(m.database)
+	if err != nil {
+		return err
+	}
+	seed, seeders := m.seed, m.app.seeders
+	if m.seeder != "" {
+		// Check the name before migrating, so a typo doesn't leave the
+		// database migrated but unseeded.
+		if seeders, err = m.app.seeder(m.seeder); err != nil {
+			return err
+		}
+		seed = true
+	}
+	if err := m.app.confirmInProduction(ctx, c, m.force); err != nil {
+		return err
+	}
+	if err := m.app.createMissingDatabase(ctx, c, target, m.force); err != nil {
+		return err
+	}
+
+	migrator := db.Migrator{
+		DB:         target.conn,
+		Migrations: m.app.migrations,
+		Starting:   func(name string) { c.Step("Migrating `" + name + "`...") },
+	}
+
+	var ran int
+	if m.fresh {
+		c.Step("Dropping all tables...")
+		ran, err = migrator.Fresh(ctx)
+	} else {
+		ran, err = migrator.Migrate(ctx)
+	}
+
+	switch {
+	case err != nil:
+		return err
+	case ran == 0:
+		c.Info("No pending migrations found.")
+	case ran == 1:
+		c.Success("1 migration ran.")
+	default:
+		c.Success(strconv.Itoa(ran) + " migrations ran.")
+	}
+	if seed {
+		return m.app.runSeeders(ctx, c, target.conn, seeders)
+	}
+
+	return nil
 }
 
 type migrateStatusCommand struct {
@@ -141,62 +192,6 @@ func (a *App) migrationTarget(name string) (migrationTarget, error) {
 	}
 
 	return migrationTarget{a.kernel.Connection(name), connection.URL}, nil
-}
-
-// migrate runs the pending migrations, or with fresh, drops every table and
-// runs every migration, on the connection called database, or the default
-// database when it's empty. Then seed runs every seeder, or seeder runs the
-// seeder of that name.
-func (a *App) migrate(ctx context.Context, c *console.Console, database string, force, fresh, seed bool, seeder string) error {
-	target, err := a.migrationTarget(database)
-	if err != nil {
-		return err
-	}
-	seeders := a.seeders
-	if seeder != "" {
-		// Check the name before migrating, so a typo doesn't leave the
-		// database migrated but unseeded.
-		if seeders, err = a.seeder(seeder); err != nil {
-			return err
-		}
-		seed = true
-	}
-	if err := a.confirmInProduction(ctx, c, force); err != nil {
-		return err
-	}
-	if err := a.createMissingDatabase(ctx, c, target, force); err != nil {
-		return err
-	}
-
-	migrator := db.Migrator{
-		DB:         target.conn,
-		Migrations: a.migrations,
-		Starting:   func(name string) { c.Step("Migrating `" + name + "`...") },
-	}
-
-	var ran int
-	if fresh {
-		c.Step("Dropping all tables...")
-		ran, err = migrator.Fresh(ctx)
-	} else {
-		ran, err = migrator.Migrate(ctx)
-	}
-
-	switch {
-	case err != nil:
-		return err
-	case ran == 0:
-		c.Info("No pending migrations found.")
-	case ran == 1:
-		c.Success("1 migration ran.")
-	default:
-		c.Success(strconv.Itoa(ran) + " migrations ran.")
-	}
-	if seed {
-		return a.runSeeders(ctx, c, target.conn, seeders)
-	}
-
-	return nil
 }
 
 // confirmInProduction asks before a command changes a production database,
