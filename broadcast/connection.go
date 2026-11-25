@@ -11,6 +11,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -115,10 +116,38 @@ func (r *Reverb) post(ctx context.Context, endpoint string, body []byte) error {
 	defer res.Body.Close()
 
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return fmt.Errorf("broadcast: Reverb refused the event with HTTP status %d", res.StatusCode)
+		reason := fmt.Sprintf("broadcast: Reverb refused the broadcast with HTTP %d", res.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
+		if body := strings.TrimSpace(string(body)); body != "" {
+			reason += ": " + body
+		}
+		return &RefusedError{Status: res.StatusCode, Err: errors.New(reason)}
 	}
 
 	return nil
+}
+
+// A RefusedError is the server's refusal of a broadcast, with the HTTP
+// status it answered and the reason it gave, such as a 401 for a wrong
+// REVERB_APP_SECRET.
+type RefusedError struct {
+	Status int
+	Err    error
+}
+
+func (e *RefusedError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *RefusedError) Unwrap() error {
+	return e.Err
+}
+
+// Permanent reports whether publishing again can't succeed: a 4xx status
+// other than 408, 409, and 429. A queued broadcast fails without another
+// try.
+func (e *RefusedError) Permanent() bool {
+	return e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 409 && e.Status != 429
 }
 
 // signedQuery returns the query string that authenticates a request to

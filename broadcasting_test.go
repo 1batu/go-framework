@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -634,4 +635,37 @@ func TestAPackagesChannelsAuthorizeAlongsideTheApplications(t *testing.T) {
 
 	alone := laraveltest.New(t, laravel.Options{Config: reverbConfig(), Packages: []laravel.Package{billingChannels{}}})
 	subscribe(alone.Client, "private-billing.invoices.9").AssertOK()
+}
+
+func TestAQueuedBroadcastFailsForGoodOnlyWhenReverbRefusesItForGood(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		for _, refusal := range []struct {
+			status    int
+			permanent bool
+		}{
+			{http.StatusUnauthorized, true},
+			{http.StatusTooManyRequests, false},
+			{http.StatusServiceUnavailable, false},
+		} {
+			useQueueTables(t, cfg, conn)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(refusal.status)
+			}))
+			t.Cleanup(server.Close)
+			client := laraveltest.New(t, queueOptions(cfg))
+			broadcast.From(client.Context()).Fake(&broadcast.Reverb{AppID: "app", Key: "key", Secret: "secret", URL: server.URL})
+
+			if err := event.Dispatch(client.Context(), OrderShipped{OrderID: 42}); err != nil {
+				t.Fatal(err)
+			}
+			client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+			failed, waiting := 0, 1
+			if refusal.permanent {
+				failed, waiting = 1, 0
+			}
+			client.AssertDatabaseCount("apptest_failed_jobs", failed)
+			client.AssertDatabaseCount("apptest_jobs", waiting)
+		}
+	})
 }

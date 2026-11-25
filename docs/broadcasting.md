@@ -508,7 +508,7 @@ The props must encode as a JSON object. They travel beside the event's payload, 
 <a name="when-broadcasts-publish"></a>
 ## When broadcasts publish
 
-`Event`, `Send`, and `Dispatch` prepare the broadcast's channels, name, and payload, then queue a job that publishes the broadcast. If Reverb is down, the job tries again, up to three times, one second and then five seconds apart.
+`Event`, `Send`, and `Dispatch` prepare the broadcast's channels, name, and payload, then queue a job that publishes the broadcast. If Reverb is down, the job tries again, up to three times, one second and then five seconds apart. If Reverb refuses the broadcast, such as with a `401` for a wrong `REVERB_APP_SECRET`, trying again can't help, so the job fails at once with Reverb's reason, as in `Reverb refused the broadcast with HTTP 401: Authentication signature invalid.`
 
 Some broadcasts belong on a queue of their own, such as a busy feed that shouldn't hold up your other jobs. An event may choose its own queue connection and queue with a `BroadcastQueue` method. An empty string keeps the default, so this event changes only the queue:
 

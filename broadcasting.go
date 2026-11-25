@@ -71,7 +71,9 @@ func (a *App) queueBroadcast(ctx context.Context, message broadcast.QueuedMessag
 
 // deliverBroadcast is the job that publishes a queued broadcast. It holds
 // the channels, name, payload, and socket that the dispatch prepared, so
-// every try publishes the same message, with the worker's credentials.
+// every try publishes the same message, with the worker's credentials. A
+// refusal that can't change, such as a 401 for a wrong secret, fails the
+// job without another try.
 type deliverBroadcast struct {
 	Message broadcast.Message `json:"message"`
 }
@@ -83,5 +85,5 @@ func (deliverBroadcast) JobOptions() queue.Options {
 }
 
 func (j deliverBroadcast) Handle(ctx context.Context) error {
-	return broadcast.From(ctx).Publish(ctx, j.Message)
+	return settle(broadcast.From(ctx).Publish(ctx, j.Message))
 }

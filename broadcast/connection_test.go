@@ -2,6 +2,10 @@ package broadcast
 
 import (
 	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -46,5 +50,39 @@ func TestGrantsAreSignedAsThePusherAPIDocumentsThem(t *testing.T) {
 	}
 	if want := (Grant{Auth: "278d425bdf160c739803:fc92c2263fd5b72721e20dd1a06a900e6b3c4fbfac6cb9b098d68eb7911498a2", ChannelData: data}); presence != want {
 		t.Errorf("the presence grant is %+v, want %+v", presence, want)
+	}
+}
+
+func TestReverbSaysWhyItRefusedABroadcastAndWhetherARetryCanSucceed(t *testing.T) {
+	for _, test := range []struct {
+		status    int
+		body      string
+		permanent bool
+	}{
+		{http.StatusUnauthorized, "Authentication signature invalid.", true},
+		{http.StatusNotFound, "No matching application for ID [app].", true},
+		{http.StatusTooManyRequests, "", false},
+		{http.StatusServiceUnavailable, "", false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(test.status)
+			_, _ = w.Write([]byte(test.body))
+		}))
+		reverb := &Reverb{AppID: "app", Key: "key", Secret: "secret", URL: server.URL}
+
+		err := reverb.Publish(t.Context(), Message{Name: "OrderShipped", Channels: []Channel{Public("orders")}, Data: []byte(`{}`)})
+		server.Close()
+
+		want := fmt.Sprintf("broadcast: Reverb refused the broadcast with HTTP %d", test.status)
+		if test.body != "" {
+			want += ": " + test.body
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("a %d failed with %v, want %q", test.status, err, want)
+		}
+		refused, ok := errors.AsType[*RefusedError](err)
+		if !ok || refused.Status != test.status || refused.Permanent() != test.permanent {
+			t.Errorf("a %d failed with %#v, want a *RefusedError that's permanent: %v", test.status, err, test.permanent)
+		}
 	}
 }
