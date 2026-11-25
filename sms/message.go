@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/laravel/go-framework/internal/delivery"
+	"github.com/laravel/go-framework/httpclient"
 )
 
 // A Message is a text message as a sender receives it: checked, with its
@@ -92,5 +92,5 @@ func (e *RejectedError) Permanent() bool {
 		return !e.InProgress
 	}
 
-	return delivery.PermanentStatus(e.Status)
+	return httpclient.PermanentStatus(e.Status)
 }

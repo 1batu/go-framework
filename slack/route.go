@@ -11,7 +11,6 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/httpclient"
-	"github.com/laravel/go-framework/internal/delivery"
 	"github.com/laravel/go-framework/notification"
 )
 
@@ -175,5 +174,5 @@ func (e *RejectedError) Permanent() bool {
 		return true
 	}
 
-	return delivery.PermanentStatus(e.Status)
+	return httpclient.PermanentStatus(e.Status)
 }

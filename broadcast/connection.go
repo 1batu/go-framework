@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/laravel/go-framework/internal/delivery"
+	"github.com/laravel/go-framework/httpclient"
 )
 
 // Reverb publishes to a [Reverb] server, or another server that speaks the
@@ -149,7 +149,7 @@ func (e *RejectedError) Unwrap() error {
 // other than 408, 409, and 429. A queued broadcast fails without another
 // try.
 func (e *RejectedError) Permanent() bool {
-	return delivery.PermanentStatus(e.Status)
+	return httpclient.PermanentStatus(e.Status)
 }
 
 // signedQuery returns the query string that authenticates a request to

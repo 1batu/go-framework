@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/internal/delivery"
+	"github.com/laravel/go-framework/httpclient"
 )
 
 // A QueuedEmail is a rendered email on its way to the queue, and where it
@@ -135,7 +135,7 @@ func (e *RejectedError) Unwrap() error {
 // Permanent reports whether sending again can't succeed: a 4xx status
 // other than 408, 409, and 429. A queued email fails without another try.
 func (e *RejectedError) Permanent() bool {
-	return delivery.PermanentStatus(e.Status)
+	return httpclient.PermanentStatus(e.Status)
 }
 
 type placement struct {
