@@ -2,7 +2,6 @@
 
 - [Introduction](#introduction)
 - [Defining factories](#defining-factories)
-    - [Generating factories](#generating-factories)
     - [Parents in a factory](#parents-in-a-factory)
     - [Factory states](#factory-states)
 - [Creating models with factories](#creating-models-with-factories)
@@ -71,23 +70,6 @@ Factories insert their models with [`model.Create`](models.md#creating-models), 
 ## Defining factories
 
 Keep each model's factory and its states in `database/factories`, in a file named for the model, such as `database/factories/post.go`. A definition sets each column that has no default in the database. The definition leaves out the ID and the timestamps, which the database and `model.Create` fill, and the columns that you tag `db:",default"`.
-
-<a name="generating-factories"></a>
-### Generating factories
-
-You may write a factory by hand, but `make:factory` gives you a head start. Run the command with the model's name, and it reads the model's fields in `models` and writes a factory with a fake value for each column it can fill:
-
-```shell
-go run . make:factory Post
-```
-
-```text
-◆ Factory created at `database/factories/post.go`.
-```
-
-The command picks each fake value from the field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. The generated factory leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL.
-
-For each `belongs_to` or `morph_to` relationship whose key can't be NULL, the command ends the factory with a [`For`](#parents-in-a-factory) that creates the parent with the parent's factory, such as `For("user", User)`. If the parent has no factory yet, the command tells you to run `make:factory` for the parent and add the `For` yourself. Afterward, read the generated factory and adjust its values to fit your data.
 
 <a name="parents-in-a-factory"></a>
 ### Parents in a factory

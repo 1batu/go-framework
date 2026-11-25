@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -204,4 +205,23 @@ func addImport(source []byte, path string) ([]byte, error) {
 	}
 
 	return format.Source(edited)
+}
+
+// modulePath returns the module path that the go.mod in dir declares, such
+// as app.
+func modulePath(dir string) (string, error) {
+	file, err := os.Open(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("the application's `go.mod` can't be read: %w", err)
+	}
+	defer file.Close()
+
+	lines := bufio.NewScanner(file)
+	for lines.Scan() {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(lines.Text()), "module "); ok {
+			return strings.Trim(strings.TrimSpace(path), `"`), nil
+		}
+	}
+
+	return "", errors.New("the application's `go.mod` declares no module")
 }

@@ -42,7 +42,6 @@ func (a *App) commands(program string) []Command {
 		&dbSeedCommand{app: a},
 		&makeMigrationCommand{app: a},
 		&makeCommandCommand{app: a},
-		&makeFactoryCommand{app: a},
 		&makeJobCommand{app: a},
 		&vendorPublishCommand{app: a},
 		&featurePurgeCommand{app: a},

@@ -155,7 +155,7 @@ The `database/migrations` directory holds your [migrations](migrations.md), one 
 
 The `database/seeders` directory holds your [seeders](seeding.md), which fill your tables with data for development. `seeders.go` lists them in `All`, in the order that `db:seed` runs them, and the list starts empty.
 
-The `database/factories` directory holds your [model factories](factories.md), which make models with fake values for your tests and seeders. Your application starts with a factory for `User`, and `go run . make:factory Post` writes a factory for the `Post` model.
+The `database/factories` directory holds your [model factories](factories.md), which make models with fake values for your tests and seeders. Your application starts with a factory for `User`.
 
 <a name="the-features-directory"></a>
 ### The `features` directory
