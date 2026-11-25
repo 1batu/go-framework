@@ -22,10 +22,8 @@ type relation struct {
 	index     []int
 	typ       reflect.Type
 	related   reflect.Type
-	// count is the index of the field that WithCount fills, or nil.
-	count []int
-	// aggregates are the fields that WithSum, WithAvg, WithMin, WithMax,
-	// and WithExists fill.
+	// aggregates are the fields that WithCount, WithSum, WithAvg, WithMin,
+	// WithMax, and WithExists fill.
 	aggregates []aggregateField
 
 	// The tag's options. An empty option takes its default when the
@@ -52,8 +50,9 @@ type relation struct {
 }
 
 // An aggregateField is a field tagged with an aggregate of a relationship's
-// rows, as in model:"sum=posts.votes": the function, the related model's
-// column, which exists has none of, and the field's index.
+// rows, as in model:"sum=posts.votes" or model:"count": the function, the
+// related model's column, which count and exists have none of, and the
+// field's index.
 type aggregateField struct {
 	fn, column string
 	index      []int
@@ -62,6 +61,7 @@ type aggregateField struct {
 // aggregateKinds are the functions of an aggregate field's tag, with the
 // kinds of field each fills.
 var aggregateKinds = map[string]string{
+	"count":  "an integer",
 	"sum":    "a number",
 	"avg":    "a float",
 	"min":    "a value",
@@ -125,7 +125,6 @@ func (k relationKind) isThrough() bool {
 // tag it can't use, since that's a mistake in the program.
 func relationsOf(t reflect.Type) []*relation {
 	var relations []*relation
-	counts := map[string]reflect.StructField{}
 	type tagged struct {
 		fn, relation, column string
 		field                reflect.StructField
@@ -139,10 +138,10 @@ func relationsOf(t reflect.Type) []*relation {
 		}
 		kind, opts, _ := strings.Cut(tag, ",")
 		if kind == "count" {
-			counts[db.ColumnName(f.Name)] = f
+			aggregates = append(aggregates, tagged{fn: "count", field: f})
 			continue
 		}
-		if fn, target, ok := strings.Cut(kind, "="); ok && aggregateKinds[fn] != "" {
+		if fn, target, ok := strings.Cut(kind, "="); ok && fn != "count" && aggregateKinds[fn] != "" {
 			relation, column, _ := strings.Cut(target, ".")
 			aggregates = append(aggregates, tagged{fn, relation, column, f})
 			continue
@@ -193,24 +192,12 @@ func relationsOf(t reflect.Type) []*relation {
 		relations = append(relations, r)
 	}
 
-	for name, f := range counts {
-		of, isCount := strings.CutSuffix(name, "_count")
-		i := slices.IndexFunc(relations, func(r *relation) bool { return r.name == of })
-		if !isCount || i < 0 {
-			panic(fmt.Sprintf("model: %s.%s is a count, so its name is a relationship's followed by Count, such as CommentsCount for Comments", t.Name(), f.Name))
-		}
-		if relations[i].kind == morphTo {
-			panic(fmt.Sprintf("model: %s.%s counts a morph_to relationship, which refers to one model, so it has no count: filter with Has instead", t.Name(), f.Name))
-		}
-		if !isInteger(f.Type) && (f.Type.Kind() != reflect.Pointer || !isInteger(f.Type.Elem())) {
-			panic(fmt.Sprintf("model: %s.%s is a count, so it's an int or an *int, but it's a %s", t.Name(), f.Name, f.Type))
-		}
-		relations[i].count = f.Index
-	}
-
 	for _, a := range aggregates {
+		if a.fn == "count" {
+			a.relation = countOf(t, a.field, relations)
+		}
 		i := slices.IndexFunc(relations, func(r *relation) bool { return r.name == a.relation })
-		if i < 0 || (a.fn == "exists") != (a.column == "") {
+		if i < 0 || (a.fn == "count" || a.fn == "exists") != (a.column == "") {
 			panic(fmt.Sprintf("model: %s.%s is tagged model:%q, but an aggregate names a relationship and its model's column, as in sum=posts.votes, or a relationship alone for exists, as in exists=posts", t.Name(), a.field.Name, a.field.Tag.Get("model")))
 		}
 		if relations[i].kind == morphTo {
@@ -225,13 +212,32 @@ func relationsOf(t reflect.Type) []*relation {
 	return relations
 }
 
+// countOf returns the relationship that f, a field tagged model:"count",
+// counts: the one whose name its name has before Count, such as comments
+// for CommentsCount.
+func countOf(t reflect.Type, f reflect.StructField, relations []*relation) string {
+	of, isCount := strings.CutSuffix(db.ColumnName(f.Name), "_count")
+	i := slices.IndexFunc(relations, func(r *relation) bool { return r.name == of })
+	if !isCount || i < 0 {
+		panic(fmt.Sprintf("model: %s.%s is a count, so its name is a relationship's followed by Count, such as CommentsCount for Comments", t.Name(), f.Name))
+	}
+	if relations[i].kind == morphTo {
+		panic(fmt.Sprintf("model: %s.%s counts a morph_to relationship, which refers to one model, so it has no count: filter with Has instead", t.Name(), f.Name))
+	}
+
+	return of
+}
+
 // fitsAggregate reports whether a field of type t may hold the aggregate
-// fn: a number for sum, a float for avg, and a bool for exists.
+// fn: an integer for count, a number for sum, a float for avg, and a bool
+// for exists.
 func fitsAggregate(fn string, t reflect.Type) bool {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	switch fn {
+	case "count":
+		return isInteger(t)
 	case "sum":
 		return isInteger(t) || t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
 	case "avg":
