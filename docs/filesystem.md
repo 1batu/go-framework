@@ -205,7 +205,7 @@ if err != nil {
 orders, err := imports.Get(ctx, "orders.csv")
 ```
 
-Laravel doesn't serve a built local disk, so the disk has no mount and no URLs. A built disk can still send [downloads](#downloading-files).
+Laravel doesn't serve a built local disk, so the disk has no mount and no URLs, though it can still send [downloads](#downloading-files). A built S3 or Laravel Cloud disk has [public](#file-urls) and [temporary](#temporary-urls) URLs, as a disk in your configuration does.
 
 <a name="retrieving-files"></a>
 ## Retrieving files
@@ -352,6 +352,19 @@ The MIME type comes from the file's name or from the storage service, not from t
 
 ```go
 err := storage.Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
+```
+
+The contents may come from anywhere, such as an avatar that the [HTTP client](http-client.md) fetched from another site. A response's `Body` holds its bytes:
+
+```go
+avatar, err := httpclient.EnsureSuccessful().Get(r, "https://example.com/avatars/taylor.png")
+if err != nil {
+	return web.Fail(err)
+}
+
+if err := storage.Put(r, "avatars/1.png", avatar.Body); err != nil {
+	return web.Fail(err)
+}
 ```
 
 <a name="streaming-large-files"></a>
