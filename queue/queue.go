@@ -478,6 +478,17 @@ func (q *Queue) Clear(ctx context.Context, connection, queue string) (int64, err
 	return conn.Driver.Clear(ctx, cmp.Or(queue, conn.Queue))
 }
 
+// Delays reports whether the jobs dispatched to the connection named
+// connection wait on a queue for a worker, so a delay holds them back,
+// rather than running as they're dispatched, as the sync connection's do.
+// An empty name means the default connection, and in testing every
+// connection's jobs go to the default connection, as a dispatch's do.
+func (q *Queue) Delays(connection string) bool {
+	connection, _ = q.routeTo(connection, "")
+
+	return q.shared.cfg.Connections[connection].Driver != SyncDriver
+}
+
 // QueueOf names the default queue of a connection, and reports whether the
 // connection exists.
 func (q *Queue) QueueOf(connection string) (string, bool) {

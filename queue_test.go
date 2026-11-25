@@ -403,6 +403,27 @@ func TestTheSyncConnectionRunsAJobAndReturnsItsError(t *testing.T) {
 	}
 }
 
+func TestDelaysReportsWhetherAConnectionsJobsWaitForAWorker(t *testing.T) {
+	connections := map[string]queue.Connection{"inline": {Driver: queue.SyncDriver}, "later": {Driver: queue.DiscardDriver}}
+	cfg := laraveltest.Config()
+	cfg.App.Env = config.Production
+	app, err := laravel.New(laravel.Options{Config: cfg, QueueConnections: connections})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := queue.From(app.Context(t.Context()))
+	for connection, want := range map[string]bool{"": false, "sync": false, "inline": false, "later": true, "discard": true} {
+		if got := q.Delays(connection); got != want {
+			t.Errorf("Delays(%q) = %t, want %t", connection, got, want)
+		}
+	}
+
+	inTests := queue.From(laraveltest.New(t, laravel.Options{QueueConnections: connections}).Context())
+	if inTests.Delays("later") {
+		t.Error(`Delays("later") = true in testing, want false: the job goes to the default, sync, connection`)
+	}
+}
+
 func TestAJobTypeThatIsntListedDoesntDispatch(t *testing.T) {
 	type unlisted struct{}
 	_, err := queue.Dispatch(syncClient(t).Context(), unlisted{})
