@@ -535,7 +535,7 @@ return laravel.Options{
 }
 ```
 
-A [package](packages.md#stores-and-drivers) can add its store from its `Register` method with `app.CacheStore`. Next, select the store in your `.env` file:
+A [package](packages.md#what-a-package-can-add) can add its store from its `Register` method with `app.CacheStore`. Next, select the store in your `.env` file:
 
 ```ini
 CACHE_STORE=memcached

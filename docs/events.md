@@ -387,7 +387,7 @@ The queue tracks debounced jobs in your default [cache](cache.md) store, so use 
 <a name="database-transactions"></a>
 ## Database transactions
 
-Events dispatched inside a [database transaction](database.md#transactions) wait until the outermost transaction commits before running their listeners. If the transaction rolls back, Laravel discards the pending events, so listeners never send receipts or read rows that were never saved. Outside a transaction, `Dispatch` runs listeners immediately. [Jobs](queues.md#jobs-and-database-transactions) and [broadcasts](broadcasting.md#database-transactions) also wait for transactions to commit.
+Events dispatched inside a [database transaction](database.md#transactions) wait until the outermost transaction commits before running their listeners. If the transaction rolls back, Laravel discards the pending events, so listeners never send receipts or read rows that were never saved. Outside a transaction, `Dispatch` runs listeners immediately. [Jobs](queues.md#jobs-and-database-transactions) and [broadcasts](broadcasting.md#delivery-and-transactions) also wait for transactions to commit.
 
 For example, this version of `PlaceOrder` saves an order and its payment together, and dispatches `OrderPlaced` only once both commit:
 

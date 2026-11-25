@@ -501,7 +501,7 @@ Each form that posts to your application must include the [CSRF](csrf.md) token,
 </form>
 ```
 
-`csrfToken` returns the CSRF token itself, for JavaScript that sends it in an `X-CSRF-TOKEN` header. To learn more about sending the CSRF token from JavaScript, check out the CSRF protection guide's section on [JavaScript](csrf.md#javascript).
+`csrfToken` returns the CSRF token itself, for JavaScript that sends it in an `X-CSRF-TOKEN` header. To learn more about sending the CSRF token from JavaScript, check out the CSRF protection guide's section on [JavaScript and Inertia](csrf.md#javascript-and-inertia).
 
 <a name="validation-errors-and-old-input"></a>
 ### Validation errors and old input

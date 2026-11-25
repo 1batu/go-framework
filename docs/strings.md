@@ -33,7 +33,7 @@ views := number.Abbreviate(1_250_000)                                  // 1.3M
 
 All lengths, positions, and widths count Unicode characters rather than bytes, so `str.Take("这是一段中文", 2)` returns `"这是"`.
 
-Every view can already call a few formatting functions, such as `title` and `round`. To use another function from this page in your views, such as `str.Limit` or `number.Cents`, check out the templates guide's section on [more formatting functions](templates.md#more-formatting-functions).
+Every view can already call a few formatting functions, such as `title` and `round`. To use another function from this page in your views, such as `str.Limit` or `number.Cents`, check out the templates guide's section on [functions of your own](templates.md#functions-of-your-own).
 
 <a name="available-functions"></a>
 ## Available functions

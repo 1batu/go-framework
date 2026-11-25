@@ -242,7 +242,7 @@ LOG_LEVEL=debug
 | The method, URL, and status, such as `GET https://api.example.com/rates 200` | `debug` | Each completed [outgoing request](http-client.md#logging), including `status` or `error` and `duration_ms` |
 | `cache hit`, `cache missed`, `cache written`, `cache forgotten` | `debug` | Each key the [cache](cache.md#logging) reads, writes, or removes |
 | `Mail sent` | `debug` | Each email sent by a [mailer](mail.md#tracing-and-logging) |
-| `process finished` | `debug` | Each [process](processes.md#logging) your application runs, including `exit_code` and `duration_ms` |
+| `process finished` | `debug` | Each [process](processes.md) your application runs, including `exit_code` and `duration_ms` |
 | `query` | `debug` | Each [database](database.md#logging-queries) statement, including `sql` and `duration_ms` |
 
 While you develop, with `APP_ENV=local` and the `text` format, Laravel shortens the request lines on standard error and standard output to the method, path, status, and duration. The daily files keep every field:

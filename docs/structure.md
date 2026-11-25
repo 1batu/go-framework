@@ -171,7 +171,7 @@ As your application grows, you'll write code your application has no package for
 | --- | --- |
 | `mails/` | Your [mailables](mail.md#writing-mailables). |
 | `notifications/` | Your [notifications](notifications.md#writing-notifications). |
-| `policies/` | Your [authorization policies](authorization.md#writing-abilities). |
+| `policies/` | Your [authorization policies](authorization.md#writing-policies). |
 
 Name each package for what it provides, such as `billing` with a `billing.Charge` function, not for the kind of code it holds, such as `util`. Put them at the root rather than in an `internal` directory, because no other module imports your application.
 

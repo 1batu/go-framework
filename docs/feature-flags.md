@@ -38,7 +38,7 @@ By default, Laravel stores feature values in your database, so every server agre
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `FEATURE_STORE` | `database` | `database`, `memory`, or the name of a store that a [package](packages.md#stores-and-drivers) adds. |
+| `FEATURE_STORE` | `database` | `database`, `memory`, or the name of a store that a [package](packages.md#what-a-package-can-add) adds. |
 | `DB_FEATURE_CONNECTION` | The default database | The `database` store's connection, one of [`cfg.Database.Connections`](database.md#using-more-than-one-database). |
 | `DB_FEATURE_TABLE` | `features` | The `database` store's table. |
 
@@ -596,7 +596,7 @@ return laravel.Options{
 }
 ```
 
-When you set the `FeatureStore` option, Laravel ignores `FEATURE_STORE`. A package adds a store under a name with `app.FeatureStore` when it registers, and an application selects it with `FEATURE_STORE`. To learn more, check out the packages guide's section on [stores and drivers](packages.md#stores-and-drivers).
+When you set the `FeatureStore` option, Laravel ignores `FEATURE_STORE`. A package adds a store under a name with `app.FeatureStore` when it registers, and an application selects it with `FEATURE_STORE`. To learn more, check out the packages guide's section on [what a package can add](packages.md#what-a-package-can-add).
 
 <a name="testing"></a>
 ## Testing

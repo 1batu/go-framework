@@ -330,7 +330,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-A package may register a custom driver by calling `app.SessionStore("memcached", store)` inside its `Register` method, and `SESSION_DRIVER` may then name it. To learn more, check out the packages guide's section on [stores and drivers](packages.md#stores-and-drivers).
+A package may register a custom driver by calling `app.SessionStore("memcached", store)` inside its `Register` method, and `SESSION_DRIVER` may then name it. To learn more, check out the packages guide's section on [what a package can add](packages.md#what-a-package-can-add).
 
 <a name="testing"></a>
 ## Testing
