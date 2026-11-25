@@ -69,15 +69,30 @@ type Routes map[string]any
 
 // A Notifier sends notifications on their channels. The application builds
 // one, which [Send] and [Queue] use. Build one yourself with [New].
+//
+// Each method that chooses where and when a queued notification goes
+// returns a copy, so one notifier can be shared freely. [OnConnection],
+// [OnQueue], and [Delay] start one that sends through the application
+// that the ctx of its Send or Queue carries.
 type Notifier struct {
+	// app is nil in a notifier that [OnConnection], [OnQueue], or [Delay]
+	// started, until a ctx gives it the application's.
+	app       *app
+	placement placement
+}
+
+// app is what every notifier of an application shares.
+type app struct {
 	mailer   *mail.Mailer
 	channels map[string]Channel
 	byType   map[reflect.Type]Channel
-	recorder *fake.Slot[Recorder]
+	recorder fake.Slot[Recorder]
 	queue    QueueFunc
+}
 
-	connection, onQueue string
-	delay               time.Duration
+type placement struct {
+	connection, queue string
+	delay             time.Duration
 }
 
 // Options describe a [Notifier].
@@ -95,11 +110,10 @@ type Options struct {
 // New returns the notifier that options describe. It fails when two
 // channels share a name or a message type.
 func New(options Options) (*Notifier, error) {
-	n := &Notifier{
+	n := &app{
 		mailer:   options.Mailer,
 		channels: map[string]Channel{},
 		byType:   map[reflect.Type]Channel{},
-		recorder: &fake.Slot[Recorder]{},
 		queue:    options.Queue,
 	}
 	n.channels[mailChannel] = n.newMailChannel()
@@ -119,7 +133,7 @@ func New(options Options) (*Notifier, error) {
 		}
 	}
 
-	return n, errors.Join(errs...)
+	return &Notifier{app: n}, errors.Join(errs...)
 }
 
 // Fake makes r receive every notification in place of its channels, from
@@ -127,7 +141,7 @@ func New(options Options) (*Notifier, error) {
 // reports false, and changes nothing, when the notifier has a fake
 // already. notificationtest.New calls it.
 func (n *Notifier) Fake(r Recorder) bool {
-	return n.recorder.Set(r)
+	return n.app.recorder.Set(r)
 }
 
 // Send delivers notification to each notifiable:
@@ -144,12 +158,13 @@ func (n *Notifier) Fake(r Recorder) bool {
 // built, such as an email to a type that isn't a [mail.Recipient], or when
 // no channel sends a message's type.
 func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
-	outgoing, err := prepareAll(ctx, n, notification, notifiables)
+	n = n.bind(ctx, "notification.Notifier.Send")
+	outgoing, err := prepareAll(ctx, n.app, notification, notifiables)
 	if err != nil {
 		return err
 	}
 
-	if recorder, ok := n.recorder.Get(); ok {
+	if recorder, ok := n.app.recorder.Get(); ok {
 		for _, sent := range outgoing {
 			recorder.Record(sent)
 		}
@@ -188,12 +203,13 @@ func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N]
 // When a job can't be queued, Queue returns its error, and the jobs before
 // it stay queued.
 func (n *Notifier) Queue[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
-	outgoing, err := prepareAll(ctx, n, notification, notifiables)
+	n = n.bind(ctx, "notification.Notifier.Queue")
+	outgoing, err := prepareAll(ctx, n.app, notification, notifiables)
 	if err != nil {
 		return err
 	}
 
-	if recorder, ok := n.recorder.Get(); ok {
+	if recorder, ok := n.app.recorder.Get(); ok {
 		return db.AfterCommit(ctx, func(context.Context) error {
 			for _, sent := range outgoing {
 				sent.Queued = true
@@ -215,7 +231,7 @@ func (n *Notifier) Queue[N any](ctx context.Context, notification Notification[N
 	return nil
 }
 
-func prepareAll[N any](ctx context.Context, n *Notifier, notification Notification[N], notifiables []N) ([]Sent, error) {
+func prepareAll[N any](ctx context.Context, n *app, notification Notification[N], notifiables []N) ([]Sent, error) {
 	var outgoing []Sent
 	for _, notifiable := range notifiables {
 		messages, err := notification.Messages(notifiable)
@@ -238,7 +254,7 @@ func prepareAll[N any](ctx context.Context, n *Notifier, notification Notificati
 // prepare builds and checks the messages one notifiable receives, and
 // pairs each with the notifiable's route on its channel. Channels without
 // a route for the notifiable are left out.
-func (n *Notifier) prepare(ctx context.Context, notification, notifiable any, messages Messages) (Sent, error) {
+func (n *app) prepare(ctx context.Context, notification, notifiable any, messages Messages) (Sent, error) {
 	sent := Sent{Notification: notification, Notifiable: notifiable}
 
 	if messages.Mail != nil {
