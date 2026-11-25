@@ -243,12 +243,12 @@ func (k *Kernel) isReloadStream(r *Request) bool {
 }
 
 // reloadStream sends the application's version when the page connects,
-// and again whenever a view changes. A page rendered at
-// another version reloads.
+// and again whenever a view changes, until the page leaves or the server
+// stops. A page rendered at another version reloads.
 func (k *Kernel) reloadStream(r *Request) *Response {
 	base := k.config().App.BasePath
 
-	return EventStream{NoEnd: true, Events: func(yield func(Event) bool) {
+	return Events(func(yield func(Event) bool) {
 		version := reload.Version(base)
 		if !yield(Event{Name: "version", Data: version}) {
 			return
@@ -269,5 +269,5 @@ func (k *Kernel) reloadStream(r *Request) *Response {
 				}
 			}
 		}
-	}}.Response()
+	})
 }

@@ -110,12 +110,12 @@ func TestAnEventsViewRendersWithTheRequest(t *testing.T) {
 			Events: func(yield func(web.Event) bool) {
 				yield(web.Event{Name: "task-added", Data: web.Partial{View: "tasks.row", Data: "Ship <it>"}})
 			},
-			NoEnd: true,
+			End: &web.Event{Name: "done", Data: "bye"},
 		}.Response()
 	})
 	k.Views = views
 
-	if diff := cmp.Diff("event: task-added\ndata: <li>Ship &lt;it&gt;</li>\n\n", webtest.New(t, k).Get("/").Body); diff != "" {
+	if diff := cmp.Diff("event: task-added\ndata: <li>Ship &lt;it&gt;</li>\n\nevent: done\ndata: bye\n\n", webtest.New(t, k).Get("/").Body); diff != "" {
 		t.Errorf("events differ (-want +got):\n%s", diff)
 	}
 }
