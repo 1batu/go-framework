@@ -46,6 +46,7 @@ import (
 	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
@@ -469,7 +470,7 @@ func New(options Options) (*App, error) {
 			Proxies:   proxies,
 			Health:    health,
 			Routes:    router.Lookup,
-			RouteKey:  routeKey,
+			RouteKey:  model.RouteKey,
 			AssetHash: router.AssetHash,
 			Views:     appViews,
 			Public:    public,
