@@ -179,12 +179,12 @@ X-RateLimit-Remaining: 42
 
 A request over the limit never reaches your handler. Instead, Laravel responds with `429 Too Many Requests` and a `Retry-After` header, which gives the number of seconds until the client may try again.
 
-The `429` comes from a `*rate.TooManyAttempts` [error](errors.md), so Laravel renders it as JSON for requests that expect JSON, and as an error page otherwise. To show a page of your own, such as one that tells the visitor how long to wait, check for the error in the `Errors.Render` option of `bootstrap/app.go`. Laravel still adds the rate limit headers to your response. This renderer shows an `errors.too-many-attempts` [view](views.md) of your own and gives it the number of seconds:
+The `429` comes from a `*rate.TooManyAttemptsError` [error](errors.md), so Laravel renders it as JSON for requests that expect JSON, and as an error page otherwise. To show a page of your own, such as one that tells the visitor how long to wait, check for the error in the `Errors.Render` option of `bootstrap/app.go`. Laravel still adds the rate limit headers to your response. This renderer shows an `errors.too-many-attempts` [view](views.md) of your own and gives it the number of seconds:
 
 ```go
 Errors: web.Errors{
 	Render: func(r *web.Request, err error) *web.Response {
-		tooMany, ok := errors.AsType[*rate.TooManyAttempts](err)
+		tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err)
 		if !ok || r.ExpectsJSON() {
 			return nil
 		}
@@ -203,7 +203,7 @@ Not every limit belongs on a whole route. You might limit how often a user may p
 
 Each key keeps one count, so when the key's limit changes, the key keeps the share of its limit it has used. For example, say a team's plan allows 4 imports a minute, and the team has used 2 of them. When the team moves to a plan that allows 2 imports a minute, the team has used 1 of those 2, rather than starting again with a fresh count.
 
-`rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttempts` error when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` response that `Throttle` sends.
+`rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttemptsError` when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` response that `Throttle` sends.
 
 On a form, a `429` page replaces the page the visitor was on, and they lose what they typed. Answer with an error on the form's field instead, which sends them back to the form with their input. The error's `On` method returns that field error, with `:seconds` in the message replaced by the wait, rounded up to whole seconds. This handler, on a route that requires a logged-in user, lets each user post 5 comments a minute:
 
@@ -224,7 +224,7 @@ func Store(r *web.Request) *web.Response {
 	user := r.User[models.User]()
 
 	_, err := rate.Attempt(r, fmt.Sprintf("comments:%d", user.ID), rate.PerMinute(5))
-	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+	if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
 		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
 	}
 	if err != nil {
@@ -310,7 +310,7 @@ func Store(r *web.Request) *web.Response {
 <a name="outside-a-request"></a>
 ### Outside a request
 
-Sometimes the code you limit runs in a [queued job](queues.md), such as a job that sends a newsletter through a mail provider that allows 14 sends a second. A job has no client to send a `429` to, so when the job returns a `*rate.TooManyAttempts`, the worker puts the job back on the queue until the limit allows it to run. This job stays within the provider's limit, however many workers run it:
+Sometimes the code you limit runs in a [queued job](queues.md), such as a job that sends a newsletter through a mail provider that allows 14 sends a second. A job has no client to send a `429` to, so when the job returns a `*rate.TooManyAttemptsError`, the worker puts the job back on the queue until the limit allows it to run. This job stays within the provider's limit, however many workers run it:
 
 ```go
 // jobs/send_newsletter.go
@@ -349,7 +349,7 @@ If you'd rather handle the limit yourself, such as to drop a newsletter that can
 
 ```go
 _, err := rate.Attempt(ctx, "newsletter", rate.PerSecond(14))
-if _, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+if _, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
 	return nil
 }
 if err != nil {
