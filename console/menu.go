@@ -19,11 +19,18 @@ var interrupted = &ExitError{Code: 130}
 // maxMenuRows is how many choices a menu shows at once.
 const maxMenuRows = 10
 
+// An item is a menu's line for one choice: its label, and a dimmed hint
+// beside it.
+type item struct{ label, hint string }
+
 // A picker is the state of a menu that's answered on a terminal in raw
 // mode.
 type picker struct {
-	choices           []string
+	items             []item
 	multi, searchable bool
+	// accept returns the message to show when the choices picked aren't
+	// accepted.
+	accept func(indexes []int) error
 	// picked says which choices a multiple-choice menu has picked.
 	picked []bool
 	// search is what's typed to filter a searchable menu, and visible the
@@ -38,10 +45,10 @@ type picker struct {
 	rows int
 }
 
-// menu shows the choices under the question, with the choice at
-// highlighted, and returns the indexes of the choices picked with the arrow
-// keys, the space bar for a multiple-choice menu, and Enter.
-func (c *Console) menu(ctx context.Context, file *os.File, p *prompt, choices []string, multi bool, at int, picked []bool) ([]int, error) {
+// menu shows the items under the question, with the item at highlighted,
+// and returns the indexes of the items picked with the arrow keys, the space
+// bar for a multiple-choice menu, and Enter, once accept takes them.
+func (c *Console) menu(ctx context.Context, file *os.File, p *prompt, items []item, multi bool, at int, picked []bool, accept func(indexes []int) error) ([]int, error) {
 	fd := int(file.Fd())
 	state, err := term.MakeRaw(fd)
 	if err != nil {
@@ -49,7 +56,7 @@ func (c *Console) menu(ctx context.Context, file *os.File, p *prompt, choices []
 	}
 	defer term.Restore(fd, state)
 
-	m := &picker{choices: choices, multi: multi, searchable: p.searchable, picked: picked}
+	m := &picker{items: items, multi: multi, searchable: p.searchable, picked: picked, accept: accept}
 	m.filter()
 	m.at = max(at, 0)
 	c.drawMenu(m, p)
@@ -68,10 +75,10 @@ func (c *Console) menu(ctx context.Context, file *os.File, p *prompt, choices []
 				c.finishMenu(m, p, "")
 				return nil, interrupted
 			}
-			if indexes, done := m.press(key, p); done {
+			if indexes, done := m.press(key); done {
 				names := make([]string, len(indexes))
 				for i, index := range indexes {
-					names[i] = choices[index]
+					names[i] = items[index].label
 				}
 				c.finishMenu(m, p, strings.Join(names, ", "))
 
@@ -84,7 +91,7 @@ func (c *Console) menu(ctx context.Context, file *os.File, p *prompt, choices []
 
 // press handles one key, and reports the choices picked once they're
 // accepted.
-func (m *picker) press(key string, p *prompt) ([]int, bool) {
+func (m *picker) press(key string) ([]int, bool) {
 	move := func(by int) {
 		if len(m.visible) > 0 {
 			m.at = (m.at + by + len(m.visible)) % len(m.visible)
@@ -104,21 +111,20 @@ func (m *picker) press(key string, p *prompt) ([]int, bool) {
 			m.invalid = ""
 		}
 	case "\r", "\n":
-		if !m.multi {
-			if len(m.visible) == 0 {
-				return nil, false
-			}
-
-			return []int{m.visible[m.at]}, true
-		}
 		var indexes []int
-		var names []string
-		for i, picked := range m.picked {
-			if picked {
-				indexes, names = append(indexes, i), append(names, m.choices[i])
+		switch {
+		case m.multi:
+			for i, picked := range m.picked {
+				if picked {
+					indexes = append(indexes, i)
+				}
 			}
+		case len(m.visible) == 0:
+			return nil, false
+		default:
+			indexes = []int{m.visible[m.at]}
 		}
-		if err := checkPicked(names, p.required, p.checks); err != nil {
+		if err := m.accept(indexes); err != nil {
 			m.invalid = err.Error()
 			return nil, false
 		}
@@ -155,12 +161,12 @@ func (m *picker) typed(key string) {
 	}
 }
 
-// filter finds the choices that contain what's typed, ignoring case.
+// filter finds the items whose labels contain what's typed, ignoring case.
 func (m *picker) filter() {
 	search := strings.ToLower(string(m.search))
 	m.visible, m.at = m.visible[:0], 0
-	for i, choice := range m.choices {
-		if strings.Contains(strings.ToLower(choice), search) {
+	for i, choice := range m.items {
+		if strings.Contains(strings.ToLower(choice.label), search) {
 			m.visible = append(m.visible, i)
 		}
 	}
@@ -197,11 +203,15 @@ func (c *Console) drawMenu(m *picker, p *prompt) {
 		if m.multi {
 			marker = map[bool]string{true: "◼", false: "◻"}[m.picked[index]]
 		}
+		choice := m.items[index]
+		line := "  " + muted(marker) + " " + choice.label
 		if i+first == m.at {
-			lines = append(lines, "  "+accent(marker)+" "+accent(m.choices[index]))
-		} else {
-			lines = append(lines, "  "+muted(marker)+" "+m.choices[index])
+			line = "  " + accent(marker) + " " + accent(choice.label)
 		}
+		if choice.hint != "" {
+			line += "  " + muted(choice.hint)
+		}
+		lines = append(lines, line)
 	}
 	if m.multi {
 		lines = append(lines, muted("  Press Space to pick, then Enter to submit."))

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,18 +22,20 @@ import (
 type Option func(*prompt)
 
 // Default is the answer a prompt takes when someone presses Enter, or when
-// nobody can answer, as with -n.
-func Default(answer string) Option {
-	return func(p *prompt) { p.fallback = &answer }
+// nobody can answer, as with -n. It's of the type of the prompt's answers: a
+// string for [Console.Ask] and [Console.Choice], and the type of the items'
+// values for [Select].
+func Default(answer any) Option {
+	return func(p *prompt) { p.answer, p.hasAnswer = answer, true }
 }
 
-// Defaults are the choices that [Console.MultiChoice] picks when someone
-// presses Enter, or when nobody can answer, as with -n. Defaults() with no
-// choices picks none.
-func Defaults(choices ...string) Option {
+// Defaults are the choices that [Console.MultiChoice] and [MultiSelect]
+// pick when someone presses Enter, or when nobody can answer, as with -n.
+// Defaults() with no choices picks none.
+func Defaults(choices ...any) Option {
 	return func(p *prompt) {
-		p.defaults = append(p.defaults, choices...)
-		p.hasDefaults = true
+		p.values = append(p.values, choices...)
+		p.hasValues = true
 	}
 }
 
@@ -61,10 +64,11 @@ func Searchable() Option {
 	return func(p *prompt) { p.searchable = true }
 }
 
-// Validate checks each answer. An error's message is shown, and the
-// question is asked again.
-func Validate(check func(answer string) error) Option {
-	return func(p *prompt) { p.checks = append(p.checks, check) }
+// Validate checks each answer, or each choice picked from a menu. An
+// error's message is shown, and the question is asked again. The check takes
+// the type of the prompt's answers, as [Default] does.
+func Validate[T any](check func(answer T) error) Option {
+	return func(p *prompt) { p.validators = append(p.validators, check) }
 }
 
 // Suggest offers suggestions as the person types: the ones that start
@@ -102,17 +106,23 @@ func Multiline() Option {
 type prompt struct {
 	question string
 	// suffix follows the question, such as [y/N].
-	suffix   string
+	suffix string
+	// answer is what Default gives, values what Defaults gives, which may
+	// be none, and validators the functions that Validate gives. Each is of
+	// the type of the prompt's answers.
+	answer     any
+	hasAnswer  bool
+	values     []any
+	hasValues  bool
+	validators []any
+	// fallback and checks are the default and the checks of a prompt
+	// whose answer is its text.
 	fallback *string
-	// defaults are a MultiChoice's default choices. hasDefaults reports
-	// whether it has any, which may be none.
-	defaults    []string
-	hasDefaults bool
-	required    bool
+	checks   []func(answer string) error
+	required bool
 	// hint shows under the question, and placeholder in the empty answer.
 	hint, placeholder string
 	searchable        bool
-	checks            []func(answer string) error
 	// parse turns an answer into its value, such as yes for y. Nil keeps
 	// the answer as it is.
 	parse func(answer string) (string, error)
@@ -145,7 +155,10 @@ type answerer interface {
 // prompt has none. When ctx ends first, such as on Ctrl+C, Ask returns
 // ctx's error.
 func (c *Console) Ask(ctx context.Context, question string, options ...Option) (string, error) {
-	p := newPrompt(question, options)
+	p, err := newTextPrompt(question, options)
+	if err != nil {
+		return "", err
+	}
 	if p.fallback != nil && *p.fallback != "" {
 		p.suffix = "[" + *p.fallback + "]"
 	}
@@ -156,7 +169,10 @@ func (c *Console) Ask(ctx context.Context, question string, options ...Option) (
 // Secret asks for an answer that isn't shown as it's typed, such as a
 // password.
 func (c *Console) Secret(ctx context.Context, question string, options ...Option) (string, error) {
-	p := newPrompt(question, options)
+	p, err := newTextPrompt(question, options)
+	if err != nil {
+		return "", err
+	}
 	p.secret = true
 
 	return c.ask(ctx, p)
@@ -188,43 +204,11 @@ func (c *Console) Confirm(ctx context.Context, question string, fallback bool) (
 
 // Choice asks for one of the choices and returns it. On a terminal, the
 // choices are a menu to pick from with the arrow keys. Elsewhere, the
-// answer is a choice or its number in the list.
+// answer is a choice or its number in the list. To show a label that
+// differs from the value returned, or a hint beside each choice, use
+// [Select].
 func (c *Console) Choice(ctx context.Context, question string, choices []string, options ...Option) (string, error) {
-	p := newPrompt(question, options)
-	if p.fallback != nil && !slices.Contains(choices, *p.fallback) {
-		return "", fmt.Errorf("console: the default %q of the prompt %q isn't one of its choices", *p.fallback, question)
-	}
-
-	if file, ok := c.Input.(*os.File); ok && c.marks.stderr {
-		at := 0
-		if p.fallback != nil {
-			at = slices.Index(choices, *p.fallback)
-		}
-
-		picked, err := c.menu(ctx, file, p, choices, false, at, nil)
-		if err != nil {
-			return "", err
-		}
-
-		return choices[picked[0]], nil
-	}
-
-	p.parse = func(answer string) (string, error) {
-		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(choices) {
-			return choices[n-1], nil
-		}
-		if slices.Contains(choices, answer) {
-			return answer, nil
-		}
-
-		return "", notAccepted("Choose one of the options, by its name or its number.")
-	}
-	if p.fallback != nil {
-		p.suffix = "[" + *p.fallback + "]"
-	}
-	c.listChoices(choices)
-
-	return c.ask(ctx, p)
+	return Select(ctx, c, question, stringItems(choices), options...)
 }
 
 // MultiChoice asks for any number of the choices and returns those picked,
@@ -235,97 +219,254 @@ func (c *Console) Choice(ctx context.Context, question string, choices []string,
 //	roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"}, console.Defaults("editor"))
 //
 // [Defaults] picks choices to start from, and [Required] rejects an answer
-// that picks none. [Validate] checks each choice picked.
+// that picks none. [Validate] checks each choice picked. For labels and
+// hints, use [MultiSelect].
 func (c *Console) MultiChoice(ctx context.Context, question string, choices []string, options ...Option) ([]string, error) {
-	p := newPrompt(question, options)
-	defaults := p.defaults
-	if p.fallback != nil {
-		defaults = append(slices.Clone(defaults), *p.fallback)
-		p.hasDefaults = true
+	return MultiSelect(ctx, c, question, stringItems(choices), options...)
+}
+
+// An Item is one choice of a [Select] or [MultiSelect] menu: the value the
+// prompt returns, the label it shows, and a hint shown dimmed beside the
+// label. An empty Label shows the value.
+type Item[T comparable] struct {
+	Value T
+	Label string
+	Hint  string
+}
+
+func (i Item[T]) label() string {
+	if i.Label == "" {
+		return fmt.Sprint(i.Value)
 	}
-	for _, choice := range defaults {
-		if !slices.Contains(choices, choice) {
-			return nil, fmt.Errorf("console: the default %q of the prompt %q isn't one of its choices", choice, question)
+
+	return i.Label
+}
+
+func stringItems(choices []string) []Item[string] {
+	items := make([]Item[string], len(choices))
+	for i, choice := range choices {
+		items[i] = Item[string]{Value: choice}
+	}
+
+	return items
+}
+
+// Select asks for one of the items and returns its value, as
+// [Console.Choice] does, showing each item's label and hint:
+//
+//	env, err := console.Select(ctx, c, "Which environment?", []console.Item[Environment]{
+//		{Value: Production, Label: "Production", Hint: "Live customer traffic"},
+//		{Value: Staging, Label: "Staging", Hint: "Testing environment"},
+//	}, console.Default(Staging))
+//
+// [Default] and [Validate] take an item's value. Off a terminal, and in a
+// test's scripted answers, the answer is an item's label or its number.
+func Select[T comparable](ctx context.Context, c *Console, question string, items []Item[T], options ...Option) (T, error) {
+	var zero T
+	p, menu, err := newMenu(question, items, options)
+	if err != nil {
+		return zero, err
+	}
+	at := -1
+	if answer, ok, err := defaultOf[T](p); err != nil {
+		return zero, err
+	} else if ok {
+		if at = menu.index(answer); at < 0 {
+			return zero, fmt.Errorf("console: the default %v of the prompt %q isn't one of its choices", answer, question)
 		}
 	}
-	ordered := func(picked func(choice string) bool) []string {
-		result := []string{}
-		for _, choice := range choices {
-			if picked(choice) {
-				result = append(result, choice)
+
+	if file, ok := c.Input.(*os.File); ok && c.marks.stderr {
+		indexes, err := c.menu(ctx, file, p, menu.lines, false, max(at, 0), nil, menu.accept)
+		if err != nil {
+			return zero, err
+		}
+
+		return items[indexes[0]].Value, nil
+	}
+	if c.Input == nil {
+		if at < 0 {
+			return zero, fmt.Errorf("the prompt `%s` needs an answer, but nobody can give one: pass the value as an option, or give the prompt a default", question)
+		}
+
+		return items[at].Value, nil
+	}
+
+	picked := at
+	p.parse = func(answer string) (string, error) {
+		i := at
+		if answer != "" || at < 0 {
+			if i = menu.find(answer); i < 0 {
+				return "", notAccepted("Choose one of the options, by its name or its number.")
 			}
+		}
+		if err := menu.accept([]int{i}); err != nil {
+			return "", err
+		}
+		picked = i
+
+		return menu.lines[i].label, nil
+	}
+	if at >= 0 {
+		p.suffix = "[" + menu.lines[at].label + "]"
+	}
+	c.listChoices(menu.lines)
+
+	if _, err := c.ask(ctx, p); err != nil {
+		return zero, err
+	}
+
+	return items[picked].Value, nil
+}
+
+// MultiSelect asks for any number of the items and returns the values of
+// those picked, in the order of items, as [Console.MultiChoice] does,
+// showing each item's label and hint. [Defaults] and [Validate] take items'
+// values. Off a terminal, and in a test's scripted answers, the answer is
+// the items' labels or numbers, separated by commas.
+func MultiSelect[T comparable](ctx context.Context, c *Console, question string, items []Item[T], options ...Option) ([]T, error) {
+	p, menu, err := newMenu(question, items, options)
+	if err != nil {
+		return nil, err
+	}
+	defaults := slices.Clone(p.values)
+	if p.hasAnswer {
+		defaults = append(defaults, p.answer)
+	}
+	picked := make([]bool, len(items))
+	for _, value := range defaults {
+		choice, ok := value.(T)
+		if !ok {
+			return nil, fmt.Errorf("console: the default %v of the prompt %q is a %T, but its answers are %v", value, question, value, reflect.TypeFor[T]())
+		}
+		i := menu.index(choice)
+		if i < 0 {
+			return nil, fmt.Errorf("console: the default %v of the prompt %q isn't one of its choices", choice, question)
+		}
+		picked[i] = true
+	}
+	var starting []int
+	for i := range picked {
+		if picked[i] {
+			starting = append(starting, i)
+		}
+	}
+	values := func(indexes []int) []T {
+		result := make([]T, len(indexes))
+		for i, index := range indexes {
+			result[i] = items[index].Value
 		}
 
 		return result
 	}
 
 	if file, ok := c.Input.(*os.File); ok && c.marks.stderr {
-		picked := make([]bool, len(choices))
-		for i, choice := range choices {
-			picked[i] = slices.Contains(defaults, choice)
-		}
-		indexes, err := c.menu(ctx, file, p, choices, true, 0, picked)
+		indexes, err := c.menu(ctx, file, p, menu.lines, true, 0, picked, menu.accept)
 		if err != nil {
 			return nil, err
 		}
-		result := make([]string, len(indexes))
-		for i, index := range indexes {
-			result[i] = choices[index]
-		}
 
-		return result, nil
+		return values(indexes), nil
 	}
 	if c.Input == nil {
-		if !p.hasDefaults {
+		if !p.hasValues && !p.hasAnswer {
 			return nil, fmt.Errorf("the prompt `%s` needs an answer, but nobody can give one: pass the value as an option, or give the prompt defaults", question)
 		}
 
-		return ordered(func(choice string) bool { return slices.Contains(defaults, choice) }), nil
+		return values(starting), nil
 	}
 
-	var picked []string
-	checks, required := p.checks, p.required
-	p.checks, p.required, p.fallback = nil, false, nil
+	chosen := starting
 	p.parse = func(answer string) (string, error) {
-		var named []string
-		for part := range strings.SplitSeq(answer, ",") {
-			part = strings.TrimSpace(part)
-			if n, err := strconv.Atoi(part); err == nil && n >= 1 && n <= len(choices) {
-				named = append(named, choices[n-1])
-			} else if slices.Contains(choices, part) {
-				named = append(named, part)
-			} else if part != "" {
-				return "", notAccepted("Choose from the options, by their names or numbers, separated by commas.")
+		named := slices.Clone(starting)
+		if answer != "" {
+			named = nil
+			for part := range strings.SplitSeq(answer, ",") {
+				if part = strings.TrimSpace(part); part == "" {
+					continue
+				}
+				i := menu.find(part)
+				if i < 0 {
+					return "", notAccepted("Choose from the options, by their names or numbers, separated by commas.")
+				}
+				if !slices.Contains(named, i) {
+					named = append(named, i)
+				}
 			}
+			slices.Sort(named)
 		}
-		if answer == "" {
-			named = defaults
+		if err := menu.accept(named); err != nil {
+			return "", err
 		}
-		picked = ordered(func(choice string) bool { return slices.Contains(named, choice) })
+		chosen = named
 
-		return answer, checkPicked(picked, required, checks)
+		return answer, nil
 	}
-	if len(defaults) > 0 {
-		p.suffix = "[" + strings.Join(ordered(func(choice string) bool { return slices.Contains(defaults, choice) }), ", ") + "]"
+	if len(starting) > 0 {
+		labels := make([]string, len(starting))
+		for i, index := range starting {
+			labels[i] = menu.lines[index].label
+		}
+		p.suffix = "[" + strings.Join(labels, ", ") + "]"
 	}
-	c.listChoices(choices)
+	c.listChoices(menu.lines)
 
 	if _, err := c.ask(ctx, p); err != nil {
 		return nil, err
 	}
 
-	return picked, nil
+	return values(chosen), nil
 }
 
-// checkPicked returns the message to show when a menu's choices aren't
+// A choices is a menu's items and the checks that each pick must pass.
+type choices[T comparable] struct {
+	items    []Item[T]
+	lines    []item
+	required bool
+	checks   []func(T) error
+}
+
+// newMenu returns a menu's prompt and its choices. The prompt's own default
+// and checks stay unset, since the menu checks the values picked.
+func newMenu[T comparable](question string, items []Item[T], options []Option) (*prompt, *choices[T], error) {
+	p := newPrompt(question, options)
+	checks, err := checksOf[T](p)
+	if err != nil {
+		return nil, nil, err
+	}
+	menu := &choices[T]{items: items, required: p.required, checks: checks}
+	for _, choice := range items {
+		menu.lines = append(menu.lines, item{label: choice.label(), hint: choice.Hint})
+	}
+	p.required = false
+
+	return p, menu, nil
+}
+
+// index returns the index of the item whose value is value, or -1.
+func (m *choices[T]) index(value T) int {
+	return slices.IndexFunc(m.items, func(choice Item[T]) bool { return choice.Value == value })
+}
+
+// find returns the index of the item an answer names, by its label or its
+// number in the list, or -1.
+func (m *choices[T]) find(answer string) int {
+	if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(m.items) {
+		return n - 1
+	}
+
+	return slices.IndexFunc(m.lines, func(line item) bool { return line.label == answer })
+}
+
+// accept returns the message to show when the items picked aren't
 // accepted.
-func checkPicked(picked []string, required bool, checks []func(answer string) error) error {
-	if required && len(picked) == 0 {
+func (m *choices[T]) accept(indexes []int) error {
+	if m.required && len(indexes) == 0 {
 		return notAccepted("Choose at least one option.")
 	}
-	for _, choice := range picked {
-		for _, check := range checks {
-			if err := check(choice); err != nil {
+	for _, index := range indexes {
+		for _, check := range m.checks {
+			if err := check(m.items[index].Value); err != nil {
 				return err
 			}
 		}
@@ -334,14 +475,18 @@ func checkPicked(picked []string, required bool, checks []func(answer string) er
 	return nil
 }
 
-// listChoices numbers the choices on standard error, for a person to
-// answer by number off a terminal.
-func (c *Console) listChoices(choices []string) {
+// listChoices numbers the items on standard error, for a person to answer
+// by number off a terminal.
+func (c *Console) listChoices(lines []item) {
 	if _, scripted := c.Input.(answerer); c.Input == nil || scripted {
 		return
 	}
-	for i, choice := range choices {
-		fmt.Fprintf(c.stderr, "  %s %s\n", terminal.Muted.Paint(strconv.Itoa(i+1)+")", c.colors.stderr), choice)
+	for i, line := range lines {
+		hint := ""
+		if line.hint != "" {
+			hint = "  " + terminal.Muted.Paint(line.hint, c.colors.stderr)
+		}
+		fmt.Fprintf(c.stderr, "  %s %s%s\n", terminal.Muted.Paint(strconv.Itoa(i+1)+")", c.colors.stderr), line.label, hint)
 	}
 }
 
@@ -352,6 +497,45 @@ func newPrompt(question string, options []Option) *prompt {
 	}
 
 	return p
+}
+
+// newTextPrompt returns a prompt whose answer is its text, with its
+// default and checks as strings.
+func newTextPrompt(question string, options []Option) (*prompt, error) {
+	p := newPrompt(question, options)
+	answer, ok, err := defaultOf[string](p)
+	if ok {
+		p.fallback = &answer
+	}
+	if err == nil {
+		p.checks, err = checksOf[string](p)
+	}
+
+	return p, err
+}
+
+// defaultOf returns the prompt's Default as a T, and whether it has one.
+func defaultOf[T any](p *prompt) (T, bool, error) {
+	answer, ok := p.answer.(T)
+	if p.hasAnswer && !ok {
+		return answer, false, fmt.Errorf("console: the default %v of the prompt %q is a %T, but its answers are %v", p.answer, p.question, p.answer, reflect.TypeFor[T]())
+	}
+
+	return answer, p.hasAnswer, nil
+}
+
+// checksOf returns the prompt's Validate checks, which take a T.
+func checksOf[T any](p *prompt) ([]func(T) error, error) {
+	checks := make([]func(T) error, len(p.validators))
+	for i, validator := range p.validators {
+		check, ok := validator.(func(T) error)
+		if !ok {
+			return nil, fmt.Errorf("console: the prompt %q validates its answers as %v, but they're %v", p.question, reflect.TypeOf(validator).In(0), reflect.TypeFor[T]())
+		}
+		checks[i] = check
+	}
+
+	return checks, nil
 }
 
 // check returns an answer's value, or the message to show when the prompt
