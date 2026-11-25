@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
@@ -78,6 +79,25 @@ func TestOnlyTheAllowedOriginsMethodsAndHeadersPass(t *testing.T) {
 		AssertHeaderMissing("Access-Control-Allow-Origin")
 	preflight(client, "https://spa.test", http.MethodGet, "/api/users", "x-secret").
 		AssertHeaderMissing("Access-Control-Allow-Origin")
+}
+
+func TestOriginsMayMatchAPattern(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{
+		AllowedOrigins:        []string{"https://app.example.com"},
+		AllowedOriginPatterns: []*regexp.Regexp{regexp.MustCompile(`^https://pr-\d+\.preview\.example\.com$`)},
+		AllowCredentials:      true,
+	})
+
+	for _, origin := range []string{"https://app.example.com", "https://pr-42.preview.example.com"} {
+		client.WithHeader("Origin", origin).Get("/api/users").
+			AssertHeader("Access-Control-Allow-Origin", origin).
+			AssertHeader("Access-Control-Allow-Credentials", "true")
+		preflight(client, origin, http.MethodDelete, "/api/users/7", "").
+			AssertHeader("Access-Control-Allow-Origin", origin)
+	}
+	for _, origin := range []string{"https://pr-x.preview.example.com", "https://pr-42.preview.example.com.evil.test", "https://evil.test"} {
+		client.WithHeader("Origin", origin).Get("/api/users").AssertHeaderMissing("Access-Control-Allow-Origin")
+	}
 }
 
 func TestCredentialsNameTheOrigin(t *testing.T) {

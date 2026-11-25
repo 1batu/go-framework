@@ -771,14 +771,24 @@ These are the settings `HandleCORS` takes:
 | Field | What it allows | When empty |
 | --- | --- | --- |
 | `Paths` | The paths that answer other origins, where `*` stands for any text | `api/*` |
-| `AllowedOrigins` | The origins that may call your application, such as `https://*.example.com` | Every origin |
+| `AllowedOrigins` | The origins that may call your application, such as `https://*.example.com` | Every origin, unless you set `AllowedOriginPatterns` |
+| `AllowedOriginPatterns` | Regular expressions for other origins that may call your application | None |
 | `AllowedMethods` | The methods other origins may use | Every method |
 | `AllowedHeaders` | The request headers other origins may send | Every header |
 | `ExposedHeaders` | The response headers their JavaScript may read | None |
 | `MaxAge` | How long a browser may remember a preflight's answer | The browser's default |
 | `AllowCredentials` | Whether requests may carry the visitor's cookies | `false` |
 
-If you set `AllowCredentials`, also list the origins you trust in `AllowedOrigins`. Otherwise, any site may call your application as the signed-in visitor.
+Some origins follow a pattern that a `*` can't express, such as a preview deployment for each pull request at `https://pr-42.preview.example.com`. List a regular expression for them in `AllowedOriginPatterns`. Laravel allows an origin when the expression matches any part of it, so start the expression with `^` and end it with `$` to match the whole origin:
+
+```go
+m.Replace(middleware.HandleCORS{
+	AllowedOrigins:        []string{"https://app.example.com"},
+	AllowedOriginPatterns: []*regexp.Regexp{regexp.MustCompile(`^https://pr-\d+\.preview\.example\.com$`)},
+})
+```
+
+If you set `AllowCredentials`, also list the origins you trust in `AllowedOrigins` or `AllowedOriginPatterns`. Otherwise, any site may call your application as the signed-in visitor.
 
 <a name="the-health-route"></a>
 ## The health route
