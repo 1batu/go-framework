@@ -31,8 +31,11 @@ func NewID() string {
 //		return queue.Options{Queue: "podcasts", Tries: 3, Backoff: []time.Duration{10 * time.Second, time.Minute}}
 //	}
 //
-// A job's options are part of its type, so changing them also changes the
-// jobs already on the queue.
+// The worker calls JobOptions on the job it reads from the queue, so a
+// change to the method also changes the jobs already on the queue, and two
+// values of one type may have different options, such as from a field:
+//
+//	func (j RunAction) JobOptions() queue.Options { return j.Options }
 type Options struct {
 	// Queue is the queue the job joins, unless its dispatch names another.
 	// Empty means the connection's queue.
@@ -119,9 +122,10 @@ type Middleware func(ctx context.Context, next func(ctx context.Context) error) 
 // A definition is a job or callback type that the queue may store: how to
 // find it by name, and how to call its methods.
 type definition struct {
-	name    string
-	typ     reflect.Type
-	options Options
+	name string
+	typ  reflect.Type
+	// hasOptions reports whether the type has a JobOptions method.
+	hasOptions bool
 
 	handle     reflect.Value // func(ctx) error, a method expression
 	failed     reflect.Value // func(ctx, error) error
@@ -153,9 +157,8 @@ func define(job any) (*definition, error) {
 	if named, ok := job.(interface{ JobName() string }); ok {
 		d.name = named.JobName()
 	}
-	if with, ok := job.(interface{ JobOptions() Options }); ok {
-		d.options = with.JobOptions()
-	}
+	_, d.hasOptions = job.(interface{ JobOptions() Options })
+	options := d.optionsOf(job)
 	if _, ok := job.(interface{ DebounceID() string }); ok {
 		d.debounceID = func(job any) string { return job.(interface{ DebounceID() string }).DebounceID() }
 	}
@@ -211,11 +214,35 @@ func define(job any) (*definition, error) {
 	case d.handle.IsValid() && (d.then.IsValid() || d.catch.IsValid() || d.finally.IsValid()):
 		errs = append(errs, fmt.Errorf("%s is a job and a callback: give its Then, Catch, or Finally to a type of its own", typ))
 	}
-	if d.options.DebounceFor > 0 && d.options.MaxWait > 0 && d.options.MaxWait < d.options.DebounceFor {
-		errs = append(errs, fmt.Errorf("the job %s waits at most %s, less than it debounces for", typ, d.options.MaxWait))
+	if options.DebounceFor > 0 && options.MaxWait > 0 && options.MaxWait < options.DebounceFor {
+		errs = append(errs, fmt.Errorf("the job %s waits at most %s, less than it debounces for", typ, options.MaxWait))
 	}
 
 	return d, errors.Join(errs...)
+}
+
+// optionsOf returns the options of job, a value of d's type.
+func (d *definition) optionsOf(job any) Options {
+	if with, ok := job.(interface{ JobOptions() Options }); ok {
+		return with.JobOptions()
+	}
+
+	return Options{}
+}
+
+// storedOptions returns the options of the job that data stores, read
+// without its models. A job that doesn't decode has the zero options, and
+// fails for good when it runs.
+func (d *definition) storedOptions(data []byte) Options {
+	if !d.hasOptions {
+		return Options{}
+	}
+	job, _, err := d.read(data)
+	if err != nil {
+		return Options{}
+	}
+
+	return d.optionsOf(d.value(job))
 }
 
 func paramList(params []reflect.Type) string {

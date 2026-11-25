@@ -307,12 +307,12 @@ func (q *Queue) DefaultConnection() string {
 // same debounce ID is waiting, so only the latest of many quick dispatches
 // runs.
 func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
-	e, d, err := q.encode(job)
+	e, options, err := q.encode(job)
 	if err != nil {
 		return "", err
 	}
 	p := q.payload(ctx, e)
-	connection, queue := q.route(d)
+	connection, queue := q.route(options)
 
 	return p.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
 		return q.send(ctx, p, e.value, connection, queue, q.delay)
@@ -322,13 +322,13 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 // DispatchSync runs the job now, in this process, as a worker would run it,
 // and returns its error.
 func (q *Queue) DispatchSync(ctx context.Context, job any) error {
-	e, d, err := q.encode(job)
+	e, options, err := q.encode(job)
 	if err != nil {
 		return err
 	}
 	p := newPayload(ctx, e)
 	p.DebounceID = ""
-	queue := cmpOr(q.queue, d.options.Queue, "default")
+	queue := cmpOr(q.queue, options.Queue, "default")
 	if q.recorded(p, e.value, "sync", queue, 0) {
 		return nil
 	}
@@ -345,11 +345,11 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 	all := make([]pending, len(jobs))
 	ids := make([]JobID, len(jobs))
 	for i, job := range jobs {
-		e, d, err := q.encode(job)
+		e, options, err := q.encode(job)
 		if err != nil {
 			return nil, err
 		}
-		connection, queue := q.route(d)
+		connection, queue := q.route(options)
 		all[i] = pending{q.payload(ctx, e), e.value, connection, queue}
 		ids[i] = e.ID
 	}
@@ -461,28 +461,30 @@ func (q *Queue) Failed() *FailedJobs {
 	return q.shared.cfg.Failed
 }
 
-// encode finds the job's type and encodes its data.
-func (q *Queue) encode(job any) (encoded, *definition, error) {
+// encode finds the job's type and encodes its data, and returns the job's
+// options.
+func (q *Queue) encode(job any) (encoded, Options, error) {
 	d, err := q.definitionOf(job)
 	if err != nil {
-		return encoded{}, nil, err
+		return encoded{}, Options{}, err
 	}
 	if !d.handle.IsValid() {
-		return encoded{}, nil, fmt.Errorf("queue: %s is a callback, not a job: give it to a batch's Then, Catch, or Finally, or a chain's Catch", d.typ)
+		return encoded{}, Options{}, fmt.Errorf("queue: %s is a callback, not a job: give it to a batch's Then, Catch, or Finally, or a chain's Catch", d.typ)
 	}
 	data, err := d.marshal(job)
 	if err != nil {
-		return encoded{}, nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
+		return encoded{}, Options{}, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
 	}
 	e := encoded{ID: JobID(NewID()), Job: d.name, Data: data, value: job}
-	if d.options.DebounceFor > 0 {
+	options := d.optionsOf(job)
+	if options.DebounceFor > 0 {
 		e.DebounceID = d.name
 		if d.debounceID != nil {
 			e.DebounceID = d.debounceID(job)
 		}
 	}
 
-	return e, d, nil
+	return e, options, nil
 }
 
 // encodeCallback encodes a batch's or chain's callback.
@@ -508,9 +510,18 @@ func (q *Queue) definitionOf(job any) (*definition, error) {
 	return d, nil
 }
 
-// route returns the connection and queue a job goes to.
-func (q *Queue) route(d *definition) (connection, queue string) {
-	return q.routeTo(q.connection, cmpOr(q.queue, d.options.Queue))
+// route returns the connection and queue a job with options goes to.
+func (q *Queue) route(options Options) (connection, queue string) {
+	return q.routeTo(q.connection, cmpOr(q.queue, options.Queue))
+}
+
+// options returns the options of the job named name that data stores.
+func (q *Queue) options(name string, data []byte) Options {
+	if d, ok := q.shared.byName[name]; ok {
+		return d.storedOptions(data)
+	}
+
+	return Options{}
 }
 
 // routeTo returns the connection a job named for connection goes to, and

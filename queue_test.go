@@ -96,6 +96,19 @@ func (j retriedJob) Failed(ctx context.Context, err error) error {
 	return nil
 }
 
+// triedJob always fails, and may run Tries times.
+type triedJob struct {
+	Key   string
+	Tries int
+}
+
+func (j triedJob) JobOptions() queue.Options { return queue.Options{Tries: j.Tries} }
+
+func (j triedJob) Handle(ctx context.Context) error {
+	note(j.Key, "ran")
+	return errors.New("the service timed out")
+}
+
 // waitingJob fails, then waits an hour before its second try.
 type waitingJob struct{ Key string }
 
@@ -264,7 +277,7 @@ type briefLimitedJob struct{ limitedJob }
 
 func (briefLimitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: 30 * time.Second} }
 
-var testJobs = []any{noteJob{}, retriedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
+var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -698,6 +711,23 @@ func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 		}
 		client.AssertDatabaseCount("apptest_jobs", 0)
 		client.Command("queue:retry " + string(id)).AssertFailed().AssertErrorOutputContains(fmt.Sprintf("no failed job has the ID `%s`", id))
+	})
+}
+
+func TestEachJobRunsWithItsOwnValuesOptions(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		once, thrice := t.Name()+"/once", t.Name()+"/thrice"
+		if _, err := queue.Bulk(client.Context(), triedJob{Key: once, Tries: 1}, triedJob{Key: thrice, Tries: 3}); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if got := len(noted(once)); got != 1 {
+			t.Errorf("the job with 1 try ran %d times", got)
+		}
+		if got := len(noted(thrice)); got != 3 {
+			t.Errorf("the job with 3 tries ran %d times", got)
+		}
 	})
 }
 

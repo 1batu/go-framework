@@ -152,10 +152,7 @@ func (q *Queue) dispatchChain(ctx context.Context, c chain, batch BatchID, delay
 
 	p := q.payload(ctx, *first.Job)
 	p.Chain, p.Batch = rest, batch
-	var own string
-	if d, ok := q.shared.byName[first.Job.Job]; ok {
-		own = d.options.Queue
-	}
+	own := q.options(first.Job.Job, first.Job.Data).Queue
 	connection, queue := q.routeTo(c.Connection, cmpOr(c.Queue, own))
 
 	return q.send(ctx, p, first.Job.value, connection, queue, delay)
