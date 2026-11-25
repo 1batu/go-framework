@@ -205,8 +205,10 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 		}
 		changes = change(linked)
 
-		if _, err := Detach(ctx, m, relation, changes.Detached...); err != nil {
-			return err
+		if len(changes.Detached) > 0 {
+			if _, err := rows.WhereIn(join.relatedColumn, changes.Detached).Delete(ctx); err != nil {
+				return err
+			}
 		}
 		if err := join.insert(ctx, changes.Attached, values); err != nil {
 			return err
