@@ -146,7 +146,7 @@ The message goes to the team's [Slack route](#notifiables). To set up your Slack
 <a name="notifiables"></a>
 ## Notifiables
 
-A notifiable is a type that receives notifications, such as `*models.User` or `*models.Team`. For each channel it supports, a notifiable has a `MailAddress`, `SMSNumber`, or `SlackRoute` method that returns its email address, phone number, or [Slack route](slack.md#routing-notifications). New applications already give the `User` model its `MailAddress` method in `models/user.go`. Suppose your users table also has a `phone` column, which holds a number in [E.164 form](sms.md#phone-numbers) or is empty, and your teams table has a `slack_channel_id` column:
+A notifiable is a type that receives notifications, such as `*models.User` or `*models.Team`. For each channel it supports, a notifiable has a `MailAddress`, `SMSNumber`, or `SlackRoute` method that returns its email address, phone number, or [Slack route](slack.md#routing-notifications). Suppose your users table also has a `phone` column, which holds a number in [E.164 form](sms.md#phone-numbers) or is empty, and your teams table has a `slack_channel_id` column:
 
 ```go
 // models/user.go

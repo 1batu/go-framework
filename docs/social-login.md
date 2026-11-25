@@ -105,7 +105,7 @@ List it in `All`, in `database/migrations/migrations.go`, after the migration th
 {Name: "2026_11_12_000000_add_social_login_to_users_table", Run: addSocialLoginToUsersTable},
 ```
 
-Then add the fields to your `User` model, and make its password a pointer, which is `nil` for a user without one. A `social.Provider` field stores `google`, `github`, or `microsoft`. Keep the model's methods, such as `MailAddress`, which [password reset](passwords.md) emails need:
+Then add the fields to your `User` model, and make its password a pointer, which is `nil` for a user without one. A `social.Provider` field stores `google`, `github`, or `microsoft`. Keep any methods you've added to the model, such as `MailAddress`, which [password reset](passwords.md) emails need:
 
 ```go
 // models/user.go

@@ -509,7 +509,7 @@ err := mail.Queue(r, mails.InvoicePaid{User: user, Number: 42, PDF: pdf})
 <a name="recipients"></a>
 ### Recipients
 
-`To`, `CC`, and `BCC` take any number of values that have a `MailAddress` method, such as a `mail.Address`. New applications give the `User` model this method in `models/user.go`, so you may pass a user directly:
+`To`, `CC`, and `BCC` take any number of values that have a `MailAddress` method, such as a `mail.Address`. Give your `User` model this method in `models/user.go` so you may pass a user directly:
 
 ```go
 // models/user.go

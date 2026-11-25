@@ -87,7 +87,7 @@ Inertia support is built into Laravel, in the `inertia` package. [New applicatio
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
 
-You configure Inertia with the fields of `inertia.Middleware`, which new applications append to the `web` [middleware group](middleware.md) in `bootstrap/app.go`, after the [authentication](authentication.md) middleware. Every field is optional, so you only set what you need. By default, new applications share the application's name and the logged-in user with every page, and render errors using the `Error` page component:
+You configure Inertia with the fields of `inertia.Middleware`, which new applications append to the `web` [middleware group](middleware.md) in `bootstrap/app.go`, after the [authentication](authentication.md) middleware. Every field is optional, so you only set what you need. By default, new applications share the application's name and the session's `status` value with every page, and render errors using the `Error` page component:
 
 ```go
 package bootstrap
@@ -119,8 +119,8 @@ func Options() laravel.Options {
 
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
-		"name":      config.From(r).App.Name,
-		"auth.user": models.CurrentUser(r),
+		"name":   config.From(r).App.Name,
+		"status": r.Session().Get("status"),
 	}, nil
 }
 ```
@@ -383,7 +383,7 @@ You may combine these with method calls, so `inertia.Defer(fn).Merge()` is a def
 
 Some data belongs on every page, such as the logged-in user shown in your navigation bar. Rather than passing it from every handler, return it from the `Share` function of `inertia.Middleware` so every page receives it alongside its own props. `Share` returns an error as well as the props, so it may query the database, and an error it returns fails the request as an error from your handler would. A page's own prop replaces a shared prop of the same name. Keep shared data lean, since every Inertia response carries it.
 
-To share the logged-in user, call [`models.CurrentUser`](authentication.md#retrieving-the-logged-in-user), as the `share` function in [`bootstrap/app.go`](#the-inertia-middleware) does. Pages receive `null` for guests:
+To share the logged-in user with every page, add `"auth.user"` to the `share` function in [`bootstrap/app.go`](#the-inertia-middleware) with [`models.CurrentUser`](authentication.md#retrieving-the-logged-in-user). Pages receive `null` for guests:
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {

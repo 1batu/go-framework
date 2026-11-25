@@ -139,8 +139,6 @@ You usually won't add a cron entry on your local machine. Instead, run `schedule
 laravel schedule:work
 ```
 
-In new applications, `laravel dev` already runs `schedule:work` alongside your server and queue worker, and restarts the scheduler when your code changes.
-
 <a name="listing-tasks"></a>
 ### Listing tasks
 

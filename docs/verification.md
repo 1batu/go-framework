@@ -34,7 +34,7 @@ type User struct {
 }
 ```
 
-Laravel sends verification links with the [mail](mail.md) system, to the address that your `User` model's `MailAddress` method returns. The `User` model in new applications already has this method, as the mail guide's section on [recipients](mail.md#recipients) describes:
+Laravel sends verification links with the [mail](mail.md) system, to the address that your `User` model's `MailAddress` method returns. Add this method to your `User` model in `models/user.go`, as the mail guide's section on [recipients](mail.md#recipients) describes:
 
 ```go
 func (u User) MailAddress() mail.Address {

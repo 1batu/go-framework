@@ -20,7 +20,7 @@ Before getting started, set up [authentication](authentication.md) so users can 
 <a name="preparing-your-application"></a>
 ## Preparing your application
 
-Laravel sends password reset emails through your [mailer](mail.md), to the address that your `User` model's `MailAddress` method returns. New applications already give the `User` model this method in `models/user.go`. To learn more, check out the mail guide's section on [recipients](mail.md#recipients):
+Laravel sends password reset emails through your [mailer](mail.md), to the address that your `User` model's `MailAddress` method returns. Add this method to your `User` model in `models/user.go`, as the mail guide's section on [recipients](mail.md#recipients) describes:
 
 ```go
 func (u User) MailAddress() mail.Address {

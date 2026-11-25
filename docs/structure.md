@@ -12,7 +12,7 @@
     - [Services and settings](#services-and-settings)
     - [Console commands and the schedule](#console-commands-and-the-schedule)
     - [Events and listeners](#events-and-listeners)
-    - [Jobs and feature flags](#jobs-and-feature-flags)
+    - [Jobs](#jobs)
     - [Adding your own packages](#adding-your-own-packages)
 
 <a name="introduction"></a>
@@ -93,7 +93,7 @@ The `routes` directory holds your route files. Most routes belong in `web.go`, w
 
 Routes point at [handlers](handlers.md), the functions in `handlers` that turn a request into a response. Give each resource its own package, such as `handlers/posts` for the routes that list, show, and store posts, so your route file reads `posts.Index` and `posts.Store`. Your application starts with the `welcome` package, whose `Show` handler renders the welcome page.
 
-Your application has no package for [middleware](middleware.md). Put each middleware in the package of the feature it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's `middleware` package, so every file that used both would need an import alias. The `share` function in `bootstrap/app.go` [shares data](inertia.md#shared-data) with every page, such as the logged-in user.
+Your application has no package for [middleware](middleware.md). Put each middleware in the package of the feature it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's `middleware` package, so every file that used both would need an import alias. The `share` function in `bootstrap/app.go` [shares data](inertia.md#shared-data) with every page, such as the application's name and flashed status messages.
 
 <a name="models"></a>
 ### Models
@@ -147,19 +147,19 @@ Here `app/billing` stands for a package of your own. Laravel calls `New` once, w
 <a name="console-commands-and-the-schedule"></a>
 ### Console commands and the schedule
 
-The `commands` directory holds your [console commands](console.md#writing-commands). `commands.go` lists them in `All`, and `schedule.go` holds your [schedule](scheduling.md), which starts empty.
+The `commands` directory holds your [console commands](console.md#writing-commands). `commands.go` lists them in `All`, and `schedule.go` holds your [schedule](scheduling.md), which starts with an example that runs `inspire` every hour.
 
-Your application starts with an example `inspire` command in `inspire.go`, which prints an inspiring quote when you run `laravel inspire`. It's there to show you a command's shape, so you may delete it once you've written your own. Remove `&Inspire{}` from `All` in `commands.go` too.
+Your application starts with an example `inspire` command in `inspire.go`, which prints an inspiring quote when you run `laravel inspire`. It's there to show you a command's shape, so you may delete it once you've written your own. Remove `&Inspire{}` from `All` in `commands.go` and its entry in `schedule.go` too.
 
 <a name="events-and-listeners"></a>
 ### Events and listeners
 
-Keep your [events](events.md) in an `events` package. An event is a struct that describes something your application did, such as `OrderPlaced`. The `listeners` directory holds the functions that respond to them, and `listeners.go` lists them in `All`. For example, a `SendOrderConfirmation` listener might email each customer a receipt. Your application starts with no events, and its list of listeners is empty.
+The `events` directory holds your [events](events.md). An event is a struct that describes something your application did, such as `OrderPlaced`. The `listeners` directory holds the functions that respond to them, and `listeners.go` lists them in `All`. For example, a `SendOrderConfirmation` listener might email each customer a receipt. Your application starts with an `ExampleEvent` in `events/example.go` and a `HandleExample` listener in `listeners/example.go`, which you may delete once you've written your own.
 
-<a name="jobs-and-feature-flags"></a>
-### Jobs and feature flags
+<a name="jobs"></a>
+### Jobs
 
-The `jobs` directory holds your [queued jobs](queues.md#creating-jobs), and `jobs.go` lists a value of each job type in `All`. The `features` directory holds your [feature flags](feature-flags.md#defining-features), and `features.go` lists them in its own `All`. Both lists start empty, and `laravel make:job` adds each job it writes to `jobs.All`.
+The `jobs` directory holds your [queued jobs](queues.md#creating-jobs), and `jobs.go` lists a value of each job type in `All`. The list starts empty, and `laravel make:job` adds each job it writes to `jobs.All`.
 
 <a name="adding-your-own-packages"></a>
 ### Adding your own packages
@@ -168,6 +168,7 @@ As your application grows, you'll write code your application has no package for
 
 | Package | What it holds |
 | --- | --- |
+| `features/` | Your [feature flags](feature-flags.md#defining-features). |
 | `mails/` | Your [mailables](mail.md#writing-mailables). |
 | `notifications/` | Your [notifications](notifications.md#writing-notifications). |
 | `policies/` | Your [authorization policies](authorization.md#writing-policies). |

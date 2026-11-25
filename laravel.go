@@ -195,8 +195,7 @@ type Options struct {
 	// Each runs after the listeners that packages register.
 	Listeners []Listener
 	// Features are the application's feature flags, which feature.Active
-	// checks and feature:purge keeps when it's given --except-defined. The
-	// skeleton lists them in features.All.
+	// checks and feature:purge keeps when it's given --except-defined.
 	Features []feature.Definition
 	// FeatureStore is the store that feature values are kept in, such as a
 	// Redis store of your own. Nil uses the store that FEATURE_STORE names.

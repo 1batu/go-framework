@@ -47,16 +47,10 @@ The `memory` store keeps values in each process's memory and loses them when the
 <a name="the-features-table"></a>
 ### The features table
 
-The `database` store keeps values in a `features` table. A new application already has the [migration](migrations.md) that creates it, so run your migrations before you check your first feature:
-
-```shell
-laravel migrate
-```
-
-The migration is `database/migrations/0001_01_01_000001_create_features_table.go`. When your application doesn't have it, such as one that started before feature flags existed, add it yourself and list it in [`migrations.All`](migrations.md#registering-migrations):
+The `database` store keeps values in a `features` table. Before you check your first feature, create a [migration](migrations.md) for the table and list it in [`migrations.All`](migrations.md#registering-migrations):
 
 ```go
-// database/migrations/0001_01_01_000001_create_features_table.go
+// database/migrations/2026_01_01_000000_create_features_table.go
 package migrations
 
 import (
@@ -77,12 +71,18 @@ func createFeaturesTable(ctx context.Context) error {
 }
 ```
 
+Then run your migrations:
+
+```shell
+laravel migrate
+```
+
 Keep the unique index on `name` and `scope`, so that when two requests check a feature for the same user for the first time at once, they agree on one stored value.
 
 <a name="defining-features"></a>
 ## Defining features
 
-To define a feature, call `feature.Define` with the feature's name and its function, and keep the result in a package-level variable. New applications keep their features together in `features/features.go`. The function takes a context and the scope it decides for, usually your `*models.User`, and returns whether the feature is active. For example, if your `User` model has an `IsStaff` field, this feature enables a new API for staff and for one in a hundred other users:
+To define a feature, call `feature.Define` with the feature's name and its function, and keep the result in a package-level variable in a `features` package. The function takes a context and the scope it decides for, usually your `*models.User`, and returns whether the feature is active. For example, if your `User` model has an `IsStaff` field, this feature enables a new API for staff and for one in a hundred other users:
 
 ```go
 // features/features.go
@@ -107,7 +107,7 @@ The function runs once for each user, on the first check of the feature for that
 <a name="listing-your-features"></a>
 ### Listing your features
 
-Laravel needs to know every feature your application defines, so list each one in `Options.Features`. Laravel uses the list to check that no two features share a name, to [share](#sharing-features-with-pages) every feature with your pages, and to keep the listed features' values when you [purge](#purging-features) the features you removed. New applications keep the list in `features.All`, next to the features, and pass it to `Options.Features` in `bootstrap/app.go`:
+Laravel needs to know every feature your application defines, so list each one in `Options.Features`. Laravel uses the list to check that no two features share a name, to [share](#sharing-features-with-pages) every feature with your pages, and to keep the listed features' values when you [purge](#purging-features) the features you removed. Keep the list in `features.All`, next to your features, and pass it to `Options.Features` in `bootstrap/app.go`:
 
 ```go
 // features/features.go
@@ -204,7 +204,7 @@ Every check names a feature and a scope, which is the user, team, or other value
 <a name="users"></a>
 ### Users
 
-A feature checks a scope by calling its `FeatureScope` method, which returns the key that Laravel stores the scope's values under. New applications' `User` model already has one in `models/user.go`, built with `feature.KeyOf`:
+A feature checks a scope by calling its `FeatureScope` method, which returns the key that Laravel stores the scope's values under. Give your `User` model a `FeatureScope` method in `models/user.go`, built with `feature.KeyOf`:
 
 ```go
 // models/user.go

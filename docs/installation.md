@@ -75,7 +75,7 @@ Your application stores its users, queued jobs, and other data in a database, so
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-If your PostgreSQL server uses another user, password, or port, change this URL to match. To learn more about this setting, check out the database guide's section on [configuration](database.md#configuration). Then run your [migrations](migrations.md) from your application's directory to create the `users`, `sessions`, feature flag, and queue tables:
+If your PostgreSQL server uses another user, password, or port, change this URL to match. To learn more about this setting, check out the database guide's section on [configuration](database.md#configuration). Then run your [migrations](migrations.md) from your application's directory to create the `users`, `sessions`, and queue tables:
 
 ```shell
 laravel migrate
@@ -100,7 +100,7 @@ Laravel creates the SQLite file the first time your application connects. Your a
 <a name="running-the-application"></a>
 ### Running the application
 
-Next, start your application with `laravel dev`, which starts your application, a [queue worker](queues.md#running-the-worker), the [scheduler](scheduling.md#running-the-scheduler-locally), and Vite Plus all at once:
+Next, start your application with `laravel dev`, which starts your application, a [queue worker](queues.md#running-the-worker), and Vite Plus all at once:
 
 ```shell
 laravel dev
