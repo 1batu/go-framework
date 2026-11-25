@@ -60,33 +60,23 @@ func (s *dbSeedCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&s.database, "database", "", "Seed the connection with this `name`, instead of the default database")
 }
 
+// Run runs the seeder that the argument names, or every seeder.
 func (s *dbSeedCommand) Run(ctx context.Context, c *console.Console) error {
-	name := ""
-	if len(c.Args) > 0 {
-		name = c.Args[0]
-	}
-
-	return s.app.seed(ctx, c, s.database, name, s.force)
-}
-
-// seed runs the seeder called name, or every seeder when name is empty, on
-// the connection called database, or the default database when it's empty.
-func (a *App) seed(ctx context.Context, c *console.Console, database, name string, force bool) error {
-	target, err := a.migrationTarget(database)
+	target, err := s.app.migrationTarget(s.database)
 	if err != nil {
 		return err
 	}
-	seeders := a.seeders
-	if name != "" {
-		if seeders, err = a.seeder(name); err != nil {
+	seeders := s.app.seeders
+	if len(c.Args) > 0 {
+		if seeders, err = s.app.seeder(c.Args[0]); err != nil {
 			return err
 		}
 	}
-	if err := a.confirmInProduction(ctx, c, force); err != nil {
+	if err := s.app.confirmInProduction(ctx, c, s.force); err != nil {
 		return err
 	}
 
-	return a.runSeeders(ctx, c, target.conn, seeders)
+	return s.app.runSeeders(ctx, c, target.conn, seeders)
 }
 
 // Seed runs the seeders called names, in order, or every seeder when names

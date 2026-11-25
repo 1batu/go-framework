@@ -120,7 +120,7 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
 		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_eventtest_orders_table", Run: func(ctx context.Context) error {
-			return db.Schema(ctx).Create(ctx, "eventtest_orders", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "eventtest_orders", func(table *db.Blueprint) {
 				table.ID()
 				table.String("name")
 			})
@@ -251,7 +251,7 @@ func TestAnEventThatRunsAtDispatchRunsEveryListenerInTheTransaction(t *testing.T
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
 		Migrations: []db.Migration{{Name: "2026_11_24_000000_create_eventtest_reservations_table", Run: func(ctx context.Context) error {
-			return db.Schema(ctx).Create(ctx, "eventtest_reservations", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "eventtest_reservations", func(table *db.Blueprint) {
 				table.ID()
 				table.String("name")
 			})

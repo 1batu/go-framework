@@ -28,14 +28,14 @@ import (
 
 var migrations = []db.Migration{
 	{Name: "2026_11_10_120000_create_laraveltest_flights_table", Run: func(ctx context.Context) error {
-		return db.Schema(ctx).Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
+		return db.From(ctx).Schema().Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
 			table.ID()
 			table.String("name").Unique()
 			table.String("status").Nullable()
 		})
 	}},
 	{Name: "2026_11_18_120000_create_laraveltest_events_table", Run: func(ctx context.Context) error {
-		return db.Schema(ctx).Create(ctx, "laraveltest_events", func(table *db.Blueprint) {
+		return db.From(ctx).Schema().Create(ctx, "laraveltest_events", func(table *db.Blueprint) {
 			table.ID()
 			table.String("name")
 			table.Timestamps()
@@ -246,7 +246,7 @@ func TestRefreshDatabaseRebuildsACopyOfTheTestDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = db.Migrator{DB: stale, Migrations: []db.Migration{{Name: migrations[0].Name, Run: func(ctx context.Context) error {
-			return db.Schema(ctx).Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
 				table.ID()
 				table.String("name")
 			})

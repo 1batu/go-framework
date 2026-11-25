@@ -51,10 +51,7 @@ func (d *DB) Writer() *DB {
 	if len(d.readers) == 0 {
 		return d
 	}
-	writer := *d
-	writer.readers = nil
-
-	return &writer
+	return d.with(func(c *database) { c.readers = nil })
 }
 
 // TrackWrites returns a context in which a sticky connection remembers that

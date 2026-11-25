@@ -33,13 +33,11 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/laravel/go-framework/crypt"
@@ -210,6 +208,14 @@ func cmpOr[T comparable](value, fallback T) T {
 // transaction runs one query at a time, so concurrent queries on it wait for
 // each other, as [Concurrent] describes.
 type DB struct {
+	*database
+	// tx is the transaction or savepoint that d runs on, or nil for the
+	// pool.
+	tx *transaction
+}
+
+// A database is what a pool shares with every transaction on it.
+type database struct {
 	pool *sql.DB
 	// readers are the read replicas' pools, or none.
 	readers  []*sql.DB
@@ -221,31 +227,23 @@ type DB struct {
 	name     string
 	// precision is how finely the connection keeps times, and digits is
 	// how many fractional digits of seconds that is.
-	precision time.Duration
-	digits    int
-	err       error
-
-	tx                  *sql.Tx
-	depth               int
+	precision           time.Duration
+	digits              int
 	statementSavepoints bool
-	// level is the transaction's or savepoint's hold on the connection,
-	// and releaseParent lets go of the parent's level that a savepoint
-	// holds while it's open.
-	level         *level
-	releaseParent func()
+	encrypter           *crypt.Encrypter
+	morphs              []any
+	// err is the error that every query fails with, for a database that
+	// [Unavailable] returns.
+	err error
+}
 
-	// frame holds the work waiting for the transaction to commit. A
-	// transaction without one runs that work at once.
-	frame *frame
-	// ended is set once the transaction or savepoint commits or rolls
-	// back.
-	ended *atomic.Bool
-	// outside is the connection the outermost transaction began on, which
-	// Outside returns to. Nil for a pool, and for a transaction from
-	// AsCommitted, which code under test stays in.
-	outside   *DB
-	encrypter *crypt.Encrypter
-	morphs    []any
+// with returns a copy of d, on the same transaction, with the database
+// settings that set changes.
+func (d *DB) with(set func(c *database)) *DB {
+	c := *d.database
+	set(&c)
+
+	return &DB{database: &c, tx: d.tx}
 }
 
 // Open returns the database that cfg.URL names, using the driver among
@@ -275,7 +273,7 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				return nil, err
 			}
 
-			return &DB{
+			return &DB{database: &database{
 				pool:                pool,
 				readers:             readers,
 				sticky:              cfg.Sticky,
@@ -287,7 +285,7 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				precision:           cmpOr(cfg.TimePrecision, time.Microsecond),
 				digits:              digits,
 				statementSavepoints: cfg.StatementSavepoints && dialect == Postgres,
-			}, nil
+			}}, nil
 		}
 		schemes = append(schemes, driver.Schemes()...)
 	}
@@ -317,18 +315,8 @@ func redact(rawURL string) string {
 // Unavailable returns a DB whose every query fails with err. An application
 // without a database URL gets one, so a query explains what's missing.
 func Unavailable(err error) *DB {
-	return &DB{err: err}
+	return &DB{database: &database{err: err}}
 }
-
-// failing is a connector whose connections fail with its error, for a
-// *sql.Row that reports it.
-type failing struct{ err error }
-
-func (f failing) Connect(context.Context) (driver.Conn, error) { return nil, f.err }
-
-func (f failing) Driver() driver.Driver { return f }
-
-func (f failing) Open(string) (driver.Conn, error) { return nil, f.err }
 
 // Close closes the pool and its read replicas' pools. Closing a
 // transaction does nothing: commit it or roll it back.
@@ -342,6 +330,28 @@ func (d *DB) Close() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// WithEncrypter returns a copy of d that encrypts and decrypts
+// [crypt.Encrypted] values with encrypter. A query binds an Encrypted value
+// as its ciphertext, and decrypts a column it scans into an Encrypted field.
+// The application gives its connections its encrypter this way.
+func (d *DB) WithEncrypter(encrypter *crypt.Encrypter) *DB {
+	return d.with(func(c *database) { c.encrypter = encrypter })
+}
+
+// Morphs returns the models that the type columns of d's polymorphic
+// relationships may name, which [DB.WithMorphs] sets. The model package
+// reads them to find the model a type column names.
+func (d *DB) Morphs() []any {
+	return d.morphs
+}
+
+// WithMorphs returns a copy of d whose polymorphic relationships may refer
+// to models, such as models.Post{}. The application gives its databases
+// laravel.Options.Morphs this way.
+func (d *DB) WithMorphs(models ...any) *DB {
+	return d.with(func(c *database) { c.morphs = models })
 }
 
 // Dialect returns the SQL the database speaks.
@@ -483,7 +493,7 @@ func (d *DB) execHeld(ctx context.Context, release func(), query string, args ..
 // hold takes the transaction's level as kind, and fails as a query does when
 // the transaction has ended while it waited.
 func (d *DB) hold(ctx context.Context, kind holdKind) (func(), error) {
-	release, err := d.level.take(ctx, kind)
+	release, err := d.tx.level.take(ctx, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -495,16 +505,25 @@ func (d *DB) hold(ctx context.Context, kind holdKind) (func(), error) {
 	return release, nil
 }
 
-// QueryContext runs a query as written. In a transaction, the rows hold the
-// transaction's connection until they're closed, so close them before the
-// transaction's next query.
+// QueryContext runs a query as written. In a transaction, it reads every
+// row before it returns, as the transaction's connection runs one query at
+// a time, so stream a large result with [Cursor] instead.
 func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	rows, release, err := d.query(ctx, statementHold, query, args...)
-	if release != nil {
-		release()
+	if d.tx == nil {
+		rows, _, err := d.query(ctx, statementHold, query, args...)
+		return rows, err
 	}
 
-	return rows, err
+	rows, err := d.rows(ctx, statementHold, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	replayed, err := read(rows, false)
+	if err != nil {
+		return nil, err
+	}
+
+	return replayed.rows(ctx)
 }
 
 // query runs a query as written. In a transaction, it holds the level as
@@ -574,47 +593,42 @@ func (r *rows) Close() error {
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if d.tx != nil {
+		rows, err := d.rows(ctx, statementHold, query, args...)
+		if err != nil {
+			return replay{err: err}.row(ctx)
+		}
+		replayed, err := read(rows, true)
+		if err != nil {
+			return replay{err: err}.row(ctx)
+		}
+		return replayed.row(ctx)
+	}
+
 	args, err := d.bound(ctx, args)
 	if unusable := d.usable(); unusable != nil || err != nil {
-		return failed(ctx, cmp.Or(unusable, err))
+		return replay{err: cmp.Or(unusable, err)}.row(ctx)
 	}
 	start := time.Now()
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
 
-	if d.tx != nil {
-		release, err := d.hold(ctx, statementHold)
-		if err != nil {
-			return failed(ctx, err)
-		}
-		defer release()
-		d.guard(ctx)
-		return d.tx.QueryRowContext(ctx, query, args...)
-	}
-
 	return d.reader(ctx, query).QueryRowContext(ctx, query, args...)
 }
 
-// failed returns a row whose Scan returns err.
-func failed(ctx context.Context, err error) *sql.Row {
-	pool := sql.OpenDB(failing{err})
-	defer pool.Close()
-
-	return pool.QueryRowContext(ctx, "")
-}
-
-// PrepareContext prepares a statement as written.
+// PrepareContext prepares a statement as written. In a transaction, the
+// statement's queries take turns with the transaction's other work, as
+// [Concurrent] describes, and read every row before they return, as
+// [DB.QueryContext] does. The statement lasts until the transaction ends.
 func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
 	if d.tx != nil {
-		release, err := d.hold(ctx, statementHold)
+		pool, err := d.tx.statements.open(d)
 		if err != nil {
 			return nil, err
 		}
-		defer release()
-		d.guard(ctx)
-		return d.tx.PrepareContext(ctx, query)
+		return pool.PrepareContext(ctx, query)
 	}
 	d.wrote(ctx)
 

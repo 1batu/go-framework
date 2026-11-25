@@ -138,19 +138,18 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		tx := d.child(d.tx, d.depth+1, &frame{parent: d.frame})
-		tx.releaseParent = release
-		hold, err := tx.level.take(ctx, statementHold)
+		savepoint := d.child(transaction{Tx: d.tx.Tx, depth: d.tx.depth + 1, frame: &frame{parent: d.tx.frame}, releaseParent: release})
+		hold, err := savepoint.tx.level.take(ctx, statementHold)
 		if err != nil {
 			release()
 			return nil, err
 		}
-		if _, err := tx.execHeld(ctx, hold, "savepoint "+tx.savepoint()); err != nil {
+		if _, err := savepoint.execHeld(ctx, hold, "savepoint "+savepoint.savepoint()); err != nil {
 			release()
 			return nil, err
 		}
 
-		return tx, nil
+		return savepoint, nil
 	}
 
 	// A transaction runs on the writer, and may write.
@@ -160,18 +159,45 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 		return nil, d.finish(ctx, "begin", time.Now(), err)
 	}
 
-	return d.child(sqlTx, 1, &frame{}), nil
+	return d.child(transaction{Tx: sqlTx, depth: 1, frame: &frame{}}), nil
 }
 
-// child returns a transaction on sqlTx, begun from d, at depth: 1 for a
-// transaction and more for a savepoint.
-func (d *DB) child(sqlTx *sql.Tx, depth int, f *frame) *DB {
-	outside := d.outside
-	if outside == nil {
-		outside = d
+// A transaction is a transaction, or a savepoint that shares the *sql.Tx
+// of the transaction it's in.
+type transaction struct {
+	*sql.Tx
+	// depth is 1 for a transaction and more for a savepoint.
+	depth int
+	// level is the transaction's or savepoint's hold on the connection,
+	// and releaseParent lets go of the parent's level that a savepoint
+	// holds while it's open.
+	level         *level
+	releaseParent func()
+	// frame holds the work waiting for the transaction to commit. A
+	// transaction without one runs that work at once.
+	frame *frame
+	// ended is set once the transaction or savepoint commits or rolls
+	// back.
+	ended *atomic.Bool
+	// outside is the connection the outermost transaction began on, which
+	// Outside returns to. Nil for a transaction from AsCommitted, which
+	// code under test stays in.
+	outside *DB
+	// statements holds the statements that PrepareContext prepares.
+	statements *statements
+}
+
+// child returns the transaction or savepoint t, begun from d.
+func (d *DB) child(t transaction) *DB {
+	t.level = newLevel()
+	t.ended = new(atomic.Bool)
+	t.statements = new(statements)
+	t.outside = d
+	if d.tx != nil && d.tx.outside != nil {
+		t.outside = d.tx.outside
 	}
 
-	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, listener: d.listener, name: d.name, precision: d.precision, digits: d.digits, tx: sqlTx, depth: depth, statementSavepoints: d.statementSavepoints, level: newLevel(), frame: f, ended: new(atomic.Bool), outside: outside, encrypter: d.encrypter, morphs: d.morphs}
+	return &DB{database: d.database, tx: &t}
 }
 
 // ErrTransactionEnded is the error of a query on a transaction that has
@@ -185,7 +211,7 @@ func (d *DB) usable() error {
 	if d.err != nil {
 		return d.err
 	}
-	if d.ended != nil && d.ended.Load() {
+	if d.tx != nil && d.tx.ended.Load() {
 		return ErrTransactionEnded
 	}
 
@@ -209,7 +235,7 @@ func (d *DB) Commit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if d.depth > 1 {
+	if d.tx.depth > 1 {
 		_, err = d.execHeld(ctx, release, "release savepoint "+d.savepoint())
 	} else {
 		start := time.Now()
@@ -222,7 +248,7 @@ func (d *DB) Commit(ctx context.Context) error {
 		return err
 	}
 
-	return d.frame.commit()
+	return d.tx.frame.commit()
 }
 
 // Rollback rolls back a transaction from [DB.Begin], or the writes since a
@@ -231,12 +257,12 @@ func (d *DB) Rollback(ctx context.Context) error {
 	if d.tx == nil {
 		return errors.New("db: Rollback needs a transaction, but this DB is a connection pool")
 	}
-	if d.ended.Load() {
+	if d.tx.ended.Load() {
 		return nil
 	}
 
-	d.frame.rollBack()
-	if d.depth > 1 {
+	d.tx.frame.rollBack()
+	if d.tx.depth > 1 {
 		release, err := d.hold(ctx, statementHold)
 		if err != nil {
 			return err
@@ -259,14 +285,15 @@ func (d *DB) Rollback(ctx context.Context) error {
 // end ends the transaction or savepoint, and lets a savepoint's parent run
 // its other work again.
 func (d *DB) end() {
-	d.ended.Store(true)
-	if d.releaseParent != nil {
-		d.releaseParent()
+	d.tx.ended.Store(true)
+	d.tx.statements.close()
+	if d.tx.releaseParent != nil {
+		d.tx.releaseParent()
 	}
 }
 
 func (d *DB) savepoint() string {
-	return fmt.Sprintf("laravel_%d", d.depth)
+	return fmt.Sprintf("laravel_%d", d.tx.depth)
 }
 
 // guard sets the savepoint that keeps a statement's failure to that
@@ -309,10 +336,10 @@ func (d *DB) guard(ctx context.Context) {
 // AfterCommit fails in a transaction that has rolled back.
 func AfterCommit(ctx context.Context, fn func(ctx context.Context) error) error {
 	ctx, conn := Outside(ctx), inside(ctx)
-	if conn == nil {
+	if conn == nil || conn.tx == nil {
 		return fn(ctx)
 	}
-	now, err := conn.frame.hold(work{ctx: ctx, fn: fn})
+	now, err := conn.tx.frame.hold(work{ctx: ctx, fn: fn})
 	if err != nil || !now {
 		return err
 	}
@@ -328,11 +355,11 @@ func AfterCommit(ctx context.Context, fn func(ctx context.Context) error) error 
 // laraveltest.RefreshDatabase gives the application its test transaction
 // this way, and [Outside] leaves code in it.
 func (d *DB) AsCommitted() *DB {
-	committed := *d
+	committed := *d.tx
 	committed.frame = nil
 	committed.outside = nil
 
-	return &committed
+	return &DB{database: d.database, tx: &committed}
 }
 
 // An AfterCommitError is the error of a function that [AfterCommit]

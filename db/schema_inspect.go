@@ -216,8 +216,8 @@ func splitList(list string) []string {
 // HasIndex reports whether the table has an index with the name, or on the
 // columns in order:
 //
-//	db.Schema(ctx).HasIndex(ctx, "users", "users_email_unique")
-//	db.Schema(ctx).HasIndex(ctx, "users", "team_id", "created_at")
+//	conn.Schema().HasIndex(ctx, "users", "users_email_unique")
+//	conn.Schema().HasIndex(ctx, "users", "team_id", "created_at")
 func (s *SchemaBuilder) HasIndex(ctx context.Context, table string, nameOrColumns ...string) (bool, error) {
 	return s.hasIndex(ctx, table, nameOrColumns, false)
 }

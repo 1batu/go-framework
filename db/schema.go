@@ -7,10 +7,11 @@ import (
 )
 
 // A SchemaBuilder creates, changes, and drops tables, writing each
-// database's SQL from one description. [Schema] returns the one for ctx's
-// connection, which in a migration is the migration's transaction:
+// database's SQL from one description. [DB.Schema] returns a connection's,
+// and package schema runs its methods on the connection of a context,
+// which in a migration is the migration's transaction:
 //
-//	err := db.Schema(ctx).Create(ctx, "flights", func(table *db.Blueprint) {
+//	err := conn.Schema().Create(ctx, "flights", func(table *db.Blueprint) {
 //		table.ID()
 //		table.String("name")
 //		table.String("airline")
@@ -24,15 +25,9 @@ type SchemaBuilder struct {
 	db *DB
 }
 
-// Schema returns the schema builder for the connection that ctx's queries
-// run on: the open transaction, such as a migration's, or else the
-// application's database. It panics when ctx carries neither.
-func Schema(ctx context.Context) *SchemaBuilder {
-	return connection(ctx, "db.Schema").Schema()
-}
-
 // Schema returns the schema builder for the database, or for the
-// transaction d is, for code that holds a connection.
+// transaction d is, for code that holds a connection. Package schema runs
+// the builder's methods on the connection of a context.
 func (d *DB) Schema() *SchemaBuilder {
 	return &SchemaBuilder{db: d}
 }
@@ -57,7 +52,7 @@ func (s *SchemaBuilder) Create(ctx context.Context, table string, define func(ta
 // to the table, unless they end with [Column.Change], and the blueprint's
 // drop and rename methods change what the table has:
 //
-//	err := db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
+//	err := conn.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 //		table.Integer("votes").Default(0)
 //		table.RenameColumn("bio", "about")
 //		table.DropColumn("legacy_flags")

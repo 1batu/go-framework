@@ -15,7 +15,7 @@ import (
 
 func createTable(name string) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		return db.Schema(ctx).Create(ctx, name, func(table *db.Blueprint) {
+		return db.From(ctx).Schema().Create(ctx, name, func(table *db.Blueprint) {
 			table.ID()
 			table.String("name").Nullable()
 		})
@@ -32,7 +32,7 @@ func TestMigrateRunsPendingMigrationsInNameOrderAndRecordsTheirBatch(t *testing.
 			// runs second.
 			Migrations: []db.Migration{
 				{Name: "2026_11_10_120100_create_posts_table", Run: func(ctx context.Context) error {
-					return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+					return db.From(ctx).Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 						table.ID()
 						table.ForeignID("user_id").Constrained()
 					})
@@ -280,7 +280,7 @@ func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 				return err
 			}
 
-			return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+			return db.From(ctx).Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 				table.ID()
 				table.ForeignID("user_id").Constrained().CascadeOnDelete()
 			})
@@ -298,7 +298,7 @@ func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 	}
 
 	migrations = append(migrations, db.Migration{Name: "2026_11_10_130000_require_names", Run: func(ctx context.Context) error {
-		return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
+		return db.From(ctx).Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 			table.String("name").Length(100).Change()
 		})
 	}})

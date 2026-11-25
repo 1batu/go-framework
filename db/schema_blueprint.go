@@ -12,7 +12,7 @@ import (
 // foreign keys, and Alter's drop and rename methods change what the table
 // already has:
 //
-//	err := db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+//	err := conn.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 //		table.ID()
 //		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 //		table.String("title")

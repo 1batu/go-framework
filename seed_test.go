@@ -26,7 +26,7 @@ func insertUser(name string) func(ctx context.Context) error {
 }
 
 var userTable = db.Migration{Name: "2026_11_10_120000_create_users_table", Run: func(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
+	return db.From(ctx).Schema().Create(ctx, "users", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name").Unique()
 	})
@@ -95,7 +95,7 @@ func TestMigrateSeederRunsOneSeederAfterMigrating(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no seeder named `guests`") {
 		t.Errorf("migrate --seeder guests failed with %v, want the missing seeder", err)
 	}
-	if has, err := db.Schema(app.Context(t.Context())).HasTable(t.Context(), "users"); err != nil || has {
+	if has, err := db.From(app.Context(t.Context())).Schema().HasTable(t.Context(), "users"); err != nil || has {
 		t.Errorf("a misspelled seeder migrated anyway: users exists = %t (%v)", has, err)
 	}
 
