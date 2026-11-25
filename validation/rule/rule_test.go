@@ -724,3 +724,34 @@ func TestNestedStructsCheckTheirFieldsWithTheirOwnRules(t *testing.T) {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }
+
+func TestConditionalRulesMatchBooleansAndNumbersAsFormsSendThem(t *testing.T) {
+	got := validateAs(t, nil, validation.Rules{
+		"checked":   {rule.RequiredIf("checked_box", true)},
+		"one":       {rule.RequiredIf("one_box", true)},
+		"json":      {rule.RequiredIf("json_box", true)},
+		"unchecked": {rule.RequiredIf("unchecked_box", true)},
+		"off":       {rule.ProhibitedIf("off_box", false)},
+		"count":     {rule.RequiredIf("count_text", 2)},
+		"text":      {rule.RequiredIf("text_box", "true")},
+	}, map[string]any{
+		"checked_box":   "on",
+		"one_box":       "1",
+		"json_box":      true,
+		"unchecked_box": "off",
+		"off_box":       "0",
+		"off":           "set",
+		"count_text":    "2",
+		"text_box":      "on",
+	})
+	want := map[string][]string{
+		"checked": {"The checked field is required when checked box is on."},
+		"one":     {"The one field is required when one box is 1."},
+		"json":    {"The json field is required when json box is true."},
+		"off":     {"The off field is prohibited when off box is 0."},
+		"count":   {"The count field is required when count text is 2."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}

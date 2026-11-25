@@ -929,6 +929,23 @@ For example, this form requires an address only when the customer chooses shippi
 
 Laravel also has `Present` and `Missing` forms of these rules: `PresentIf`, `PresentUnless`, `PresentWith`, `PresentWithAll`, `MissingIf`, `MissingUnless`, `MissingWith`, and `MissingWithAll`. They check whether the request sent the field at all, rather than whether the field is empty.
 
+The text a rule compares with must match exactly, so `RequiredIf("country", "US")` doesn't apply when the request sends `"us"`.
+
+Booleans and numbers are more forgiving. HTML forms send every value as text, so a checked checkbox arrives as `"on"` rather than `true`. Laravel accounts for this, so `rule.RequiredIf("gift", true)` applies whether a JSON client sends `true` or a form sends `"on"` or `"1"`. A number matches the text a form sends for it too, so `rule.RequiredIf("guests", 2)` matches both `2` and `"2"`. For example, this form asks for a gift message only when the customer ticks the gift box:
+
+```go
+type StoreOrder struct {
+	Gift        bool   `json:"gift"`
+	GiftMessage string `json:"gift_message"`
+}
+
+func (StoreOrder) Rules() validation.Rules {
+	return validation.Rules{
+		"gift_message": {rule.RequiredIf("gift", true), rule.Max(500)},
+	}
+}
+```
+
 For a condition these rules don't cover, add the rule with an `if` in your `Rules` method. To learn more, check out [Rules from the request](#rules-from-the-request).
 
 <a name="nested-objects-and-lists"></a>

@@ -355,16 +355,16 @@ func TestCatalogMatchesClassic(t *testing.T) {
 			r = rule.NotIn(f.texts("args")...)
 		default:
 			conditional := map[string]func(string, ...string) validation.Rule{
-				"accepted_if":       rule.AcceptedIf,
-				"declined_if":       rule.DeclinedIf,
-				"present_if":        rule.PresentIf,
-				"present_unless":    rule.PresentUnless,
-				"missing_if":        rule.MissingIf,
-				"missing_unless":    rule.MissingUnless,
-				"required_if":       rule.RequiredIf,
-				"required_unless":   rule.RequiredUnless,
-				"prohibited_if":     rule.ProhibitedIf,
-				"prohibited_unless": rule.ProhibitedUnless,
+				"accepted_if":       rule.AcceptedIf[string],
+				"declined_if":       rule.DeclinedIf[string],
+				"present_if":        rule.PresentIf[string],
+				"present_unless":    rule.PresentUnless[string],
+				"missing_if":        rule.MissingIf[string],
+				"missing_unless":    rule.MissingUnless[string],
+				"required_if":       rule.RequiredIf[string],
+				"required_unless":   rule.RequiredUnless[string],
+				"prohibited_if":     rule.ProhibitedIf[string],
+				"prohibited_unless": rule.ProhibitedUnless[string],
 			}[f.text("rule")]
 			if conditional == nil {
 				panic("unknown fixture rule " + f.text("rule"))
