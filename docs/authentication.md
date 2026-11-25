@@ -626,7 +626,7 @@ func Me(r *web.Request) *web.Response {
 }
 ```
 
-A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, and `UpdatePassword` fail on those routes.
+A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, and `UpdatePassword` fail on those routes. [Password resets](passwords.md) and [email verification](verification.md) work there, and find users with `auth.ModelUsers`, since the `Users` you give `auth.Session` belong to the web group.
 
 <a name="testing"></a>
 ## Testing

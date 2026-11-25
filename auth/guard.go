@@ -71,11 +71,9 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 		users = ModelUsers[U]{Username: username}
 	}
 	g := &guard[U]{
-		users:    users,
+		accounts: accounts[U]{users: users, signer: encrypter.Keys(), hasher: hash.From(r)},
 		username: username,
-		hasher:   hash.From(r),
 		session:  r.Session(),
-		signer:   encrypter.Keys(),
 	}
 	if sent, err := r.Cookie(rememberCookie); err == nil {
 		var remembered remembered
@@ -103,6 +101,32 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	return res
 }
 
+// accounts finds and updates users of type U, and signs and hashes for
+// them.
+type accounts[U any] struct {
+	users Users[U]
+	// signer signs password fingerprints and reset tokens.
+	signer signer
+	hasher hash.Hasher
+}
+
+// accountsOf returns the accounts that password resets and email
+// verification use: those of the request's auth.Session, or else
+// ModelUsers with the application's keys and hasher, as an auth.Session
+// without Users has, on routes that auth.Via authenticates or that have no
+// authentication.
+func accountsOf[U any](r *web.Request) (accounts[U], error) {
+	if g, ok := authguard.Find(r).(*guard[U]); ok && g.session != nil {
+		return g.accounts, nil
+	}
+	encrypter, err := crypt.From(r)
+	if err != nil {
+		return accounts[U]{}, err
+	}
+
+	return accounts[U]{users: ModelUsers[U]{}, signer: encrypter.Keys(), hasher: hash.From(r)}, nil
+}
+
 // remembered is the remember cookie's value.
 type remembered struct {
 	ID          string `json:"id"`
@@ -112,14 +136,12 @@ type remembered struct {
 
 // guard is one request's authentication for users of type U.
 type guard[U any] struct {
-	users    Users[U]
+	// accounts is the zero value on a guard that auth.Via or WithUser made.
+	accounts[U]
 	username string
-	hasher   hash.Hasher
 	// session is nil when a request guard authenticated the user on a
 	// route without a session.
 	session *session.Session
-	// signer signs password fingerprints and reset tokens.
-	signer signer
 	// sent is the remember cookie the browser sent, or nil.
 	sent *remembered
 	// acting reports whether WithUser logged the user in, rather than the
