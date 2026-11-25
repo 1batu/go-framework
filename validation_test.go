@@ -252,6 +252,42 @@ func TestNestedStructsAreValidatedWithTheirOwnRules(t *testing.T) {
 	client.PostJSON("/api/bind", map[string]any{}).AssertNoContent()
 }
 
+// updateAddresses has no rules of its own: they all live on the address.
+type updateAddresses struct {
+	Shipping checkoutAddress `json:"shipping"`
+}
+
+func TestAFormWithoutRulesOfItsOwnChecksItsNestedStructs(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+		route.Post("/addresses", func(r *web.Request) *web.Response {
+			var form updateAddresses
+			if err := r.Validate(&form); err != nil {
+				return web.Fail(err)
+			}
+			return web.NoContent()
+		})
+		route.Post("/bind", func(r *web.Request) *web.Response {
+			var form updateAddresses
+			if err := r.Bind(&form); err != nil {
+				return web.Fail(err)
+			}
+			return web.NoContent()
+		})
+	}}})
+
+	client.PostJSON("/api/addresses", map[string]any{"shipping": map[string]any{"country": "US"}}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors", map[string]any{
+			"shipping.city":  []string{"The shipping.city field is required."},
+			"shipping.state": []string{"The shipping.state field is required when shipping.country is US."},
+		})
+
+	client.PostJSON("/api/bind", map[string]any{"shipping": map[string]any{"country": "US"}}).AssertNoContent()
+	client.PostJSON("/api/bind", map[string]any{"shipping": "Toronto"}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors", map[string]any{"shipping": []string{"The shipping field must be an array."}})
+}
+
 func TestAHandlerMayCollectErrorsAsItGoes(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Post("/orders", func(r *web.Request) *web.Response {
