@@ -13,7 +13,7 @@
 
 The `hash` package hashes your users' passwords with bcrypt. Bcrypt is a great choice for passwords because you can tune how long a hash takes, and raise it as hardware gets faster. Slow is good when hashing passwords: the longer each guess takes, the longer an attacker needs to crack a stolen hash.
 
-In most applications, you won't call the `hash` package often. [Authentication](authentication.md) checks passwords when users log in, and hashes them when users change them. You'll hash a password yourself when you create a user, such as in a sign-up handler or a seeder.
+In most applications, you won't need to call the `hash` package often. [Authentication](authentication.md) checks password hashes when users log in, upgrades them automatically, and hashes new passwords when users change them. Call `hash.Make` yourself when you create a user, such as in a sign-up handler or a seeder.
 
 <a name="configuration"></a>
 ## Configuration
@@ -24,7 +24,7 @@ By default, Laravel hashes passwords with 12 rounds of bcrypt, which is fine for
 BCRYPT_ROUNDS=12
 ```
 
-Tests that use [`laraveltest.New`](testing.md), as the tests in new applications do, hash with 4 rounds so they stay fast.
+Tests that use [`laraveltest.New`](testing.md#configuring-your-tests), as the tests in new applications do, automatically hash with 4 rounds to stay fast.
 
 <a name="basic-usage"></a>
 ## Basic usage
@@ -93,13 +93,20 @@ Bcrypt uses only the first 72 bytes of a password, so `Make` refuses a longer on
 <a name="storing-hashes"></a>
 ### Storing hashes
 
-Store the hash in a `string` field of your user model, and tag the field `json:"-"`. The `User` model in new applications already does:
+Store a hash in a `string` field of your user model, and tag the field `json:"-"`. The `User` model in new applications, in `models/user.go`, already does. Here it is with its other fields left out:
 
 ```go
-Password string `json:"-"`
+package models
+
+type User struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"-"`
+}
 ```
 
-The `json:"-"` tag keeps the hash out of every page and JSON response that includes the user, so keep it.
+The `json:"-"` tag keeps the hash out of every Inertia page and JSON response that includes the user. Without it, those responses would send the user's password hash to the browser, so keep the tag on any field that holds a hash.
 
 <a name="verifying-that-a-password-matches-a-hash"></a>
 ### Verifying that a password matches a hash
