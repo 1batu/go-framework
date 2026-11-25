@@ -168,25 +168,13 @@ func Width(text string) int {
 	return utf8.RuneCountInString(StripEscapes(text))
 }
 
-// A Column is one column of a table: its header, and the tone of its
-// cells.
-type Column struct {
-	Header string
-	Tone   Tone
-}
-
-// Default is the tone of cells in the terminal's default foreground.
-const Default Tone = -1
-
 // Table returns rows as aligned columns two spaces apart, under muted
 // headers, each line ending in a newline. Each row has a cell for each
 // column. A cell may be painted already, and lines up by the text it shows.
-func Table(columns []Column, rows [][]string, colors Colors) string {
-	headers := make([]string, len(columns))
-	widths := make([]int, len(columns))
-	for i, column := range columns {
-		headers[i] = column.Header
-		widths[i] = Width(column.Header)
+func Table(headers []string, rows [][]string, colors Colors) string {
+	widths := make([]int, len(headers))
+	for i, header := range headers {
+		widths[i] = Width(header)
 	}
 	for _, row := range rows {
 		for i, cell := range row {
@@ -195,23 +183,26 @@ func Table(columns []Column, rows [][]string, colors Colors) string {
 	}
 
 	var b strings.Builder
-	write := func(cells []string, tone func(column int) Tone) {
+	write := func(cells []string) {
 		var line strings.Builder
 		for i, cell := range cells {
 			if i > 0 {
 				line.WriteString(strings.Repeat(" ", widths[i-1]-Width(cells[i-1])+2))
-			}
-			if t := tone(i); t != Default && cell != "" {
-				cell = t.Paint(cell, colors)
 			}
 			line.WriteString(cell)
 		}
 		b.WriteString(strings.TrimRight(line.String(), " ") + "\n")
 	}
 
-	write(headers, func(int) Tone { return Muted })
+	painted := make([]string, len(headers))
+	for i, header := range headers {
+		if header != "" {
+			painted[i] = Muted.Paint(header, colors)
+		}
+	}
+	write(painted)
 	for _, row := range rows {
-		write(row, func(column int) Tone { return columns[column].Tone })
+		write(row)
 	}
 
 	return b.String()

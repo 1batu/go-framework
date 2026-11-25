@@ -10,7 +10,6 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"io"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -25,7 +24,6 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/str"
 )
 
@@ -280,33 +278,27 @@ func (a *App) migrationStatus(ctx context.Context, c *console.Console, database 
 		}
 	}
 
-	colors := terminal.Detect(c.Stdout())
 	rows := make([][]string, len(statuses))
 	for i, status := range statuses {
-		batch, label, tone := "", "Ran", terminal.Success
+		batch, label, tone := "", "Ran", console.Success
 		switch {
 		case status.Batch > 0 && !status.Registered:
-			label, tone = "Ran, not registered", terminal.Warning
+			label, tone = "Ran, not registered", console.Warning
 		case status.Batch == 0 && status.Name < latest:
-			label, tone = "Pending, out of order", terminal.Warning
+			label, tone = "Pending, out of order", console.Warning
 		case status.Batch == 0:
-			label, tone = "Pending", terminal.Warning
+			label, tone = "Pending", console.Warning
 		}
 		if status.Batch > 0 {
 			batch = strconv.Itoa(status.Batch)
 		}
-		// The status is the last column, so its colors don't move the
-		// columns before it.
-		rows[i] = []string{status.Name, batch, tone.Paint(label, colors)}
+		rows[i] = []string{status.Name, batch, c.Paint(tone, label)}
 	}
 
 	if len(rows) == 0 {
 		c.Info("No migrations found.")
 	} else {
-		columns := []terminal.Column{{Header: "Migration", Tone: terminal.Default}, {Header: "Batch", Tone: terminal.Default}, {Header: "Status", Tone: terminal.Default}}
-		if _, err := io.WriteString(c.Stdout(), terminal.Table(columns, rows, colors)); err != nil {
-			return err
-		}
+		c.Table([]string{"Migration", "Batch", "Status"}, rows)
 	}
 
 	for _, name := range a.unlistedMigrations() {

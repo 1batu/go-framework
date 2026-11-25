@@ -165,12 +165,7 @@ func (c *Console) Linef(format string, args ...any) { c.Line(fmt.Sprintf(format,
 //		{"1025", c.Paint(console.Warning, "Overdue")},
 //	})
 func (c *Console) Table(headers []string, rows [][]string) {
-	columns := make([]terminal.Column, len(headers))
-	for i, header := range headers {
-		columns[i] = terminal.Column{Header: header, Tone: terminal.Default}
-	}
-
-	c.above(func() { io.WriteString(c.Stdout(), terminal.Table(columns, rows, c.colors.stdout)) })
+	c.above(func() { io.WriteString(c.Stdout(), terminal.Table(headers, rows, c.colors.stdout)) })
 }
 
 // A Tone is a role in a command's output, with one color that Laravel's
