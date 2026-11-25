@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -175,9 +176,37 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 		files[key] = append(files[key], file)
 	}
 
-	r.state.input.files = files
+	r.state.input.files = listed(files)
 
 	return nest(values), nil
+}
+
+// listed returns files with the uploads at indexed keys, such as
+// attachments.0 and attachments.1, moved into their list, attachments, in
+// index order, as nest does for text. Inertia sends a list of files this way
+// by default. Keys that aren't exactly 0 to n-1 stay as they are.
+func listed(files map[string][]*Upload) map[string][]*Upload {
+	counts := map[string]int{}
+	for key := range files {
+		dot := strings.LastIndexByte(key, '.')
+		if i, err := strconv.Atoi(key[dot+1:]); dot > 0 && err == nil && strconv.Itoa(i) == key[dot+1:] {
+			counts[key[:dot]]++
+		}
+	}
+	for list, count := range counts {
+		keys := make([]string, count)
+		for i := range keys {
+			keys[i] = list + "." + strconv.Itoa(i)
+		}
+		if !slices.ContainsFunc(keys, func(key string) bool { return files[key] == nil }) {
+			for _, key := range keys {
+				files[list] = append(files[list], files[key]...)
+				delete(files, key)
+			}
+		}
+	}
+
+	return files
 }
 
 func isFileInput(part *multipart.Part) bool {
