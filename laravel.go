@@ -263,6 +263,10 @@ type Routes struct {
 	// APIPrefix is the path the API routes are under, such as /api/v1.
 	// Empty means /api.
 	APIPrefix string
+	// Bare registers routes that run neither the web nor the API
+	// middleware, such as webhooks that need no session, under no prefix.
+	// It receives the configuration as Web does.
+	Bare func(route *routing.Router, cfg *config.Config)
 	// Health is the path of the health check, such as /up. It answers GET
 	// requests with a 200 before any middleware runs, on any host, and logs
 	// them at the debug level. A GET route at the same path could never run,
@@ -391,6 +395,9 @@ func New(options Options) (*App, error) {
 		// errors of matched API routes are. A fallback of the app's own
 		// comes first.
 		api.Fallback(notFound)
+	}
+	if options.Routes.Bare != nil {
+		options.Routes.Bare(router, cfg)
 	}
 
 	channelRoutes := slices.Clone(packages.channels)

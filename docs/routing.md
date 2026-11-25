@@ -110,6 +110,37 @@ Routes: laravel.Routes{
 
 By default, the [CORS](#cors) middleware only answers other origins on paths under `/api`. If your prefix starts somewhere else, such as `/v1`, add its paths to the CORS middleware's `Paths` too.
 
+Some routes belong in neither file. For example, a payment provider's webhooks don't come from a browser, so they need no session or CSRF check, and the provider expects them at a path you choose, such as `/webhooks/stripe`, rather than under `/api`. Register these routes in a function of their own, and pass it to Laravel as `Bare`. Its routes run no middleware group and get no prefix, so you choose their middleware yourself:
+
+```go
+// bootstrap/app.go
+Routes: laravel.Routes{
+	Web:    routes.Web,
+	API:    routes.API,
+	Bare:   routes.Webhooks,
+	Health: "/up",
+},
+```
+
+```go
+// routes/webhooks.go
+package routes
+
+import (
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/webhooks"
+	"app/stripe"
+)
+
+func Webhooks(route *routing.Router, cfg *config.Config) {
+	route.Middleware(stripe.VerifySignature{}).Post("/webhooks/stripe", webhooks.Stripe)
+}
+```
+
+[Global middleware](middleware.md#global-middleware) still runs on these routes, as it does on every request.
+
 Each route function receives your application's [configuration](configuration.md), so you may register some routes only in some environments. For example, a page that previews your emails is useful while you work on them, but it shouldn't exist in production:
 
 ```go
