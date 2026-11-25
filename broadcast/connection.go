@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/internal/delivery"
 )
 
 // Reverb publishes to a [Reverb] server, or another server that speaks the
@@ -147,7 +149,7 @@ func (e *RejectedError) Unwrap() error {
 // other than 408, 409, and 429. A queued broadcast fails without another
 // try.
 func (e *RejectedError) Permanent() bool {
-	return e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 409 && e.Status != 429
+	return delivery.PermanentStatus(e.Status)
 }
 
 // signedQuery returns the query string that authenticates a request to

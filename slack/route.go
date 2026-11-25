@@ -11,6 +11,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/internal/delivery"
 	"github.com/laravel/go-framework/notification"
 )
 
@@ -162,8 +163,8 @@ func (e *RejectedError) Unwrap() error {
 
 // Permanent reports whether posting again can't succeed, so a queued
 // notification fails without another try: any error code other than a
-// rate limit or an outage at Slack, and a 4xx status other than 408 and
-// 429.
+// rate limit or an outage at Slack, and a 4xx status other than 408, 409,
+// and 429.
 func (e *RejectedError) Permanent() bool {
 	if e.Code != "" {
 		switch e.Code {
@@ -174,5 +175,5 @@ func (e *RejectedError) Permanent() bool {
 		return true
 	}
 
-	return e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 429
+	return delivery.PermanentStatus(e.Status)
 }

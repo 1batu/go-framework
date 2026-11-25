@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/laravel/go-framework/internal/delivery"
 )
 
 // A Message is a text message as a sender receives it: checked, with its
@@ -90,5 +92,5 @@ func (e *RejectedError) Permanent() bool {
 		return !e.InProgress
 	}
 
-	return e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 429
+	return delivery.PermanentStatus(e.Status)
 }
