@@ -530,7 +530,7 @@ var conformance = []conformanceRow{
 		setup: onRoute("/json", func(r *web.Request) *web.Response { return web.JSON(map[string]float64{markerJSON: math.Inf(1)}) }),
 		run:   getting("/json"),
 		span:  "GET /json", kind: trace.SpanKindServer,
-		failed: true, errorType: "encode", description: "JSON encode failed",
+		failed: true, errorType: "json", description: "JSON error",
 	},
 	{
 		name:  "a job that can't be read back",
@@ -552,7 +552,7 @@ var conformance = []conformanceRow{
 			client.Command("queue:work redis --stop-when-empty").AssertSuccessful()
 		},
 		span: "reports.count", kind: trace.SpanKindConsumer,
-		failed: true, errorType: "decode", description: "JSON decode failed",
+		failed: true, errorType: "json", description: "JSON error",
 	},
 	{
 		name:   "a command that exits with a status",
