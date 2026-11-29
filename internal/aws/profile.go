@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.laravel.com/internal/telemetry"
 )
 
 // profiles are the shared config and credentials files' profiles and SSO
@@ -324,7 +326,7 @@ func (e environment) refreshSSOToken(ctx context.Context, region, clientID, clie
 	}
 	body, err := json.Marshal(map[string]string{"clientId": clientID, "clientSecret": clientSecret, "grantType": "refresh_token", "refreshToken": refreshToken})
 	if err != nil {
-		return ssoRefresh{}, err
+		return ssoRefresh{}, telemetry.Encoding(err)
 	}
 	endpoint := strings.TrimRight(cmp.Or(e.getenv("AWS_ENDPOINT_URL_SSO_OIDC"), "https://oidc."+region+".amazonaws.com"), "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/token", bytes.NewReader(body))

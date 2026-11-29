@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"reflect"
+
+	"go.laravel.com/internal/telemetry"
 )
 
 // JSON wraps a Go value stored in a JSON database column, such as a slice,
@@ -38,7 +40,7 @@ func NewJSON[T any](v T) JSON[T] {
 func (j JSON[T]) Value() (driver.Value, error) {
 	data, err := json.Marshal(j.V)
 	if err != nil {
-		return nil, fmt.Errorf("db: the %s doesn't encode as JSON: %w", reflect.TypeFor[T](), err)
+		return nil, fmt.Errorf("db: the %s doesn't encode as JSON: %w", reflect.TypeFor[T](), telemetry.Encoding(err))
 	}
 
 	return string(data), nil

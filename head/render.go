@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"go.laravel.com/internal/reason"
+	"go.laravel.com/internal/telemetry"
 )
 
 // Page describes the application and request URL context used when rendering
@@ -295,7 +296,7 @@ func jsonLD(schema Schema) ([]byte, error) {
 
 	encoded, err := json.Marshal(schema)
 	if err != nil {
-		return nil, fmt.Errorf("head: the %s schema can't encode as JSON: %w", kind, err)
+		return nil, fmt.Errorf("head: the %s schema can't encode as JSON: %w", kind, telemetry.Encoding(err))
 	}
 	var properties map[string]jsontext.Value
 	if err := json.Unmarshal(encoded, &properties); err != nil || properties == nil {
@@ -317,7 +318,7 @@ func jsonLD(schema Schema) ([]byte, error) {
 	properties["@type"], _ = json.Marshal(kind)
 	out, err := json.Marshal(properties, json.Deterministic(true), jsontext.EscapeForHTML(true))
 	if err != nil {
-		return nil, err
+		return nil, telemetry.Encoding(err)
 	}
 
 	return bytes.TrimSpace(out), nil

@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/console"
 	"go.laravel.com/internal/scope"
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/internal/terminal"
 	"go.laravel.com/workflow"
 )
@@ -157,7 +158,7 @@ func (l *workflowListCommand) Run(ctx context.Context, c *console.Console) error
 		}
 		encoded, err := json.Marshal(listed)
 		if err != nil {
-			return err
+			return telemetry.Encoding(err)
 		}
 		c.Line(string(encoded))
 
@@ -227,7 +228,7 @@ func (s *workflowShowCommand) Run(ctx context.Context, c *console.Console) error
 	if s.asJSON {
 		encoded, err := json.Marshal(workflow.NewRunInfo(run, entries))
 		if err != nil {
-			return err
+			return telemetry.Encoding(err)
 		}
 		c.Line(string(encoded))
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/str"
 )
 
@@ -363,14 +364,17 @@ func defaultName(typ reflect.Type) string {
 func (d *definition) marshal(job any) ([]byte, error) {
 	v := reflect.Indirect(reflect.ValueOf(job))
 	if d.models == nil || !v.IsValid() {
-		return json.Marshal(job)
+		data, err := json.Marshal(job)
+		return data, telemetry.Encoding(err)
 	}
 	stored, err := d.models.store(d.name, v)
 	if err != nil {
 		return nil, err
 	}
 
-	return json.Marshal(stored.Interface())
+	data, err := json.Marshal(stored.Interface())
+
+	return data, telemetry.Encoding(err)
 }
 
 // read decodes a job of the definition's type, as the value its type

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.laravel.com/internal/telemetry"
 )
 
 // Stream returns a [*Response] whose body is written incrementally after the
@@ -70,7 +72,7 @@ func (s JSONStream[T]) Response() *Response {
 	if s.Key != "" {
 		key, err := json.Marshal(s.Key)
 		if err != nil {
-			return Fail(fmt.Errorf("web: encoding a JSON stream's key: %w", err))
+			return Fail(fmt.Errorf("web: encoding a JSON stream's key: %w", telemetry.Encoding(err)))
 		}
 		open, end = "{"+string(key)+":[", "]}"
 	}
@@ -86,7 +88,7 @@ func (s JSONStream[T]) Response() *Response {
 			}
 			encoded, err := json.Marshal(item)
 			if err != nil {
-				return fmt.Errorf("web: encoding a JSON stream's item: %w", err)
+				return fmt.Errorf("web: encoding a JSON stream's item: %w", telemetry.Encoding(err))
 			}
 			if _, err := fmt.Fprintf(w, "%s%s", separator, encoded); err != nil {
 				return err
@@ -374,7 +376,7 @@ func (e Event) encode(r *Request) (string, error) {
 	default:
 		encoded, err := json.Marshal(value)
 		if err != nil {
-			return "", fmt.Errorf("web: encoding an event's data: %w", err)
+			return "", fmt.Errorf("web: encoding an event's data: %w", telemetry.Encoding(err))
 		}
 		data = string(encoded)
 	}

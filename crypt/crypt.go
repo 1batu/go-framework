@@ -45,6 +45,7 @@ import (
 	"strings"
 
 	"go.laravel.com/internal/scope"
+	"go.laravel.com/internal/telemetry"
 )
 
 // Cipher identifies the AES encryption algorithm used by an [Encrypter]. The
@@ -233,7 +234,7 @@ func (e *Encrypter) DecryptString(payload string) (string, error) {
 func (e *Encrypter) Encrypt(value any) (string, error) {
 	plaintext, err := json.Marshal(value)
 	if err != nil {
-		return "", fmt.Errorf("crypt: couldn't serialize the data for encryption: %w", err)
+		return "", fmt.Errorf("crypt: couldn't serialize the data for encryption: %w", telemetry.Encoding(err))
 	}
 
 	return e.encrypt(plaintext)
@@ -368,7 +369,7 @@ func (e *Encrypter) encrypt(plaintext []byte) (string, error) {
 
 	encoded, err := json.Marshal(p)
 	if err != nil {
-		return "", err
+		return "", telemetry.Encoding(err)
 	}
 
 	return base64.StdEncoding.EncodeToString(encoded), nil

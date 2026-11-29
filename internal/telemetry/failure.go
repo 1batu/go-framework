@@ -60,8 +60,8 @@ func summarize(err error) (string, string, bool) {
 			prefix := redisPrefix(err.Error())
 			return prefix, "redis error " + prefix, true
 		}
-		if errorType, ok := jsonDirection(err); ok {
-			return errorType, "JSON " + errorType + " failed", true
+		if isJSON(err) {
+			return "decode", "JSON decode failed", true
 		}
 		switch wrapper := err.(type) {
 		case interface{ Unwrap() []error }:
@@ -81,30 +81,38 @@ func summarize(err error) (string, string, bool) {
 	return "", "", false
 }
 
-// jsonDirection reports whether err is an encoding/json error, which quotes
-// the input it couldn't handle and names the object members that lead to it,
-// and whether it's an "encode" or a "decode" error.
-func jsonDirection(err error) (string, bool) {
+// isJSON reports whether err is an encoding/json error, which quotes the
+// input it couldn't handle and names the object members that lead to it. A
+// span describes it as a decode failure unless an [Encoding] error wraps it.
+func isJSON(err error) bool {
 	switch err.(type) {
-	case *json.SemanticError:
-		// A SemanticError keeps its direction unexported, and its message
-		// says it after a modal verb that Go varies: "json: cannot marshal"
-		// or "json: unable to unmarshal".
-		words := strings.Fields(err.Error())
-		for _, word := range words[:min(4, len(words))] {
-			if word == "marshal" {
-				return "encode", true
-			}
-		}
-		return "decode", true
-	case *jsonv1.UnsupportedTypeError, *jsonv1.UnsupportedValueError, *jsonv1.MarshalerError:
-		return "encode", true
-	case *jsontext.SyntacticError, *jsonv1.SyntaxError, *jsonv1.UnmarshalTypeError, *jsonv1.InvalidUnmarshalError:
-		return "decode", true
+	case *json.SemanticError, *jsontext.SyntacticError, *jsonv1.SyntaxError, *jsonv1.UnmarshalTypeError,
+		*jsonv1.InvalidUnmarshalError, *jsonv1.UnsupportedTypeError, *jsonv1.UnsupportedValueError, *jsonv1.MarshalerError:
+		return true
 	}
 
-	return "", false
+	return false
 }
+
+// Encoding returns err, which encoding a value as JSON returned, marked so a
+// span describes it as an encode failure instead of a decode failure. Its
+// message and chain are err's. Encoding returns nil when err is nil.
+func Encoding(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return encodingError{err}
+}
+
+type encodingError struct{ err error }
+
+func (e encodingError) Error() string { return e.err.Error() }
+
+func (e encodingError) Unwrap() error { return e.err }
+
+// TraceSummary describes the encode failure.
+func (encodingError) TraceSummary() (string, string) { return "encode", "JSON encode failed" }
 
 // redisPrefix returns the error code that starts a Redis error reply, such
 // as WRONGTYPE, or _OTHER for a reply without one.

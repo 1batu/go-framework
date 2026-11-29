@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+
+	"go.laravel.com/internal/telemetry"
 )
 
 // inactive is how the store keeps an inactive value, as Laravel's other
@@ -182,6 +184,7 @@ func (flag *Flag[S, V]) setAny(ctx context.Context, f *Features, scope any, valu
 		typed = value
 	default:
 		raw, err := json.Marshal(value)
+		err = telemetry.Encoding(err)
 		if err == nil {
 			err = json.Unmarshal(raw, &typed)
 		}
@@ -227,7 +230,7 @@ func encode[V any](name string, value V) ([]byte, error) {
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
-		return nil, fmt.Errorf("feature: encoding the value of %s: %w", name, err)
+		return nil, fmt.Errorf("feature: encoding the value of %s: %w", name, telemetry.Encoding(err))
 	}
 	if bytes.Equal(raw, inactive) {
 		return nil, errors.New("feature: the value of " + name + " encodes as false, which the store keeps as inactive")

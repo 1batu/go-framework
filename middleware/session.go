@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
 	"go.laravel.com/internal/scope"
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/session"
 	"go.laravel.com/str"
 	"go.laravel.com/web"
@@ -145,7 +146,7 @@ func (cookieDriver) save(r *web.Request, s *session.Session) (string, error) {
 		Expires: scope.Now(r).Add(config.From(r).Session.Lifetime).Unix(),
 	})
 
-	return string(payload), err
+	return string(payload), telemetry.Encoding(err)
 }
 
 // storeDriver keeps sessions in a store, and the cookie carries the

@@ -19,6 +19,7 @@ import (
 	"go.laravel.com/cache"
 	"go.laravel.com/console"
 	"go.laravel.com/crypt"
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/internal/terminal"
 	"go.laravel.com/web"
 )
@@ -246,7 +247,7 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 	if asJSON {
 		encoded, err := json.Marshal(rows)
 		if err != nil {
-			return err
+			return telemetry.Encoding(err)
 		}
 
 		c.Line(string(encoded))

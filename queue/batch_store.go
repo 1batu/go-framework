@@ -8,6 +8,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/internal/scope"
+	"go.laravel.com/internal/telemetry"
 )
 
 const batchChunk = 200
@@ -49,7 +50,7 @@ type reached struct {
 func (s *BatchStore) create(ctx context.Context, spec *batchSpec) error {
 	options, err := json.Marshal(spec.Options)
 	if err != nil {
-		return fmt.Errorf("queue: the batch couldn't be encoded: %w", err)
+		return fmt.Errorf("queue: the batch couldn't be encoded: %w", telemetry.Encoding(err))
 	}
 	members := spec.memberIDs()
 	now := scope.Now(ctx)

@@ -19,6 +19,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/cookie"
 	"go.laravel.com/internal/reason"
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/urls"
 )
 
@@ -77,7 +78,7 @@ func JSON(value any) *Response {
 	body, err := json.Marshal(value)
 	res := newResponse("application/json", body)
 	if err != nil {
-		res.err = fmt.Errorf("web: encoding a JSON response: %w", err)
+		res.err = fmt.Errorf("web: encoding a JSON response: %w", telemetry.Encoding(err))
 	}
 
 	return res

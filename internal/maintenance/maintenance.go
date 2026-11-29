@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"go.laravel.com/internal/telemetry"
 )
 
 // CookieName is the name of the cookie that bypasses maintenance mode.
@@ -75,7 +77,7 @@ func Write(path string, mode Mode) error {
 	}
 	data, err := json.Marshal(mode)
 	if err != nil {
-		return err
+		return telemetry.Encoding(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

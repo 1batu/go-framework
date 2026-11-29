@@ -43,6 +43,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/internal/fake"
+	"go.laravel.com/internal/telemetry"
 )
 
 // Channel identifies a WebSocket channel to broadcast on. Construct one with
@@ -477,7 +478,7 @@ func (b *Broadcaster) message(ctx context.Context, connection string, event any,
 	// Sorted keys keep a map payload the same on every run.
 	data, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
-		return Message{}, fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)
+		return Message{}, fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, telemetry.Encoding(err))
 	}
 	if len(data) == 0 || data[0] != '{' {
 		return Message{}, fmt.Errorf("broadcast: the payload of %s must be a JSON object, not %s", name, data)
@@ -536,7 +537,7 @@ const inertiaKey = "__inertia"
 func withProps(name string, data jsontext.Value, props any) (jsontext.Value, error) {
 	encoded, err := json.Marshal(props, json.Deterministic(true))
 	if err != nil {
-		return nil, fmt.Errorf("broadcast: the Inertia props of %s don't encode as JSON: %w", name, err)
+		return nil, fmt.Errorf("broadcast: the Inertia props of %s don't encode as JSON: %w", name, telemetry.Encoding(err))
 	}
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(encoded, &fields); err != nil || fields == nil {
@@ -555,7 +556,7 @@ func withProps(name string, data jsontext.Value, props any) (jsontext.Value, err
 
 	envelope, err := json.Marshal(map[string]jsontext.Value{"props": encoded})
 	if err != nil {
-		return nil, err
+		return nil, telemetry.Encoding(err)
 	}
 	combined := slices.Clone(data)
 	if err := combined.Compact(); err != nil {
@@ -640,7 +641,7 @@ func (b *Broadcaster) Authorize(socket string, channel Channel, member *Member) 
 			UserInfo any    `json:"user_info"`
 		}{member.ID, member.Info}, json.Deterministic(true))
 		if err != nil {
-			return Grant{}, fmt.Errorf("broadcast: the member's information doesn't encode as JSON: %w", err)
+			return Grant{}, fmt.Errorf("broadcast: the member's information doesn't encode as JSON: %w", telemetry.Encoding(err))
 		}
 		channelData = string(data)
 	}

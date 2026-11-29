@@ -184,7 +184,7 @@ func drive(run *Run, d *definition, input reflect.Value) (output string, returne
 		if d.output && err == nil {
 			encoded, encodeErr := json.Marshal(results[0].Interface())
 			if encodeErr != nil {
-				err = fmt.Errorf("the workflow %s returned a value that doesn't encode as JSON: %w", d.name, encodeErr)
+				err = fmt.Errorf("the workflow %s returned a value that doesn't encode as JSON: %w", d.name, telemetry.Encoding(encodeErr))
 			}
 			output = string(encoded)
 		}
@@ -388,7 +388,7 @@ func encodeContext(ctx context.Context) (string, error) {
 		Hidden jsontext.Value `json:"hidden,omitempty"`
 	}{logged, hidden})
 
-	return string(encoded), err
+	return string(encoded), telemetry.Encoding(err)
 }
 
 // restoreContext returns ctx with the context values a run started with in

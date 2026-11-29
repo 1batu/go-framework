@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"time"
 
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/routing"
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
@@ -69,7 +70,7 @@ func Through(route string, params ...any) URLOption {
 func ResumeURL[T any](ctx context.Context, token Token[T], value T, options ...URLOption) (string, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return "", fmt.Errorf("workflow: the value for the token `%s` couldn't be encoded: %w", token, err)
+		return "", fmt.Errorf("workflow: the value for the token `%s` couldn't be encoded: %w", token, telemetry.Encoding(err))
 	}
 
 	return signURL(ctx, string(token), string(encoded), options)

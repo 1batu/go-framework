@@ -34,6 +34,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/internal/fake"
+	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/mail"
 )
 
@@ -334,7 +335,7 @@ type delivery struct {
 func (d *delivery) encode() error {
 	if email, ok := d.message.(*mail.Email); ok {
 		if _, err := json.Marshal(email); err != nil {
-			return fmt.Errorf("mail: the email can't be queued: %w", err)
+			return fmt.Errorf("mail: the email can't be queued: %w", telemetry.Encoding(err))
 		}
 
 		return nil

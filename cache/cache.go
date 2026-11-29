@@ -537,7 +537,7 @@ func (decodeError) TraceSummary() (string, string) { return "decode", "cache dec
 func encode(key string, value any) ([]byte, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
-		return nil, fmt.Errorf("cache: encoding the value of %s: %w", key, err)
+		return nil, fmt.Errorf("cache: encoding the value of %s: %w", key, telemetry.Encoding(err))
 	}
 
 	return raw, nil

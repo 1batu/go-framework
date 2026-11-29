@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+
+	"go.laravel.com/internal/telemetry"
 )
 
 type contextKey struct{}
@@ -169,7 +171,7 @@ func Encode(ctx context.Context) (logged, hidden jsontext.Value, err error) {
 		raw, isEncoded := h.value.(encoded)
 		if !isEncoded {
 			if raw, err = json.Marshal(h.value); err != nil {
-				return nil, nil, fmt.Errorf("the hidden context value `%s` can't be encoded as JSON: %w", h.key, err)
+				return nil, nil, fmt.Errorf("the hidden context value `%s` can't be encoded as JSON: %w", h.key, telemetry.Encoding(err))
 			}
 		}
 		_ = enc.WriteToken(jsontext.String(h.key))

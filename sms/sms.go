@@ -317,7 +317,7 @@ func (t *Texter) Queue(ctx context.Context, text string) error {
 	}
 	encoded, err := json.Marshal(message)
 	if err != nil {
-		return fmt.Errorf("sms: the message can't be queued: %w", err)
+		return fmt.Errorf("sms: the message can't be queued: %w", telemetry.Encoding(err))
 	}
 
 	return t.app.queue(ctx, queued, encoded)
