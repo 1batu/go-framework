@@ -3,6 +3,7 @@ package laravel_test
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,9 +58,10 @@ const (
 	markerRedis    = "leak-redis-7311"
 	markerResponse = "leak-response-7311"
 	markerQuery    = "leak-query-7311"
+	markerJSON     = "leak-json-7311"
 )
 
-var markers = []string{markerEmail, markerPhone, markerSubject, markerBody, markerBound, markerLiteral, markerRedis, markerResponse, markerQuery}
+var markers = []string{markerEmail, markerPhone, markerSubject, markerBody, markerBound, markerLiteral, markerRedis, markerResponse, markerQuery, markerJSON}
 
 // leakMail is an email whose recipient, subject, and body are markers.
 type leakMail struct{}
@@ -108,6 +111,10 @@ func TestExportedSpansHoldNoPlantedValues(t *testing.T) {
 		cfg.App.Debug = true
 		cfg.Log.Level = slog.LevelDebug
 		cfg.Redis.Connections = map[string]config.RedisConnection{"default": {URL: redisURL, DB: 9}}
+		cfg.Queue.Default = "redis"
+		cfg.Queue.Connections = map[string]config.QueueConnection{
+			"redis": {Driver: "redis", Connection: "default", Queue: "leaks-" + strings.ToLower(rand.Text())},
+		}
 		cfg.SMS.From = "+15550000000"
 		cfg.SMS.Telnyx = config.Telnyx{Key: "telnyx-key", Endpoint: provider.URL}
 		cfg.SMS.Senders = map[string]config.Telnyx{"telnyx": {Key: "telnyx-key", Endpoint: provider.URL}}
@@ -133,6 +140,7 @@ func TestExportedSpansHoldNoPlantedValues(t *testing.T) {
 		options := laravel.Options{
 			Config:  cfg,
 			Drivers: databaseDrivers,
+			Jobs:    []any{countJob{}},
 			Mailers: map[string]mail.Transport{
 				"resend": &resend.Transport{Key: "re_key", Endpoint: provider.URL},
 				"ses": ses.New(config.SES{
@@ -192,6 +200,15 @@ func TestExportedSpansHoldNoPlantedValues(t *testing.T) {
 				_, err := db.Exec(r, failing, markerBound)
 				return web.Fail(fmt.Errorf("charge: %w", err))
 			})
+			route.Get("/json", func(r *web.Request) *web.Response {
+				return web.JSON(map[string]float64{markerJSON: math.Inf(1)})
+			})
+			route.Get("/count", func(r *web.Request) *web.Response {
+				if _, err := queue.Dispatch(r, countJob{Counts: map[string]wordCount{markerJSON: 3}}); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
 		}
 		exporter := traced(&options)
 		client := laraveltest.New(t, options)
@@ -201,9 +218,12 @@ func TestExportedSpansHoldNoPlantedValues(t *testing.T) {
 		client.Get("/redis").AssertNoContent()
 		client.Get("/http").AssertNoContent()
 		client.Get("/charge").AssertStatus(http.StatusInternalServerError)
+		client.Get("/json").AssertStatus(http.StatusInternalServerError)
+		client.Get("/count").AssertNoContent()
+		client.Command("queue:work redis --stop-when-empty").AssertSuccessful()
 
 		spans := exporter.GetSpans()
-		for _, name := range []string{"GET /mail", "mail.send", "sms.send", "POST", "GET /sql", "SELECT apptest_leaks", "SELECT", "GET /redis", "SET", "BREWCOFFEE", "GET /http", "GET", "GET /charge"} {
+		for _, name := range []string{"GET /mail", "mail.send", "sms.send", "POST", "GET /sql", "SELECT apptest_leaks", "SELECT", "GET /redis", "SET", "BREWCOFFEE", "GET /http", "GET", "GET /charge", "GET /json", "reports.count"} {
 			spanNamed(t, spans, name)
 		}
 		for _, span := range spans {
@@ -506,6 +526,35 @@ var conformance = []conformanceRow{
 		failed: true, errorType: "_OTHER", description: "the report couldn't be built",
 	},
 	{
+		name:  "a server span for a JSON response that can't encode",
+		setup: onRoute("/json", func(r *web.Request) *web.Response { return web.JSON(map[string]float64{markerJSON: math.Inf(1)}) }),
+		run:   getting("/json"),
+		span:  "GET /json", kind: trace.SpanKindServer,
+		failed: true, errorType: "encode", description: "JSON encode failed",
+	},
+	{
+		name:  "a job that can't be read back",
+		needs: "LARAVEL_TEST_REDIS_URL",
+		setup: func(t *testing.T, options *laravel.Options) {
+			options.Config.Redis.Connections = map[string]config.RedisConnection{"default": {URL: os.Getenv("LARAVEL_TEST_REDIS_URL"), DB: 9}}
+			options.Config.Queue.Default = "redis"
+			options.Config.Queue.Connections = map[string]config.QueueConnection{
+				"redis": {Driver: "redis", Connection: "default", Queue: "policy-" + strings.ToLower(rand.Text())},
+			}
+			options.Jobs = []any{countJob{}}
+			onRoute("/count", func(r *web.Request) *web.Response {
+				_, err := queue.Dispatch(r, countJob{Counts: map[string]wordCount{"words": 3}})
+				return web.Fail(err)
+			})(t, options)
+		},
+		run: func(_ *testing.T, client *laraveltest.Client) {
+			client.Get("/count")
+			client.Command("queue:work redis --stop-when-empty").AssertSuccessful()
+		},
+		span: "reports.count", kind: trace.SpanKindConsumer,
+		failed: true, errorType: "decode", description: "JSON decode failed",
+	},
+	{
 		name:   "a command that exits with a status",
 		setup:  onCommand("reports:check", func(context.Context) error { return console.Exit(3) }),
 		run:    running("reports:check"),
@@ -586,6 +635,19 @@ var conformance = []conformanceRow{
 		failed: true, errorType: "_OTHER", description: "the mail server is down",
 	},
 }
+
+// A countJob can't be read back from its queue: a wordCount encodes as a
+// JSON string but decodes from a number, so the decode error names the
+// map key that holds it.
+type countJob struct{ Counts map[string]wordCount }
+
+func (countJob) JobName() string { return "reports.count" }
+
+func (countJob) Handle(context.Context) error { return nil }
+
+type wordCount int
+
+func (c wordCount) MarshalJSON() ([]byte, error) { return json.Marshal(fmt.Sprint(int(c))) }
 
 // abandonedJob fails without an error.
 type abandonedJob struct{}
