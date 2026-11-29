@@ -16,7 +16,6 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/internal/cloud"
-	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/queue"
 )
 
@@ -412,7 +411,7 @@ func (a *agent) report(ctx context.Context, m agentMessage, status string, delay
 	}
 	body, err := json.Marshal(outcome)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 
 	var res *http.Response

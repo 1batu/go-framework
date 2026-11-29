@@ -126,7 +126,7 @@ func (p *payload) entry(ctx context.Context) context.Context {
 func (p *payload) encode() ([]byte, error) {
 	data, err := json.Marshal(p)
 	if err != nil {
-		return nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", p.Job, telemetry.Encoding(err))
+		return nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", p.Job, err)
 	}
 
 	return data, nil

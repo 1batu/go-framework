@@ -102,7 +102,7 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 
 	region := t.region()

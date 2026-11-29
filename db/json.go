@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
-
-	"go.laravel.com/internal/telemetry"
 )
 
 // A jsonPath is a column, and a path into the JSON document it holds, as
@@ -237,7 +235,7 @@ func (q *Query) jsonContains(column string, value any, negated bool) *Query {
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return q.fail(fmt.Errorf("db: the value a JSON document should contain can't be JSON: %w", telemetry.Encoding(err)))
+		return q.fail(fmt.Errorf("db: the value a JSON document should contain can't be JSON: %w", err))
 	}
 	var decoded any
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
@@ -432,7 +430,7 @@ func jsonValue(value any, placeholder, before, after string) (string, []any, err
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return "", nil, fmt.Errorf("db: a value written into a JSON column can't be JSON: %w", telemetry.Encoding(err))
+		return "", nil, fmt.Errorf("db: a value written into a JSON column can't be JSON: %w", err)
 	}
 
 	return placeholder, []any{string(encoded)}, nil

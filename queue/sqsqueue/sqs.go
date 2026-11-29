@@ -44,7 +44,6 @@ import (
 	"go.laravel.com/cache"
 	"go.laravel.com/config"
 	"go.laravel.com/internal/aws"
-	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/queue"
 )
 
@@ -299,7 +298,7 @@ func (d *Driver) message(ctx context.Context, url string, e envelope, delay time
 	}
 	body, err := json.Marshal(e)
 	if err != nil {
-		return message{}, telemetry.Encoding(err)
+		return message{}, err
 	}
 	if len(body) > maxMessage || d.cfg.OverflowAlways {
 		if body, err = d.overflow(ctx, e, len(body)); err != nil {
@@ -320,8 +319,7 @@ func (d *Driver) message(ctx context.Context, url string, e envelope, delay time
 // envelope that holds its key.
 func (d *Driver) overflow(ctx context.Context, e envelope, size int) ([]byte, error) {
 	if e.Cached {
-		body, err := json.Marshal(e)
-		return body, telemetry.Encoding(err)
+		return json.Marshal(e)
 	}
 	if !d.cfg.Overflow && !d.cfg.OverflowAlways {
 		return nil, fmt.Errorf("sqsqueue: the job is %d bytes, more than an SQS message holds: set SQS_OVERFLOW_ENABLED=true to keep large payloads in the cache", size)
@@ -335,9 +333,7 @@ func (d *Driver) overflow(ctx context.Context, e envelope, size int) ([]byte, er
 	}
 	e.Payload, e.Cached = &key, true
 
-	body, err := json.Marshal(e)
-
-	return body, telemetry.Encoding(err)
+	return json.Marshal(e)
 }
 
 // opened is a received message: a job that's due, or an envelope whose
@@ -541,7 +537,7 @@ func (e *apiError) Error() string {
 func (d *Driver) call(ctx context.Context, action string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 	region := d.region()
 	endpoint := cmp.Or(d.endpoint, "https://sqs."+region+".amazonaws.com")

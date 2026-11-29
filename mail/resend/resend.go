@@ -78,7 +78,7 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 
 	endpoint := strings.TrimRight(cmp.Or(t.Endpoint, "https://api.resend.com"), "/")

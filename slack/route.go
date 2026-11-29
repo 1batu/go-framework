@@ -10,7 +10,6 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/httpclient"
-	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/notification"
 )
 
@@ -104,7 +103,7 @@ func postMessage(ctx context.Context, route Route, message wireMessage) error {
 	message.Channel = route.Channel
 	body, err := json.Marshal(message)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 
 	res, err := client(cfg).Token(token).Body(body, "application/json; charset=utf-8").Post(ctx, "https://slack.com/api/chat.postMessage")
@@ -134,7 +133,7 @@ func postMessage(ctx context.Context, route Route, message wireMessage) error {
 func postWebhook(ctx context.Context, url string, message wireMessage) error {
 	body, err := json.Marshal(message)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 	res, err := client(config.From(ctx).Slack).Body(body, "application/json; charset=utf-8").Post(ctx, url)
 	if err != nil {

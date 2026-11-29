@@ -412,7 +412,7 @@ func (r *Run) attempt(name string, number int, timeout time.Duration, work func(
 
 	encoded, encodeErr := json.Marshal(res.value)
 	if encodeErr != nil {
-		return "", Fatal(fmt.Errorf("the step returned a value that doesn't encode as JSON: %w", telemetry.Encoding(encodeErr)))
+		return "", Fatal(fmt.Errorf("the step returned a value that doesn't encode as JSON: %w", encodeErr))
 	}
 
 	return string(encoded), nil

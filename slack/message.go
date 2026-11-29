@@ -5,8 +5,6 @@ import (
 	"encoding/json/v2"
 	"net/url"
 	"strings"
-
-	"go.laravel.com/internal/telemetry"
 )
 
 // Message represents a Slack message with fallback [Markdown] text, Block Kit
@@ -85,7 +83,7 @@ func (m Message) wire() (wireMessage, error) {
 	for _, block := range m.Blocks {
 		data, err := json.Marshal(block.wire(), json.Deterministic(true))
 		if err != nil {
-			return wireMessage{}, telemetry.Encoding(err)
+			return wireMessage{}, err
 		}
 		w.Blocks = append(w.Blocks, data)
 	}
@@ -146,7 +144,7 @@ func (m Message) BuilderURL() (string, error) {
 		Blocks []jsontext.Value `json:"blocks"`
 	}{w.Blocks})
 	if err != nil {
-		return "", telemetry.Encoding(err)
+		return "", err
 	}
 
 	return "https://app.slack.com/block-kit-builder#" + strings.ReplaceAll(url.QueryEscape(string(preview)), "+", "%20"), nil

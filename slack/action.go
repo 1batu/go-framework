@@ -23,7 +23,6 @@ import (
 	"go.laravel.com/queue"
 
 	"go.laravel.com/internal/scope"
-	"go.laravel.com/internal/telemetry"
 )
 
 // Action defines the behavior of an interactive [Button] or menu in a Slack
@@ -122,7 +121,7 @@ func (i *Interaction) respond(ctx context.Context, kind Response, message Messag
 	w.ReplaceOriginal = &replaceOriginal
 	body, err := json.Marshal(w)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 
 	return i.post(ctx, body)
@@ -384,7 +383,7 @@ func (b *Bot) interaction(ctx context.Context, body []byte) (*QueuedAction, erro
 		ResponseURL: p.ResponseURL,
 	})
 	if err != nil {
-		return nil, telemetry.Encoding(err)
+		return nil, err
 	}
 
 	return &QueuedAction{Action: name, Data: data, Options: options}, nil
@@ -411,7 +410,7 @@ func encode(action Action) encoded {
 	}
 	data, err := json.Marshal(action, json.Deterministic(true))
 
-	return encoded{name: actionName(action), json: string(data), err: telemetry.Encoding(err)}
+	return encoded{name: actionName(action), json: string(data), err: err}
 }
 
 // actionName is the name Slack sends back for the action: its ActionName,

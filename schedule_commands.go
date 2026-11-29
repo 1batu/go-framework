@@ -314,7 +314,7 @@ func listScheduleJSON(c *console.Console, tasks []schedule.Listed, now time.Time
 
 	encoded, err := json.Marshal(rows)
 	if err != nil {
-		return telemetry.Encoding(err)
+		return err
 	}
 	c.Line(string(encoded))
 

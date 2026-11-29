@@ -12,7 +12,6 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/internal/scope"
-	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/queue"
 )
 
@@ -267,7 +266,7 @@ func (w *Workflows) newRun(ctx context.Context, workflow any, p *PendingStart) (
 	}
 	input, err := json.Marshal(workflow)
 	if err != nil {
-		return NewRun{}, fmt.Errorf("workflow: the workflow %s couldn't be encoded: %w", d.name, telemetry.Encoding(err))
+		return NewRun{}, fmt.Errorf("workflow: the workflow %s couldn't be encoded: %w", d.name, err)
 	}
 	context, err := encodeContext(ctx)
 	if err != nil {
@@ -341,7 +340,7 @@ func (w *Workflows) Save(ctx context.Context, workflow any, tokens ...string) (R
 func Resume[T any](ctx context.Context, token Token[T], value T) (Resumed, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return "", fmt.Errorf("workflow: the value for the token `%s` couldn't be encoded: %w", token, telemetry.Encoding(err))
+		return "", fmt.Errorf("workflow: the value for the token `%s` couldn't be encoded: %w", token, err)
 	}
 
 	return from(ctx, "workflow.Resume").resume(ctx, string(token), string(encoded))

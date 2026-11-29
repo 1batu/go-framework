@@ -21,7 +21,6 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/head"
 	"go.laravel.com/internal/dot"
-	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/view"
 	"go.laravel.com/vite"
 	"go.laravel.com/web"
@@ -184,7 +183,7 @@ func render(r *web.Request, res *web.Response, component string, props Props) er
 	// Escaping HTML lets the root view hold the page in a script element.
 	encoded, err := json.Marshal(p, json.Deterministic(true), jsontext.EscapeForHTML(true))
 	if err != nil {
-		return fmt.Errorf("inertia: encoding the props of %s: %w", component, telemetry.Encoding(err))
+		return fmt.Errorf("inertia: encoding the props of %s: %w", component, err)
 	}
 
 	if r.Header.Get(headerInertia) != "" {
@@ -493,7 +492,7 @@ const maxSafeInteger = "9007199254740991"
 func bigIntegers(value any) (jsontext.Value, error) {
 	encoded, err := json.Marshal(value, json.Deterministic(true))
 	if err != nil {
-		return nil, telemetry.Encoding(err)
+		return nil, err
 	}
 
 	var out bytes.Buffer

@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"go.laravel.com/httpclient"
-	"go.laravel.com/internal/telemetry"
 )
 
 // Reverb publishes broadcasts to a [Laravel Reverb] server, or any server that
@@ -80,7 +79,7 @@ func (r *Reverb) Publish(ctx context.Context, message Message) error {
 		}
 		body, err := json.Marshal(event{Name: message.Name, Channels: names, Data: string(message.Data), SocketID: message.Socket})
 		if err != nil {
-			return telemetry.Encoding(err)
+			return err
 		}
 		if err := r.post(ctx, endpoint+"?"+r.signedQuery(path, body, time.Now().Unix()), body); err != nil {
 			return err

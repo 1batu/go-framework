@@ -11,7 +11,6 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/httpclient"
-	"go.laravel.com/internal/telemetry"
 )
 
 // QueuedEmail pairs a rendered [*Email] with its target mailer and queue
@@ -104,7 +103,7 @@ func (m *Mailer) QueueEmail(ctx context.Context, email *Email) error {
 	}
 	encoded, err := json.Marshal(email)
 	if err != nil {
-		return fmt.Errorf("mail: the email can't be queued: %w", telemetry.Encoding(err))
+		return fmt.Errorf("mail: the email can't be queued: %w", err)
 	}
 	queued := QueuedEmail{
 		Email:      email,

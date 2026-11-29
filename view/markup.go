@@ -7,8 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-
-	"go.laravel.com/internal/telemetry"
 )
 
 // merge renders a component's attributes with its defaults: the class and
@@ -52,7 +50,7 @@ func merge(attrs, defaults map[string]any) template.HTMLAttr {
 func toJSON(value any) (string, error) {
 	encoded, err := json.Marshal(value)
 
-	return string(encoded), telemetry.Encoding(err)
+	return string(encoded), err
 }
 
 // mso wraps markup for Outlook on Windows in a conditional comment, which
