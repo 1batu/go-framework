@@ -8,12 +8,14 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"runtime"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"go.laravel.com/internal/symbol"
 )
 
 // Propagator reads and writes W3C Trace Context headers.
@@ -123,14 +125,6 @@ func SetProviderMessageID(ctx context.Context, attrKey, id string) {
 	}
 }
 
-// End ends span, marked as failed with err's message when err isn't nil.
-func End(span trace.Span, err error) {
-	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-	}
-	span.End()
-}
-
 // Method returns the method for a span's name and attributes: one of the
 // standard methods, or _OTHER, so a client's made-up methods don't each
 // name spans of their own.
@@ -141,6 +135,16 @@ func Method(method string) string {
 	}
 
 	return "_OTHER"
+}
+
+// SpanMethod returns the method that names a span: one of the standard
+// methods, or HTTP for any other, as the HTTP conventions name it.
+func SpanMethod(method string) string {
+	if method = Method(method); method == "_OTHER" {
+		return "HTTP"
+	}
+
+	return method
 }
 
 // MethodAttributes returns the normalized HTTP method and its semantic
@@ -180,6 +184,11 @@ type logEventKey struct{}
 // AddLogEvent records record (along with any pre-attached attributes and active
 // group prefix) as an event on ctx's active span, and returns a context marking
 // that this record has been recorded so nested handlers do not duplicate it.
+//
+// The app's own log lines are events as they are, since the app wrote them.
+// The framework's lines export only the fields that [frameworkFields]
+// lists, with each error as its [Summary] and SQL sanitized as a span's is,
+// and a line logged with [LocalOnly] isn't an event.
 func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []attribute.KeyValue) context.Context {
 	if ctx.Value(logEventKey{}) != nil {
 		return ctx
@@ -188,16 +197,92 @@ func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []at
 	if !span.IsRecording() {
 		return ctx
 	}
+	framework := isFramework(record.PC)
+	if framework && ctx.Value(localOnlyKey{}) != nil {
+		return context.WithValue(ctx, logEventKey{}, true)
+	}
+	message := record.Message
+	if err, ok := ctx.Value(loggedErrorKey{}).(error); ok && framework {
+		_, description := Summary(err)
+		message = strings.ReplaceAll(message, err.Error(), description)
+	}
 	attrs := make([]attribute.KeyValue, 0, 1+len(pre)+record.NumAttrs())
 	attrs = append(attrs, attribute.String("level", record.Level.String()))
 	attrs = append(attrs, pre...)
 	record.Attrs(func(attr slog.Attr) bool {
+		if framework {
+			var ok bool
+			if attr, ok = frameworkField(attr); !ok {
+				return true
+			}
+		}
 		attrs = appendEventAttr(attrs, group, attr)
 		return true
 	})
-	span.AddEvent(record.Message, trace.WithTimestamp(record.Time), trace.WithAttributes(attrs...))
+	span.AddEvent(message, trace.WithTimestamp(record.Time), trace.WithAttributes(attrs...))
 
 	return context.WithValue(ctx, logEventKey{}, true)
+}
+
+// frameworkFields are the fields that the framework's log lines export as
+// span event attributes: IDs, counts, durations, statuses, and names. Other
+// fields, such as an email's addresses or an SMS's text, stay in the
+// application's logs.
+var frameworkFields = map[string]bool{
+	"action": true, "asset": true, "attachments": true, "attempt": true, "batch": true, "callback": true,
+	"channel": true, "channels": true, "dialect": true, "duration_ms": true, "error": true, "event": true,
+	"exit_code": true, "id": true, "job": true, "key": true, "location": true, "mailable": true,
+	"mailer": true, "method": true, "path": true, "program": true, "queue": true, "reason": true,
+	"route": true, "sender": true, "socket": true, "socket_id": true, "spans": true, "sql": true,
+	"stack": true, "status": true, "step": true, "store": true,
+}
+
+// frameworkField returns the attribute that a framework log line's attr
+// exports, or false when it exports none.
+func frameworkField(attr slog.Attr) (slog.Attr, bool) {
+	if !frameworkFields[attr.Key] {
+		return attr, false
+	}
+	if query, ok := attr.Value.Any().(SQL); ok {
+		sanitized, ok := SanitizeSQL(query.Text, query.DoubleQuotedStrings)
+		return slog.String(attr.Key, sanitized), ok
+	}
+	value := attr.Value.Resolve()
+	if err, ok := value.Any().(error); ok && value.Kind() == slog.KindAny {
+		_, description := Summary(err)
+		return slog.String(attr.Key, description), true
+	}
+	if attr.Key == "sql" {
+		// SQL that isn't a telemetry.SQL is read as PostgreSQL's and
+		// SQLite's, whose double quotes name identifiers.
+		sanitized, ok := SanitizeSQL(value.String(), false)
+		return slog.String(attr.Key, sanitized), ok
+	}
+
+	return slog.Attr{Key: attr.Key, Value: value}, true
+}
+
+// isFramework reports whether the function at pc, which logged a line, is
+// the framework's, outside its tests.
+func isFramework(pc uintptr) bool {
+	if pc == 0 {
+		return false
+	}
+	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+	pkg := Package(frame.Function)
+
+	return (pkg == "go.laravel.com" || strings.HasPrefix(pkg, "go.laravel.com/")) && !strings.HasSuffix(pkg, "_test")
+}
+
+// Package returns the Go import path of the package that defined the
+// function named fn, such as "go.laravel.com/sms".
+func Package(fn string) string {
+	slash := strings.LastIndexByte(fn, '/')
+	if dot := strings.IndexByte(fn[slash+1:], '.'); dot >= 0 {
+		fn = fn[:slash+1+dot]
+	}
+
+	return symbol.Unescape(fn)
 }
 
 // EventAttrs converts attrs to span event attributes under prefix, flattening

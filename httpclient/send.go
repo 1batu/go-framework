@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
@@ -53,31 +52,23 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 		transport = fake.Transport(transport)
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: c.checkRedirect}
-	ctx, span := startSpan(ctx, method, u)
-	defer func() {
-		if span != nil {
-			endSpan(span, result, err)
-		}
-	}()
 
 	var deadline time.Time
 	if c.totalTimeout > 0 {
 		deadline = time.Now().Add(c.totalTimeout)
 	}
 	for attempt := 1; ; attempt++ {
-		if attempt > 1 && span != nil {
-			span.SetAttributes(attribute.Int("http.request.resend_count", attempt-1))
+		spanCtx, span := startSpan(ctx, method, u, attempt)
+		result, err = c.attempt(spanCtx, client, method, u, body, streaming, c.attemptTimeout(deadline))
+		// A streamed response's span lasts until its body is read or
+		// closed.
+		if idle, ok := streamed(result, err); ok && span != nil {
+			idle.span, idle.failed = span, recordOutcome(span, result, nil)
+		} else {
+			endSpan(span, result, err)
 		}
-		result, err = c.attempt(ctx, client, method, u, body, streaming, c.attemptTimeout(deadline))
 		wait, again := c.retryWait(ctx, err, attempt, deadline)
 		if !again {
-			if err == nil && streaming && span != nil && result.stream != nil {
-				if idle, ok := result.stream.Body.(*idleBody); ok {
-					recordSpanOutcome(span, result, nil)
-					idle.span = span
-					span = nil
-				}
-			}
 			return result, err
 		}
 		// A fake answers at once, so a test doesn't wait for its retries,
@@ -97,6 +88,17 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 		case <-timer.C:
 		}
 	}
+}
+
+// streamed returns the body of a streamed response that an attempt
+// returned.
+func streamed(result sent, err error) (*idleBody, bool) {
+	if err != nil || result.stream == nil {
+		return nil, false
+	}
+	idle, ok := result.stream.Body.(*idleBody)
+
+	return idle, ok
 }
 
 // attemptTimeout returns how long an attempt that starts now may take: its
@@ -320,6 +322,9 @@ type idleBody struct {
 	watch    *watchdog
 	span     trace.Span
 	spanOnce sync.Once
+	// failed is what fails the span once the body ends without an error of
+	// its own, such as a 5xx status.
+	failed error
 }
 
 func (b *idleBody) finishSpan(err error) {
@@ -327,8 +332,8 @@ func (b *idleBody) finishSpan(err error) {
 		return
 	}
 	b.spanOnce.Do(func() {
-		if errors.Is(err, io.EOF) {
-			err = nil
+		if err == nil || errors.Is(err, io.EOF) {
+			err = b.failed
 		}
 		telemetry.End(b.span, err)
 	})
