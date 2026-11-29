@@ -318,7 +318,7 @@ func (e *ExitError) TraceSummary() (string, string) {
 		return "", ""
 	}
 
-	return strconv.Itoa(e.Code), e.Error()
+	return strconv.Itoa(e.Code), fmt.Sprintf("exited with code %d", e.Code)
 }
 
 // Unwrap returns the underlying error, or nil if none was set.

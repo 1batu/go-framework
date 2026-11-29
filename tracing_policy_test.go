@@ -9,15 +9,19 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
@@ -35,6 +39,7 @@ import (
 	"go.laravel.com/queue"
 	"go.laravel.com/redis"
 	"go.laravel.com/routing"
+	"go.laravel.com/schedule"
 	"go.laravel.com/sms"
 	"go.laravel.com/web"
 )
@@ -506,7 +511,61 @@ var conformance = []conformanceRow{
 		run:    running("reports:check"),
 		span:   "reports:check",
 		attrs:  map[string]string{"process.exit.code": "3"},
-		failed: true, errorType: "3", description: "exit status 3",
+		failed: true, errorType: "3", description: "exited with code 3",
+	},
+	{
+		name: "a scheduled shell task that exits with a status",
+		setup: func(_ *testing.T, options *laravel.Options) {
+			options.Schedule = func(_ context.Context, s *schedule.Schedule) { s.Shell("exit 3").EveryMinute() }
+		},
+		run:    running("schedule:run"),
+		span:   "exit 3",
+		failed: true, errorType: "3", description: "exited with code 3",
+	},
+	{
+		name: "a scheduled shell task that a signal ends",
+		setup: func(_ *testing.T, options *laravel.Options) {
+			options.Schedule = func(_ context.Context, s *schedule.Schedule) { s.Shell("kill -9 $$").EveryMinute() }
+		},
+		run:    running("schedule:run"),
+		span:   "kill -9 $$",
+		failed: true, errorType: "signal", description: "the process exited with a signal",
+	},
+	{
+		name: "a job that fails without an error",
+		setup: func(t *testing.T, options *laravel.Options) {
+			options.Jobs = []any{abandonedJob{}}
+			onRoute("/job", func(r *web.Request) *web.Response {
+				_ = queue.DispatchSync(r, abandonedJob{})
+				return web.NoContent()
+			})(t, options)
+		},
+		run:  getting("/job"),
+		span: "reports.abandon", kind: trace.SpanKindConsumer,
+		failed: true, errorType: "_OTHER", description: "the job failed",
+	},
+	{
+		name: "a request that's never sent",
+		setup: onRoute("/invalid", func(r *web.Request) *web.Response {
+			_, err := httpclient.Get(r, "ftp://files.example.com/export?token="+markerQuery)
+			return web.Fail(err)
+		}),
+		run:  getting("/invalid"),
+		span: "GET /invalid", kind: trace.SpanKindServer,
+		failed: true, errorType: "invalid", description: "the HTTP request is invalid",
+	},
+	{
+		name: "a request that no fake answers",
+		setup: onRoute("/stray", func(r *web.Request) *web.Response {
+			_, _ = httpclient.Get(r, "https://api.example.com/stray")
+			return web.NoContent()
+		}),
+		run: func(_ *testing.T, client *laraveltest.Client) {
+			httpclienttest.New(client).PreventStrayRequests()
+			client.Get("/stray")
+		},
+		span: "GET", kind: trace.SpanKindClient,
+		failed: true, errorType: "stray", description: "no fake answers the HTTP request",
 	},
 	{
 		name:   "a command that fails",
@@ -526,6 +585,60 @@ var conformance = []conformanceRow{
 		span:   "background",
 		failed: true, errorType: "_OTHER", description: "the mail server is down",
 	},
+}
+
+// abandonedJob fails without an error.
+type abandonedJob struct{}
+
+func (abandonedJob) JobName() string { return "reports.abandon" }
+
+func (abandonedJob) Handle(context.Context) error { return queue.Fail(nil) }
+
+// TestLogLinesExportByTheirSource logs a line from the app, from the
+// framework, and from a third-party library inside a span: the app's line is
+// exported as it is, the framework's exports only allowlisted fields and its
+// errors as their summaries under any key, and the library's isn't exported.
+func TestLogLinesExportByTheirSource(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	ctx, span := provider.Tracer("test").Start(context.Background(), "work")
+	handler := web.LogHandler(slog.NewTextHandler(io.Discard, nil))
+	// A program counter inside a function, as slog records the line's
+	// caller.
+	pcOf := func(fn any) uintptr { return reflect.ValueOf(fn).Pointer() + 1 }
+	queryErr := &db.QueryError{SQL: "select $1::int", Err: errors.New("invalid input syntax for type integer: " + markerBound), Code: "22P02"}
+	for _, line := range []struct {
+		pc    uintptr
+		msg   string
+		attrs []slog.Attr
+	}{
+		{pcOf(TestLogLinesExportByTheirSource), "app line", []slog.Attr{slog.String("to", markerEmail)}},
+		{pcOf(db.Open), "framework line", []slog.Attr{slog.String("to", markerEmail), slog.Any("cause", queryErr), slog.Any("error", queryErr), slog.Int("attempt", 2)}},
+		{pcOf(goredis.NewClient), "library line " + markerRedis, []slog.Attr{slog.String("args", markerRedis)}},
+	} {
+		record := slog.NewRecord(time.Now(), slog.LevelInfo, line.msg, line.pc)
+		record.AddAttrs(line.attrs...)
+		if err := handler.Handle(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	span.End()
+
+	events := map[string]map[string]string{}
+	for _, event := range spanNamed(t, exporter.GetSpans(), "work").Events {
+		attrs := map[string]string{}
+		for _, kv := range event.Attributes {
+			attrs[string(kv.Key)] = kv.Value.String()
+		}
+		events[event.Name] = attrs
+	}
+	want := map[string]map[string]string{
+		"app line":       {"level": "INFO", "to": markerEmail},
+		"framework line": {"level": "INFO", "cause": "database error 22P02", "error": "database error 22P02", "attempt": "2"},
+	}
+	if !maps.EqualFunc(events, want, maps.Equal) {
+		t.Errorf("the span's events are %v, want %v", events, want)
+	}
 }
 
 // onDatabaseURL points the application at url, with the route that runs a

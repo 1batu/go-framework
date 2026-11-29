@@ -109,7 +109,7 @@ Traces often leave your infrastructure for a hosted tool, so Laravel keeps your 
 
 The full error still reaches your logs and your [error reporting](errors.md#reporting-errors), so you can see exactly what went wrong there.
 
-Laravel's own log lines export only IDs, counts, durations, statuses, and names to span events, and the log mail and SMS transports' previews of each message stay in your logs alone. Lines you log yourself are exported as you write them, as are URL paths, route parameters, and cache keys, so keep secrets out of them.
+Laravel's own log lines export only IDs, counts, durations, statuses, names, and errors as their short descriptions to span events, and the log mail and SMS transports' previews of each message stay in your logs alone. Lines that third-party packages log through `slog` stay in your logs too, since Laravel can't tell what they quote. Lines you log yourself are exported as you write them, as are URL paths, route parameters, and cache keys, so keep secrets out of them.
 
 When a query returns rows (such as with `QueryContext`), its span stays open until the rows are closed so the span covers the time spent reading them. Redis spans also record the server's address, port, and database number so you can tell which server ran a slow command.
 

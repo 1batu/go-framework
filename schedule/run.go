@@ -519,7 +519,11 @@ func (e *ExitError) Error() string {
 
 // TraceSummary describes the exit by its status.
 func (e *ExitError) TraceSummary() (string, string) {
-	return strconv.Itoa(e.Code), e.Error()
+	if e.Code < 0 {
+		return "signal", "the process exited with a signal"
+	}
+
+	return strconv.Itoa(e.Code), fmt.Sprintf("exited with code %d", e.Code)
 }
 
 // PanicError reports that a scheduled function, check, or hook panicked.

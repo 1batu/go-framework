@@ -69,10 +69,10 @@ func (e *ExitError) Error() string {
 // output.
 func (e *ExitError) TraceSummary() (string, string) {
 	if e.Result.ExitCode < 0 {
-		return "signal", "process: a signal ended the process"
+		return "signal", "the process exited with a signal"
 	}
 
-	return strconv.Itoa(e.Result.ExitCode), fmt.Sprintf("process: the process exited with code %d", e.Result.ExitCode)
+	return strconv.Itoa(e.Result.ExitCode), fmt.Sprintf("exited with code %d", e.Result.ExitCode)
 }
 
 // TimeoutError is returned when a process exceeds its [Runner.Timeout] or

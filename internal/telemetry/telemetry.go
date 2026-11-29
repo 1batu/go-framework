@@ -9,7 +9,9 @@ import (
 	"path"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
@@ -187,8 +189,10 @@ type logEventKey struct{}
 //
 // The app's own log lines are events as they are, since the app wrote them.
 // The framework's lines export only the fields that [frameworkFields]
-// lists, with each error as its [Summary] and SQL sanitized as a span's is,
-// and a line logged with [LocalOnly] isn't an event.
+// lists, and each error as its [Summary] under whatever key it has, with SQL
+// sanitized as a span's is, and a line logged with [LocalOnly] isn't an
+// event. A third-party library's lines aren't events, since the framework
+// can't vouch for what they quote.
 func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []attribute.KeyValue) context.Context {
 	if ctx.Value(logEventKey{}) != nil {
 		return ctx
@@ -197,8 +201,9 @@ func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []at
 	if !span.IsRecording() {
 		return ctx
 	}
-	framework := isFramework(record.PC)
-	if framework && ctx.Value(localOnlyKey{}) != nil {
+	source := sourceOf(record.PC)
+	framework := source == framework
+	if source == library || framework && ctx.Value(localOnlyKey{}) != nil {
 		return context.WithValue(ctx, logEventKey{}, true)
 	}
 	message := record.Message
@@ -240,17 +245,18 @@ var frameworkFields = map[string]bool{
 // frameworkField returns the attribute that a framework log line's attr
 // exports, or false when it exports none.
 func frameworkField(attr slog.Attr) (slog.Attr, bool) {
+	value := attr.Value.Resolve()
+	// An error is always exported, as its summary, so no line drops it.
+	if err, ok := value.Any().(error); ok && value.Kind() == slog.KindAny {
+		_, description := Summary(err)
+		return slog.String(attr.Key, description), true
+	}
 	if !frameworkFields[attr.Key] {
 		return attr, false
 	}
 	if query, ok := attr.Value.Any().(SQL); ok {
 		sanitized, ok := SanitizeSQL(query.Text, query.DoubleQuotedStrings)
 		return slog.String(attr.Key, sanitized), ok
-	}
-	value := attr.Value.Resolve()
-	if err, ok := value.Any().(error); ok && value.Kind() == slog.KindAny {
-		_, description := Summary(err)
-		return slog.String(attr.Key, description), true
 	}
 	if attr.Key == "sql" {
 		// SQL that isn't a telemetry.SQL is read as PostgreSQL's and
@@ -262,21 +268,55 @@ func frameworkField(attr slog.Attr) (slog.Attr, bool) {
 	return slog.Attr{Key: attr.Key, Value: value}, true
 }
 
-// isFramework reports whether the function at pc, which logged a line, is
-// the framework's, outside its tests.
-func isFramework(pc uintptr) bool {
+// A source is the code that logged a line.
+type source int
+
+const (
+	// app is the application, including its tests, or code whose source
+	// is unknown.
+	app source = iota
+	// framework is the framework's packages.
+	framework
+	// library is a package of another module, such as a third-party
+	// library's.
+	library
+)
+
+// mainModule is the module path of the running program.
+var mainModule = sync.OnceValue(func() string {
+	info, _ := debug.ReadBuildInfo()
+	if info == nil {
+		return ""
+	}
+
+	return info.Main.Path
+})
+
+// sourceOf returns the source of the function at pc, which logged a line.
+func sourceOf(pc uintptr) source {
 	if pc == 0 {
-		return false
+		return app
 	}
 	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
 	pkg := Package(frame.Function)
+	inModule := func(module string) bool { return module != "" && (pkg == module || strings.HasPrefix(pkg, module+"/")) }
+	switch {
+	case pkg == "" || strings.HasSuffix(pkg, "_test"):
+		return app
+	case inModule("go.laravel.com"):
+		return framework
+	case inModule(mainModule()):
+		return app
+	}
 
-	return (pkg == "go.laravel.com" || strings.HasPrefix(pkg, "go.laravel.com/")) && !strings.HasSuffix(pkg, "_test")
+	return library
 }
 
 // Package returns the Go import path of the package that defined the
 // function named fn, such as "go.laravel.com/sms".
 func Package(fn string) string {
+	// A generic function's type arguments may name other packages.
+	fn, _, _ = strings.Cut(fn, "[")
 	slash := strings.LastIndexByte(fn, '/')
 	if dot := strings.IndexByte(fn[slash+1:], '.'); dot >= 0 {
 		fn = fn[:slash+1+dot]

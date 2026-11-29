@@ -35,15 +35,15 @@ type sent struct {
 // send sends a request, and retries it as the client was set to.
 func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool) (result sent, err error) {
 	if c.err != nil {
-		return sent{}, c.err
+		return sent{}, invalidError{c.err}
 	}
 	u, err := c.resolve(rawURL)
 	if err != nil {
-		return sent{}, err
+		return sent{}, invalidError{err}
 	}
 	body, err := c.body()
 	if err != nil {
-		return sent{}, err
+		return sent{}, invalidError{err}
 	}
 
 	transport := c.transport
@@ -212,7 +212,7 @@ func (c *Client) attempt(ctx context.Context, client *http.Client, method string
 func (c *Client) request(ctx context.Context, method string, u *url.URL, body *outgoing) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("httpclient: the request to %s can't be made: %w", redact(u.String()), err)
+		return nil, invalidError{fmt.Errorf("httpclient: the request to %s can't be made: %w", redact(u.String()), err)}
 	}
 	req.Header = c.header.Clone()
 	telemetry.Propagator.Inject(ctx, propagation.HeaderCarrier(req.Header))
@@ -220,7 +220,7 @@ func (c *Client) request(ctx context.Context, method string, u *url.URL, body *o
 	if body != nil {
 		contents, err := body.open()
 		if err != nil {
-			return nil, err
+			return nil, invalidError{err}
 		}
 		req.Body, req.GetBody, req.ContentLength = contents, body.open, body.length
 		if body.length == 0 {
@@ -244,6 +244,15 @@ func (c *Client) request(ctx context.Context, method string, u *url.URL, body *o
 
 	return req, nil
 }
+
+// invalidError is a request that's never sent, because its URL, a header,
+// or its body is invalid, and whose message may quote them.
+type invalidError struct{ error }
+
+func (e invalidError) Unwrap() error { return e.error }
+
+// TraceSummary describes the request without quoting it.
+func (invalidError) TraceSummary() (string, string) { return "invalid", "the HTTP request is invalid" }
 
 // connectionError returns the error of an attempt that got no response.
 func connectionError(ctx, attemptCtx context.Context, u *url.URL, err error) error {
