@@ -133,7 +133,8 @@ func (a *Args) setErr(err error) {
 //	})
 //
 // The source is parsed with the view, so html/template escapes the values
-// it writes as it does any other.
+// it writes as it does any other. Views compile in parallel, so compile may
+// run for several views at once.
 func Directive(name string, compile func(args *Args) (string, error)) Extension {
 	return extension(func(r *bladert.Registry) {
 		r.AddDirective(name, func(raw string, expr func(string) (string, error)) (string, error) {
@@ -174,7 +175,8 @@ func Stringable(format any) Extension {
 }
 
 // Precompile registers a function that changes every Blade view's source
-// before it compiles.
+// before it compiles. Views compile in parallel, so change may run for
+// several views at once.
 func Precompile(change func(source string) string) Extension {
 	return extension(func(r *bladert.Registry) {
 		r.AddPrecompiler(change)

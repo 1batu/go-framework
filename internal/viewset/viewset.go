@@ -390,50 +390,39 @@ func (s *Set) compile(previous *compiled) *compiled {
 		_, ok := stubs[name]
 		return ok
 	}
-	var errs []error
-	for _, id := range slices.Sorted(maps.Keys(sources)) {
+	ids := slices.Sorted(maps.Keys(sources))
+	parsed := make([]*file, len(ids))
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for i, id := range ids {
 		src := sources[id]
-		lib := c.html
-		if src.ext == ".txt" {
-			lib = c.text
-		}
 		c.texts[id] = src.text
 		if f := previous.reused(reuse, id, src.text); f != nil {
-			c.files[id] = f
-			if f.blade {
-				c.blade[src.name] = f
-			}
-			lib[src.name] = f
+			parsed[i] = f
 			continue
 		}
-		var result *bladec.Result
-		if src.blade {
-			var err error
-			options := s.options.Blade.Options(src.name, exists(src.ext), hasFunc)
-			if result, err = bladec.Compile(s.options.Blade.Precompile(src.text), options); err != nil {
-				errs = append(errs, bladeError(src.path, err))
-				continue
-			}
-			src.text = result.Source
-		}
-		trees, err := parseTrees(src, stubs)
-		if err != nil {
-			if result != nil {
-				err = mapLines(err, src.name, src.path, result.Lines)
-			}
-			errs = append(errs, fmt.Errorf("view: %s doesn't parse: %w", src.path, err))
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			parsed[i], errs[i] = s.parse(src, exists(src.ext), hasFunc, stubs)
+		})
+	}
+	wg.Wait()
+	for i, id := range ids {
+		f := parsed[i]
+		if f == nil {
 			continue
-		}
-		f := &file{name: src.name, trees: trees}
-		if result != nil {
-			f.path, f.lines, f.blade = src.path, result.Lines, true
-			c.blade[src.name] = f
-		}
-		for _, tree := range f.ordered() {
-			f.refs = append(f.refs, references(tree.Root)...)
 		}
 		c.files[id] = f
-		lib[src.name] = f
+		if f.blade {
+			c.blade[f.name] = f
+		}
+		if sources[id].ext == ".txt" {
+			c.text[f.name] = f
+		} else {
+			c.html[f.name] = f
+		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return &compiled{err: err}
@@ -443,6 +432,37 @@ func (s *Set) compile(previous *compiled) *compiled {
 	}
 
 	return c
+}
+
+// parse compiles a view's source, when it's Blade, and parses its trees.
+// Views parse in parallel, so it only reads what they share.
+func (s *Set) parse(src source, exists, hasFunc func(string) bool, stubs texttemplate.FuncMap) (*file, error) {
+	var result *bladec.Result
+	if src.blade {
+		var err error
+		options := s.options.Blade.Options(src.name, exists, hasFunc)
+		if result, err = bladec.Compile(s.options.Blade.Precompile(src.text), options); err != nil {
+			return nil, bladeError(src.path, err)
+		}
+		src.text = result.Source
+	}
+	trees, err := parseTrees(src, stubs)
+	if err != nil {
+		if result != nil {
+			err = mapLines(err, src.name, src.path, result.Lines)
+		}
+
+		return nil, fmt.Errorf("view: %s doesn't parse: %w", src.path, err)
+	}
+	f := &file{name: src.name, trees: trees}
+	if result != nil {
+		f.path, f.lines, f.blade = src.path, result.Lines, true
+	}
+	for _, tree := range f.ordered() {
+		f.refs = append(f.refs, references(tree.Root)...)
+	}
+
+	return f, nil
 }
 
 // keepViews keeps the views built before whose files all stayed the same,

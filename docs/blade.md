@@ -684,6 +684,8 @@ Blade: []blade.Extension{
 
 The source is parsed with the view, so `html/template` escapes what it writes. `args.Raw` returns the arguments as the view wrote them, and `args.Len` counts them.
 
+Laravel compiles views in parallel, so a directive's function may run for several views at once. Guard any state it shares with a lock.
+
 <a name="custom-if-statements"></a>
 ### Custom if statements
 
