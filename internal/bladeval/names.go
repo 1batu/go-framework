@@ -3,6 +3,7 @@ package bladeval
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ExportName returns the exported Go name for an attribute, prop, slot,
@@ -64,9 +65,45 @@ var initialisms = map[string]bool{
 	"UTF8": true, "VM": true, "XML": true, "XMPP": true, "XSRF": true, "XSS": true,
 }
 
+var separators = strings.NewReplacer("-", "", "_", "")
+
 // NormalizeName makes user-id, userId, and user_id the same name.
 func NormalizeName(name string) string {
-	return strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(name))
+	return strings.ToLower(separators.Replace(name))
+}
+
+// SameName reports whether a and b are the same name once normalized, as
+// NormalizeName does, without allocating for ASCII names.
+func SameName(a, b string) bool {
+	i, j := 0, 0
+	for {
+		for i < len(a) && (a[i] == '-' || a[i] == '_') {
+			i++
+		}
+		for j < len(b) && (b[j] == '-' || b[j] == '_') {
+			j++
+		}
+		if i == len(a) || j == len(b) {
+			return i == len(a) && j == len(b)
+		}
+		x, y := a[i], b[j]
+		if x >= utf8.RuneSelf || y >= utf8.RuneSelf {
+			return NormalizeName(a[i:]) == NormalizeName(b[j:])
+		}
+		if lower(x) != lower(y) {
+			return false
+		}
+		i++
+		j++
+	}
+}
+
+func lower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+
+	return c
 }
 
 // ComponentViews returns the views an anonymous component's tag may name,

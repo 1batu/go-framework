@@ -102,7 +102,7 @@ func (c *compiler) component(name string) (Component, bool) {
 
 func missingRequired(component Component, attrs []attr) string {
 	for _, required := range component.Required {
-		if !slices.ContainsFunc(attrs, func(a attr) bool { return bladeval.NormalizeName(a.name) == bladeval.NormalizeName(required) }) {
+		if !slices.ContainsFunc(attrs, func(a attr) bool { return bladeval.SameName(a.name, required) }) {
 			return required
 		}
 	}

@@ -226,7 +226,7 @@ func (c *ClassComponent) build(ctx context.Context, bag view.Attributes) (any, e
 
 func (c *ClassComponent) prop(name string) (prop, bool) {
 	for _, p := range c.props {
-		if bladeval.NormalizeName(p.name) == bladeval.NormalizeName(name) {
+		if bladeval.SameName(p.name, name) {
 			return p, true
 		}
 	}
@@ -247,10 +247,11 @@ func setProps(data, props any) error {
 		return fmt.Errorf("@props takes an array: %w", err)
 	}
 	var names []any
+	given := bag.Pairs()
 	for _, p := range pairs {
 		name, fallback, hasDefault := propDefault(p)
 		key := bladeval.ExportName(name)
-		value, found := attribute(bag, name)
+		value, found := attribute(given, name)
 		switch {
 		case found:
 			m[key] = value
@@ -259,8 +260,8 @@ func setProps(data, props any) error {
 		default:
 			m[key] = nil
 		}
-		for _, pair := range bag.Pairs() {
-			if bladeval.NormalizeName(pair.Key.(string)) == bladeval.NormalizeName(name) {
+		for _, pair := range given {
+			if bladeval.SameName(pair.Key.(string), name) {
 				names = append(names, pair.Key)
 			}
 		}
@@ -278,9 +279,9 @@ func propDefault(p bladeval.Pair) (name string, fallback any, hasDefault bool) {
 	return bladeval.KeyString(p.Key), p.Value, true
 }
 
-func attribute(bag view.Attributes, name string) (any, bool) {
-	for _, pair := range bag.Pairs() {
-		if bladeval.NormalizeName(pair.Key.(string)) == bladeval.NormalizeName(name) {
+func attribute(given []bladeval.Pair, name string) (any, bool) {
+	for _, pair := range given {
+		if bladeval.SameName(pair.Key.(string), name) {
 			return pair.Value, true
 		}
 	}
@@ -331,7 +332,7 @@ func parentValue(parent any, name string) any {
 			return value
 		}
 		if bag, ok := m["Attributes"].(view.Attributes); ok {
-			value, _ := attribute(bag, name)
+			value, _ := attribute(bag.Pairs(), name)
 			return value
 		}
 
