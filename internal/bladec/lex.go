@@ -2,6 +2,7 @@ package bladec
 
 import (
 	"fmt"
+	gotoken "go/token"
 	"strings"
 )
 
@@ -29,7 +30,7 @@ type token struct {
 	args    string
 	hasArgs bool
 	// newline reports whether a newline followed the directive, which the
-	// compiled view leaves out as PHP does.
+	// compiled view leaves out, as Blade does.
 	newline     bool
 	attrs       []attr
 	selfClosing bool
@@ -44,7 +45,7 @@ type attr struct {
 	bound bool
 	// bare attributes have no value, as in disabled.
 	bare bool
-	// spread is an {{ $attributes }} written inside the tag.
+	// spread is an {{ Attributes }} written inside the tag.
 	spread bool
 }
 
@@ -166,7 +167,7 @@ func (l *lexer) comment() error {
 
 func (l *lexer) echo(open, closing string, kind tokenKind) error {
 	line := l.line
-	end := strings.Index(l.src[l.pos+len(open):], closing)
+	end := echoEnd(l.src[l.pos+len(open):], closing)
 	if end < 0 {
 		return l.errorf(line, "%s is never closed with %s", open, closing)
 	}
@@ -196,14 +197,14 @@ func (l *lexer) directive() error {
 	switch name {
 	case "verbatim":
 		return l.block(start, i, "@endverbatim", func(body string) { l.writeText(body) })
-	case "php":
+	case "go":
 		j := i
 		for j < len(l.src) && (l.src[j] == ' ' || l.src[j] == '\t') {
 			j++
 		}
 		if j >= len(l.src) || l.src[j] != '(' {
-			return l.block(start, i, "@endphp", func(body string) {
-				l.emit(token{kind: tokDirective, line: line, text: "php", args: body, hasArgs: true, raw: "@php"})
+			return l.block(start, i, "@endgo", func(body string) {
+				l.emit(token{kind: tokDirective, line: line, text: "go", args: body, hasArgs: true, raw: "@go"})
 			})
 		}
 	}
@@ -265,8 +266,8 @@ func matchParen(src string, open int) (int, error) {
 	depth := 0
 	for i := open; i < len(src); i++ {
 		switch src[i] {
-		case '\'', '"':
-			_, end, err := scanString(src, i)
+		case '\'', '"', '`':
+			end, err := scanString(src, i)
 			if err != nil {
 				return 0, err
 			}
@@ -383,37 +384,114 @@ func lexAttrs(src string, i int) ([]attr, int, bool, error) {
 		switch {
 		case strings.HasPrefix(a.name, "::"):
 			a.name = a.name[1:]
-		case strings.HasPrefix(a.name, ":$"):
-			// :$userId passes $userId as the user-id attribute.
-			a.bound = true
-			a.value = a.name[1:]
-			a.name = kebab(a.name[2:])
 		case strings.HasPrefix(a.name, ":"):
 			a.bound = true
 			a.name = a.name[1:]
 		}
-		if i < len(src) && src[i] == '=' {
+		switch {
+		case i < len(src) && src[i] == '=':
 			i++
 			if i >= len(src) || src[i] != '"' && src[i] != '\'' {
 				return nil, 0, false, fmt.Errorf("%s's value must be quoted", a.name)
 			}
-			end := i + 1
-			for end < len(src) && src[end] != src[i] {
-				end++
-			}
-			if end >= len(src) {
+			end, ok := attrEnd(src, i, a.bound)
+			if !ok {
 				return nil, 0, false, fmt.Errorf("%s's value is never closed", a.name)
 			}
 			a.value = src[i+1 : end]
 			i = end + 1
-		} else if !strings.HasPrefix(a.value, "$") {
+		case a.bound:
+			// :order passes the variable order as the order attribute.
+			if !gotoken.IsIdentifier(a.name) {
+				return nil, 0, false, fmt.Errorf(":%s needs a value, or the name of a variable", a.name)
+			}
+			a.value = a.name
+		default:
 			a.bare = true
 		}
 		attrs = append(attrs, a)
 	}
 }
 
-// kebab turns userId into user-id.
-func kebab(name string) string {
-	return strings.ToLower(strings.Join(splitWords(name), "-"))
+// attrEnd returns the index of the quote that closes the attribute value
+// opening at src[open]. The quote doesn't close the value inside a {{ }}
+// echo, or inside a bound value's parentheses, brackets, or braces, so
+// those may hold Go strings.
+func attrEnd(src string, open int, bound bool) (int, bool) {
+	depth := 0
+	for i := open + 1; i < len(src); i++ {
+		switch c := src[i]; {
+		case c == src[open] && depth == 0:
+			return i, true
+		case !bound && strings.HasPrefix(src[i:], "{{"):
+			end := echoEnd(src[i+2:], "}}")
+			if end < 0 {
+				return 0, false
+			}
+			i += 2 + end + 1
+		case bound && (c == '"' || c == '\'' || c == '`'):
+			end, err := scanString(src, i)
+			if err != nil {
+				return 0, false
+			}
+			i = end - 1
+		case bound && (c == '(' || c == '[' || c == '{'):
+			depth++
+		case bound && (c == ')' || c == ']' || c == '}'):
+			depth--
+		}
+	}
+
+	return 0, false
+}
+
+// scanString returns the index after the Go string or rune literal that
+// starts at src[start].
+// echoEnd returns the index of closing in src outside Go strings and
+// braces, so an echo may hold a literal such as []M{{"a": 1}}, or -1.
+func echoEnd(src, closing string) int {
+	depth := 0
+	for i := 0; i < len(src); i++ {
+		if depth <= 0 && strings.HasPrefix(src[i:], closing) {
+			return i
+		}
+		switch src[i] {
+		case '"', '\'', '`':
+			end, err := scanString(src, i)
+			if err != nil {
+				return -1
+			}
+			i = end - 1
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+	}
+
+	return -1
+}
+
+func scanString(src string, start int) (int, error) {
+	quote := src[start]
+	for i := start + 1; i < len(src); i++ {
+		switch src[i] {
+		case quote:
+			return i + 1, nil
+		case '\\':
+			if quote != '`' {
+				i++
+			}
+		}
+	}
+
+	return 0, fmt.Errorf("the string is never closed")
+}
+
+func isIdentStart(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
+
+func isIdentPart(c byte) bool {
+	return isIdentStart(c) || c >= '0' && c <= '9'
 }

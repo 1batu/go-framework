@@ -3,11 +3,15 @@
 package bladec
 
 import (
+	"errors"
 	"fmt"
+	"go/ast"
+	gotoken "go/token"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Options are what compiling one view needs to know about the application.
@@ -24,9 +28,9 @@ type Options struct {
 	Directive func(name string) (Directive, bool)
 	// If reports whether name is a custom if directive, such as @disk.
 	If func(name string) bool
-	// Class reports whether name is an exposed class, and whether it has
-	// the member.
-	Class func(name, member string) (classExists, memberExists bool)
+	// Exposed reports whether name is exposed with blade.Expose, and
+	// whether it has the member.
+	Exposed func(name, member string) (exists, hasMember bool)
 }
 
 // A Component is what a component tag renders.
@@ -40,7 +44,7 @@ type Component struct {
 }
 
 // A Directive compiles a custom directive's arguments into template source.
-// compile compiles one PHP expression into a template operand.
+// compile compiles one Go expression into a template operand.
 type Directive func(args string, compile func(expr string) (string, error)) (string, error)
 
 // A Result is a compiled view.
@@ -68,7 +72,7 @@ func Compile(src string, options Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &compiler{opts: options, tokens: tokens, uses: map[string]string{}, main: &buffer{}}
+	c := &compiler{opts: options, tokens: tokens, main: &buffer{}}
 	c.out = c.main
 	c.scopes = []*scope{{root: "$", boundary: true}}
 	if err := c.run(); err != nil {
@@ -92,8 +96,8 @@ func SplitArgs(args string) []string {
 	depth, start := 0, 0
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case '\'', '"':
-			if _, end, err := scanString(args, i); err == nil {
+		case '\'', '"', '`':
+			if end, err := scanString(args, i); err == nil {
 				i = end - 1
 			}
 		case '(', '[', '{':
@@ -139,6 +143,8 @@ type scope struct {
 	// boundary scopes start a define, which sees no variables but those
 	// it declares.
 	boundary bool
+	// counter is the variable of a counting @for, which the body can't change.
+	counter string
 }
 
 // A block is a directive or tag that the view hasn't closed yet.
@@ -169,7 +175,6 @@ type compiler struct {
 	count   int
 	extends string
 	data    string
-	uses    map[string]string
 	// injects are the file's top-level @inject variables, which each of
 	// its sections declares again, since a section is its own template.
 	injects [][2]string
@@ -196,7 +201,7 @@ func (c *compiler) run() error {
 			var raw bool
 			raw, err = c.directive(t)
 			if err == nil && t.newline && !raw {
-				// The newline isn't output, as PHP drops the one after ?>, but the
+				// The newline isn't output, as Blade drops it, but the
 				// comment keeps the compiled lines in step with the view's.
 				c.out.write("{{/*\n*/}}", t.line)
 			}
@@ -270,7 +275,7 @@ func (c *compiler) echo(t token) error {
 	return nil
 }
 
-// expr compiles a PHP expression in the current scope.
+// expr compiles a Go expression in the current scope.
 func (c *compiler) expr(src string) (string, error) {
 	operand, err := compileExpr(src, c)
 	if err != nil {
@@ -286,7 +291,7 @@ func (c *compiler) args(src string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", strings.TrimSpace(src), err)
 	}
-	operands, err := (&exprEmitter{scope: c}).emitAll(nodes)
+	operands, err := (&emitter{scope: c}).emitAll(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", strings.TrimSpace(src), err)
 	}
@@ -323,12 +328,9 @@ func (c *compiler) popScope() {
 	}
 }
 
-// declare declares $name in the current scope, and returns the action that
-// sets it to value.
+// declare declares the variable name in the current scope, and returns the
+// action that sets it to value.
 func (c *compiler) declare(name, value string) string {
-	if c.visible(name) {
-		return "$" + name + " = " + value
-	}
 	s := c.scope()
 	if s.locals == nil {
 		s.locals = map[string]bool{}
@@ -338,7 +340,7 @@ func (c *compiler) declare(name, value string) string {
 	return "$" + name + " := " + value
 }
 
-// visible reports whether $name is a template variable here.
+// visible reports whether the view set a variable named name here.
 func (c *compiler) visible(name string) bool {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if c.scopes[i].locals[name] {
@@ -366,46 +368,92 @@ func (c *compiler) visibleLocals() []string {
 	return slices.Sorted(maps.Keys(names))
 }
 
-func (c *compiler) variable(name string, safe bool) (string, error) {
+// changeable returns an error if the body of a counting @for would change
+// its counter, which bladeFor counts on its own.
+func (c *compiler) changeable(name string) error {
+	for _, s := range slices.Backward(c.scopes) {
+		if s.locals[name] {
+			if s.counter == name {
+				return fmt.Errorf("%s is the loop's counter: the @for clause steps it, so set another variable", name)
+			}
+
+			return nil
+		}
+		if s.boundary {
+			return nil
+		}
+	}
+
+	return nil
+}
+
+// outside returns the kind of define that hides name, a variable that the
+// view set outside it, or "".
+func (c *compiler) outside(name string) string {
+	hidden := false
+	for _, s := range slices.Backward(c.scopes) {
+		if hidden && s.locals[name] {
+			for _, b := range slices.Backward(c.blocks) {
+				if b.define != "" {
+					return b.kind
+				}
+			}
+		}
+		hidden = hidden || s.boundary
+	}
+
+	return ""
+}
+
+func (c *compiler) local(name string) bool {
+	return c.visible(name)
+}
+
+// ident returns the operand of a name: a variable the view set, a value
+// that Blade gives every view, or a field of the view's data, which has an
+// exported name.
+func (c *compiler) ident(name string) (string, error) {
 	if c.visible(name) {
 		return "$" + name, nil
 	}
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if line, ok := c.scopes[i].expired[name]; ok {
-			return "", fmt.Errorf("$%s is set inside a block that ended on line %d, so it isn't set here: set it before the block", name, line)
+			return "", fmt.Errorf("%s is set inside a block that ended on line %d, so it isn't set here: set it before the block", name, line)
 		}
 		if c.scopes[i].boundary {
 			break
 		}
+	}
+	if kind := c.outside(name); kind != "" {
+		return "", fmt.Errorf("%s is set outside this @%s, which sees only the view's data and @inject: set it inside the @%s", name, kind, kind)
 	}
 	switch name {
 	case "errors":
 		return "(bladeErrors (errors))", nil
 	case "ctx":
 		return "(bladeCtx)", nil
-	case "component", "__data":
-		return c.root(), nil
-	case "this", "__env", "app":
-		return "", fmt.Errorf("$%s isn't available in Blade for Go", name)
+	case "_":
+		return "", fmt.Errorf("cannot use _ as a value")
 	}
-	if safe {
-		return call("bladeGet", c.root(), quote(exportName(name))), nil
+	if exists, _ := c.exposed(name, ""); exists {
+		return "", fmt.Errorf("%s is exposed with blade.Expose: read its members, as in %s.Name", name, name)
+	}
+	if isExported(name) {
+		return c.root() + "." + name, nil
+	}
+	if c.hasFunc(name) {
+		return "", fmt.Errorf("%s is a function: call it, as in %s()", name, name)
 	}
 
-	return c.root() + "." + exportName(name), nil
+	return "", fmt.Errorf("undefined: %s: the view's data has exported names, such as %s, and @go, @for, and @inject set variables", name, withFirst(name, unicode.ToUpper))
 }
 
-func (c *compiler) class(name string) (string, error) {
-	if exposed, ok := c.uses[name]; ok {
-		return exposed, nil
-	}
-	if c.opts.Class != nil {
-		if ok, _ := c.opts.Class(name, ""); ok {
-			return name, nil
-		}
+func (c *compiler) exposed(name, member string) (bool, bool) {
+	if c.opts.Exposed == nil {
+		return false, false
 	}
 
-	return "", fmt.Errorf("unknown class %s: expose it with blade.Expose, then import it with @use", name)
+	return c.opts.Exposed(name, member)
 }
 
 func (c *compiler) hasFunc(name string) bool {
@@ -536,14 +584,14 @@ func describe(kinds []string) string {
 	return strings.Join(names, " or ")
 }
 
-var ifKinds = []string{"if", "unless", "isset", "empty", "auth", "guest", "can", "cannot", "canany", "env", "production", "error", "session", "hasSection", "sectionMissing", "custom"}
+var ifKinds = []string{"if", "unless", "auth", "guest", "can", "cannot", "canany", "env", "production", "error", "session", "hasSection", "sectionMissing", "custom"}
 
 // --- directives ---
 
 // directive compiles a directive, and reports whether it wasn't one and
 // so stayed as text.
 func (c *compiler) directive(t token) (bool, error) {
-	if t.text != "case" && t.text != "default" && t.text != "break" && t.text != "endswitch" {
+	if t.text != "case" && t.text != "default" && !(t.text == "break" && !t.hasArgs) && t.text != "endswitch" {
 		if err := c.flushCases(); err != nil {
 			return false, err
 		}
@@ -573,15 +621,24 @@ func (c *compiler) directive(t token) (bool, error) {
 }
 
 var unsupported = map[string]string{
-	"while":           "loop over a list with @foreach, or build the list in Go",
+	"foreach":         "write a Go range clause, as in @for (_, order := range Orders)",
+	"forelse":         "write @for with @empty, as in @for (_, order := range Orders) … @empty … @endfor",
+	"endforeach":      "close @for with @endfor",
+	"while":           "loop with @for over a list, or build the list in Go",
+	"php":             "write Go statements in @go … @endgo",
+	"endphp":          "write Go statements in @go … @endgo",
+	"use":             "exposed names are in scope in every view, as in OrderStatus.Shipped",
+	"isset":           "compare with nil, as in @if (order != nil)",
+	"endisset":        "compare with nil, as in @if (order != nil)",
+	"endempty":        "check the length, as in @if (len(Orders) == 0)",
 	"lang":            "Laravel for Go has no translations yet",
 	"choice":          "Laravel for Go has no translations yet",
 	"component":       "write the component as a tag, such as <x-alert>",
 	"slot":            "write the slot as a tag, such as <x-slot:title>",
 	"unset":           "variables end with the block that sets them",
-	"livewire":        "Livewire needs PHP",
-	"livewireStyles":  "Livewire needs PHP",
-	"livewireScripts": "Livewire needs PHP",
+	"livewire":        "Livewire is a PHP library",
+	"livewireStyles":  "Livewire is a PHP library",
+	"livewireScripts": "Livewire is a PHP library",
 }
 
 func (c *compiler) custom(t token, compile Directive) error {
@@ -668,29 +725,11 @@ func init() {
 		"else": func(c *compiler, t token) error {
 			return c.orElse("else", "else", ifKinds...)
 		},
-		"isset": func(c *compiler, t token) error {
-			operands, err := c.safeArgs(t.args)
-			if err != nil {
-				return err
-			}
-			c.open("isset", "if "+call("bladeIsset", operands...))
-
-			return nil
-		},
 		"empty": func(c *compiler, t token) error {
-			if !t.hasArgs {
-				return c.orElse("empty", "else", "forelse")
+			if t.hasArgs {
+				return c.errorf("@empty is the content of a @for with nothing to loop over: to check a value, write @if (len(Orders) == 0)")
 			}
-			operands, err := c.safeArgs(t.args)
-			if err != nil {
-				return err
-			}
-			if len(operands) != 1 {
-				return c.errorf("@empty takes one value")
-			}
-			c.open("empty", "if "+call("bladeEmpty", operands[0]))
-
-			return nil
+			return c.orElse("empty", "else", "for")
 		},
 		"auth":       guard("auth", "if auth"),
 		"guest":      guard("guest", "if guest"),
@@ -738,8 +777,6 @@ func init() {
 
 		"endif":         ender("endif", "if", "hasSection", "sectionMissing"),
 		"endunless":     ender("endunless", "unless"),
-		"endisset":      ender("endisset", "isset"),
-		"endempty":      ender("endempty", "empty"),
 		"endauth":       ender("endauth", "auth"),
 		"endguest":      ender("endguest", "guest"),
 		"endcan":        ender("endcan", "can"),
@@ -750,22 +787,17 @@ func init() {
 		"enderror":      ender("enderror", "error"),
 		"endsession":    ender("endsession", "session"),
 
-		"foreach":    foreach("foreach"),
-		"forelse":    foreach("forelse"),
-		"endforeach": ender("endforeach", "foreach"),
-		"endforelse": ender("endforelse", "forelse"),
-		"for":        forDirective,
-		"endfor":     ender("endfor", "for"),
-		"break":      loopControl("break"),
-		"continue":   loopControl("continue"),
-		"switch":     switchDirective,
-		"case":       caseDirective,
-		"default":    defaultDirective,
-		"endswitch":  endSwitch,
+		"for":       forDirective,
+		"endfor":    ender("endfor", "for"),
+		"break":     loopControl("break"),
+		"continue":  loopControl("continue"),
+		"switch":    switchDirective,
+		"case":      caseDirective,
+		"default":   defaultDirective,
+		"endswitch": endSwitch,
 
-		"php":    phpDirective,
+		"go":     goDirective,
 		"inject": inject,
-		"use":    use,
 
 		"csrf": func(c *compiler, t token) error { c.action("csrfField"); return nil },
 		"method": func(c *compiler, t token) error {
@@ -835,8 +867,8 @@ func init() {
 	}
 }
 
-// cond returns the directive's one argument as a condition that PHP's
-// rules make true or false, where "0" and an empty list are false.
+// cond returns the directive's one argument as a condition, which is false
+// for a zero value, an empty list or map, and an empty slot.
 func (c *compiler) cond(t token) (string, error) {
 	operand, err := c.single(t)
 
@@ -855,35 +887,25 @@ func (c *compiler) single(t token) (string, error) {
 	return operands[0], nil
 }
 
-func (c *compiler) safeArgs(src string) ([]string, error) {
-	nodes, err := parseArgs(src)
-	if err != nil {
-		return nil, err
-	}
-
-	return (&exprEmitter{scope: c, safe: true}).emitAll(nodes)
-}
-
-// flatArgs compiles arguments, spreading a list literal into its items,
-// as @vite(['a.css', 'b.js']) and @env(['local', 'staging']) take.
+// flatArgs compiles arguments, spreading a slice literal into its items,
+// as @vite([]string{"a.css", "b.js"}) and @env("local", "staging") take.
 func (c *compiler) flatArgs(src string) ([]string, error) {
 	nodes, err := parseArgs(src)
 	if err != nil {
 		return nil, err
 	}
-	var flat []node
+	var flat []ast.Expr
 	for _, n := range nodes {
-		array, ok := n.(arrayNode)
-		if !ok {
-			flat = append(flat, n)
-			continue
+		if lit, ok := n.(*ast.CompositeLit); ok {
+			if _, isSlice := lit.Type.(*ast.ArrayType); isSlice {
+				flat = append(flat, lit.Elts...)
+				continue
+			}
 		}
-		for _, item := range array.items {
-			flat = append(flat, item.value)
-		}
+		flat = append(flat, n)
 	}
 
-	return (&exprEmitter{scope: c}).emitAll(flat)
+	return (&emitter{scope: c}).emitAll(flat)
 }
 
 // literalArg returns a directive's single string argument.
@@ -906,9 +928,8 @@ func (c *compiler) literalArgs(t token) ([]string, error) {
 	}
 	names := make([]string, len(nodes))
 	for i, n := range nodes {
-		lit, ok := n.(litNode)
-		value, err := strconv.Unquote(lit.value)
-		if !ok || err != nil {
+		value, ok := stringLiteral(n)
+		if !ok {
 			return nil, c.errorf("@%s takes a quoted name, not %s", t.text, strings.TrimSpace(t.args))
 		}
 		names[i] = value
@@ -952,13 +973,13 @@ func (c *compiler) ability(t token) (string, error) {
 		return "", err
 	}
 	if len(nodes) != 1 {
-		return "", c.errorf("@%s takes one ability, such as @%s(updatePost($post)): Laravel for Go checks abilities that policies return, not names", t.text, t.text)
+		return "", c.errorf("@%s takes one ability, such as @%s(updatePost(post)): Laravel for Go checks abilities that policies return, not names", t.text, t.text)
 	}
-	if _, ok := nodes[0].(litNode); ok {
-		return "", c.errorf("@%s takes an ability, such as @%s(updatePost($post)), not a name: add the policy to ViewFuncs", t.text, t.text)
+	if _, ok := stringLiteral(nodes[0]); ok {
+		return "", c.errorf("@%s takes an ability, such as @%s(updatePost(post)), not a name: add the policy to ViewFuncs", t.text, t.text)
 	}
 
-	return (&exprEmitter{scope: c}).emit(nodes[0])
+	return (&emitter{scope: c}).emit(nodes[0])
 }
 
 func ability(kind, format string) handler {
@@ -1062,121 +1083,132 @@ func attribute(name string) handler {
 
 // --- loops ---
 
-func foreach(kind string) handler {
-	return func(c *compiler, t token) error {
-		items, key, value, err := splitForeach(t.args)
-		if err != nil {
-			return c.errorf("@%s: %v", kind, err)
-		}
-		operand, err := c.expr(items)
-		if err != nil {
-			return err
-		}
-		parent := "nil"
-		if c.visible("loop") {
-			parent = "$loop"
-		}
-		c.action("range $loop := bladeLoop " + operand + " " + parent)
-		c.push(&block{kind: kind, end: "end"})
-		c.pushScope()
-		c.scope().locals = map[string]bool{"loop": true}
-		if key != "" {
-			c.action(c.declare(key, "$loop.Key"))
-		}
-		c.action(c.declare(value, "$loop.Value"))
-
-		return nil
-	}
-}
-
-// splitForeach splits "$items as $key => $value".
-func splitForeach(args string) (items, key, value string, err error) {
-	i := -1
-	for j := 0; j+4 <= len(args); j++ {
-		if strings.EqualFold(args[j:j+4], " as ") {
-			i = j
-		}
-	}
-	if i < 0 {
-		return "", "", "", fmt.Errorf("expected $items as $item")
-	}
-	items = args[:i]
-	target := strings.TrimSpace(args[i+4:])
-	if k, v, ok := strings.Cut(target, "=>"); ok {
-		key, value = strings.TrimSpace(k), strings.TrimSpace(v)
-	} else {
-		value = target
-	}
-	for _, name := range []string{key, value} {
-		if name != "" && (!strings.HasPrefix(name, "$") || len(name) < 2) {
-			return "", "", "", fmt.Errorf("%s must be a variable", name)
-		}
-	}
-
-	return items, strings.TrimPrefix(key, "$"), strings.TrimPrefix(value, "$"), nil
-}
-
+// forDirective compiles a Go for clause: a range over a value, or a
+// counter, as in @for (i := 0; i < 3; i++).
 func forDirective(c *compiler, t token) error {
-	parts := strings.Split(t.args, ";")
-	if len(parts) != 3 {
-		return c.errorf("@for takes $i = start; $i < end; $i++")
+	statements, _, err := parseStatements("for " + t.args + " {}")
+	if err != nil || len(statements) != 1 {
+		return c.errorf("@for takes a Go for clause, as in @for (_, order := range Orders)")
 	}
-	init, err := parseStatements(parts[0])
-	if err != nil || len(init) != 1 {
-		return c.errorf("@for's first part must set the counter, as in $i = 0")
+	switch loop := statements[0].(type) {
+	case *ast.RangeStmt:
+		return c.rangeLoop(loop)
+	case *ast.ForStmt:
+		return c.counterLoop(loop)
 	}
-	start, ok := init[0].(assignNode)
-	if !ok || start.op != "=" {
-		return c.errorf("@for's first part must set the counter, as in $i = 0")
+
+	return c.errorf("@for takes a Go for clause, as in @for (_, order := range Orders)")
+}
+
+func (c *compiler) rangeLoop(loop *ast.RangeStmt) error {
+	if loop.Key != nil && loop.Tok != gotoken.DEFINE {
+		return c.errorf("@for's range clause declares its variables with :=")
 	}
-	cond, err := parseExpr(parts[1])
+	items, err := (&emitter{scope: c}).emit(loop.X)
 	if err != nil {
 		return c.errorf("@for: %v", err)
 	}
-	bound, ok := cond.(binaryNode)
-	if v, isVar := bound.l.(varNode); !ok || !isVar || v.name != start.target || !slices.Contains([]string{"<", "<=", ">", ">="}, bound.op) {
-		return c.errorf("@for's condition must compare the counter, as in $i < 10")
+	parent := "nil"
+	if c.visible("loop") {
+		parent = "$loop"
 	}
-	steps, err := parseStatements(parts[2])
-	if err != nil || len(steps) != 1 {
-		return c.errorf("@for's last part must step the counter, as in $i++")
+	c.action("range $loop := bladeLoop " + items + " " + parent)
+	c.push(&block{kind: "for", end: "end"})
+	c.pushScope()
+	c.scope().locals = map[string]bool{"loop": true}
+	for i, target := range []ast.Expr{loop.Key, loop.Value} {
+		if target == nil {
+			continue
+		}
+		id, ok := target.(*ast.Ident)
+		if !ok {
+			return c.errorf("@for's range clause sets variables, not %T", target)
+		}
+		if id.Name == "_" {
+			continue
+		}
+		c.action(c.declare(id.Name, []string{"$loop.Key", "$loop.Value"}[i]))
 	}
-	step, ok := steps[0].(assignNode)
-	if !ok || step.target != start.target {
-		return c.errorf("@for's last part must step the counter, as in $i++")
+
+	return nil
+}
+
+// counterLoop compiles @for (i := start; i < end; i++), where the
+// condition compares the counter and the post statement steps it.
+func (c *compiler) counterLoop(loop *ast.ForStmt) error {
+	usage := "@for's counter is written i := start; i < end; i++"
+	start, ok := loop.Init.(*ast.AssignStmt)
+	if !ok || start.Tok != gotoken.DEFINE || len(start.Lhs) != 1 || len(start.Rhs) != 1 {
+		return c.errorf("%s", usage)
 	}
+	counter, ok := start.Lhs[0].(*ast.Ident)
+	if !ok {
+		return c.errorf("%s", usage)
+	}
+	bound, ok := loop.Cond.(*ast.BinaryExpr)
+	if !ok || !isIdent(bound.X, counter.Name) || !slices.Contains([]gotoken.Token{gotoken.LSS, gotoken.LEQ, gotoken.GTR, gotoken.GEQ}, bound.Op) {
+		return c.errorf("%s: the condition compares the counter", usage)
+	}
+	emitter := &emitter{scope: c}
 	by := "1"
-	switch step.op {
-	case "++":
-	case "--":
-		by = "-1"
-	case "+=", "-=":
-		operand, err := (&exprEmitter{scope: c}).emit(step.value)
+	switch step := loop.Post.(type) {
+	case *ast.IncDecStmt:
+		if !isIdent(step.X, counter.Name) {
+			return c.errorf("%s: the last part steps the counter", usage)
+		}
+		if step.Tok == gotoken.DEC {
+			by = "-1"
+		}
+	case *ast.AssignStmt:
+		if len(step.Lhs) != 1 || !isIdent(step.Lhs[0], counter.Name) || step.Tok != gotoken.ADD_ASSIGN && step.Tok != gotoken.SUB_ASSIGN {
+			return c.errorf("%s: the last part steps the counter", usage)
+		}
+		operand, err := emitter.emit(step.Rhs[0])
 		if err != nil {
-			return err
+			return c.errorf("@for: %v", err)
 		}
 		by = operand
-		if step.op == "-=" {
+		if step.Tok == gotoken.SUB_ASSIGN {
 			by = call("bladeNeg", operand)
 		}
 	default:
-		return c.errorf("@for's last part must step the counter, as in $i++")
+		return c.errorf("%s: the last part steps the counter", usage)
 	}
-	emitter := &exprEmitter{scope: c}
-	from, err := emitter.emit(start.value)
+	from, err := emitter.emit(start.Rhs[0])
 	if err != nil {
-		return err
+		return c.errorf("@for: %v", err)
 	}
-	to, err := emitter.emit(bound.r)
+	to, err := emitter.emit(bound.Y)
 	if err != nil {
-		return err
+		return c.errorf("@for: %v", err)
 	}
-	c.action("range $" + start.target + " := " + strings.Trim(call("bladeFor", from, to, by, quote(bound.op)), "()"))
+	c.action("range $" + counter.Name + " := " + strings.Trim(call("bladeFor", from, to, by, quote(bound.Op.String())), "()"))
 	c.push(&block{kind: "for", end: "end"})
 	c.pushScope()
-	c.scope().locals = map[string]bool{start.target: true}
+	c.scope().locals = map[string]bool{counter.Name: true}
+	c.scope().counter = counter.Name
 
 	return nil
+}
+
+func isIdent(n ast.Expr, name string) bool {
+	id, ok := n.(*ast.Ident)
+
+	return ok && id.Name == name
+}
+
+// inLoop reports whether the current define is inside a @for.
+func (c *compiler) inLoop() bool {
+	for _, b := range slices.Backward(c.blocks) {
+		if b.kind == "for" {
+			return true
+		}
+		if b.define != "" {
+			return false
+		}
+	}
+
+	return false
 }
 
 func loopControl(action string) handler {
@@ -1188,8 +1220,8 @@ func loopControl(action string) handler {
 				return nil
 			}
 		}
-		if !slices.ContainsFunc(c.blocks, func(b *block) bool { return b.kind == "foreach" || b.kind == "forelse" || b.kind == "for" }) {
-			return c.errorf("@%s must be inside a loop", action)
+		if !c.inLoop() {
+			return c.errorf("@%s must be inside a loop in the same block: a @push, @section, or slot inside a loop renders apart from it", action)
 		}
 		if !t.hasArgs {
 			c.action(action)
@@ -1246,13 +1278,18 @@ func caseDirective(c *compiler, t token) error {
 	if sw == nil {
 		return c.errorf("@case must be inside @switch")
 	}
-	value, err := c.single(t)
+	values, err := c.args(t.args)
 	if err != nil {
 		return err
 	}
+	if len(values) == 0 {
+		return c.errorf("@case takes one or more values")
+	}
 	// A case without @break ends where the next case starts.
 	sw.open = false
-	sw.pending = append(sw.pending, call("bladeEq", sw.subject, value))
+	for _, value := range values {
+		sw.pending = append(sw.pending, call("bladeEq", sw.subject, value))
+	}
 
 	return nil
 }
@@ -1318,51 +1355,152 @@ func endSwitch(c *compiler, t token) error {
 	return nil
 }
 
-// --- @php, @inject, @use ---
+// --- @go and @inject ---
 
-func phpDirective(c *compiler, t token) error {
-	statements, err := parseStatements(t.args)
+// goDirective compiles Go statements that set variables and call
+// functions, written as @go(statement) or @go … @endgo.
+func goDirective(c *compiler, t token) error {
+	statements, lines, err := parseStatements(t.args)
 	if err != nil {
-		return c.errorf("@php: %v", err)
+		var syntax *stmtError
+		if errors.As(err, &syntax) {
+			// An error at the end of the block is on its last statement.
+			lines := strings.Split(strings.TrimRight(t.args, " \t\r\n"), "\n")
+			line := min(syntax.line, len(lines))
+
+			return &Error{Line: t.line + line - 1, Message: "@go: " + syntax.message}
+		}
+
+		return c.errorf("@go: %v", err)
 	}
-	emitter := &exprEmitter{scope: c}
-	for _, statement := range statements {
-		assign, ok := statement.(assignNode)
-		if !ok {
-			operand, err := emitter.emit(statement)
-			if err != nil {
-				return c.errorf("@php: %v", err)
-			}
-			c.action("if " + operand)
-			c.action("end")
-			continue
+	for i, statement := range statements {
+		if err := c.statement(statement); err != nil {
+			return &Error{Line: t.line + lines[i] - 1, Message: fmt.Sprintf("@go: %v", err)}
 		}
-		var value string
-		if assign.value != nil {
-			if value, err = emitter.emit(assign.value); err != nil {
-				return c.errorf("@php: %v", err)
-			}
-		}
-		current := "$" + assign.target
-		if assign.op != "=" && !c.visible(assign.target) {
-			return c.errorf("@php: $%s must be set before %s", assign.target, assign.op)
-		}
-		switch assign.op {
-		case "+=", "-=", "*=", "/=", "%=":
-			value = call(map[string]string{"+=": "bladeAdd", "-=": "bladeSub", "*=": "bladeMul", "/=": "bladeDiv", "%=": "bladeMod"}[assign.op], current, value)
-		case ".=":
-			value = call("bladeConcat", current, value)
-		case "??=":
-			value = call("bladeCoalesce", current, value)
-		case "++":
-			value = call("bladeAdd", current, "1")
-		case "--":
-			value = call("bladeSub", current, "1")
-		}
-		c.action(c.declare(assign.target, value))
 	}
 
 	return nil
+}
+
+// assignOps are the functions of the assignment operators, such as +=.
+var assignOps = map[gotoken.Token]string{
+	gotoken.ADD_ASSIGN: "bladeAdd", gotoken.SUB_ASSIGN: "bladeSub", gotoken.MUL_ASSIGN: "bladeMul",
+	gotoken.QUO_ASSIGN: "bladeDiv", gotoken.REM_ASSIGN: "bladeMod",
+}
+
+func (c *compiler) statement(statement ast.Stmt) error {
+	emitter := &emitter{scope: c}
+	switch s := statement.(type) {
+	case *ast.AssignStmt:
+		if len(s.Lhs) != len(s.Rhs) {
+			return fmt.Errorf("assign one value to each variable")
+		}
+		values, err := emitter.emitAll(s.Rhs)
+		if err != nil {
+			return err
+		}
+		if len(values) > 1 {
+			// Go evaluates every value before it assigns any, as a swap needs.
+			for i, value := range values {
+				values[i] = "$" + c.uniqueVar()
+				c.action(values[i] + " := " + value)
+			}
+		}
+		for i, lhs := range s.Lhs {
+			if err := c.assign(lhs, s.Tok, values[i]); err != nil {
+				return err
+			}
+		}
+	case *ast.IncDecStmt:
+		fn := map[gotoken.Token]string{gotoken.INC: "bladeAdd", gotoken.DEC: "bladeSub"}[s.Tok]
+		id, ok := s.X.(*ast.Ident)
+		if !ok || !c.visible(id.Name) {
+			return fmt.Errorf("%s needs a variable the view set", s.Tok)
+		}
+		if err := c.changeable(id.Name); err != nil {
+			return err
+		}
+		c.action("$" + id.Name + " = " + call(fn, "$"+id.Name, "1"))
+	case *ast.ExprStmt:
+		if _, ok := s.X.(*ast.CallExpr); !ok {
+			return fmt.Errorf("a value on its own does nothing: set a variable, or call a function")
+		}
+		operand, err := emitter.emit(s.X)
+		if err != nil {
+			return err
+		}
+		c.action("$_ := " + operand)
+	case *ast.DeclStmt:
+		decl, ok := s.Decl.(*ast.GenDecl)
+		if !ok || decl.Tok != gotoken.VAR {
+			return fmt.Errorf("views declare variables, not types or constants")
+		}
+		for _, spec := range decl.Specs {
+			v := spec.(*ast.ValueSpec)
+			if len(v.Values) != len(v.Names) {
+				return fmt.Errorf("give each variable a value, as in var total = 0")
+			}
+			for i, name := range v.Names {
+				value, err := emitter.emit(v.Values[i])
+				if err != nil {
+					return err
+				}
+				c.action(c.declare(name.Name, value))
+			}
+		}
+	case *ast.EmptyStmt:
+	default:
+		return fmt.Errorf("@go sets variables and calls functions: write @if, @for, and @switch for the rest")
+	}
+
+	return nil
+}
+
+// assign sets the variable lhs to value with the assignment operator op.
+func (c *compiler) assign(lhs ast.Expr, op gotoken.Token, value string) error {
+	id, ok := lhs.(*ast.Ident)
+	if !ok {
+		return fmt.Errorf("views set variables, not fields or items: build the value in Go")
+	}
+	name := id.Name
+	if err := c.changeable(name); op != gotoken.DEFINE && err != nil {
+		return err
+	}
+	switch {
+	case name == "_":
+		c.action("$_ := " + value)
+	case op == gotoken.DEFINE:
+		c.action(c.declare(name, value))
+	case !c.visible(name):
+		if isExported(name) {
+			return fmt.Errorf("the view's data can't change: set a variable, as in %s := …", withFirst(name, unicode.ToLower))
+		}
+
+		return fmt.Errorf("undefined: %s: declare it with :=", name)
+	case op == gotoken.ASSIGN:
+		c.action("$" + name + " = " + value)
+	default:
+		fn, ok := assignOps[op]
+		if !ok {
+			return fmt.Errorf("the %s operator isn't supported in Blade views", op)
+		}
+		c.action("$" + name + " = " + call(fn, "$"+name, value))
+	}
+
+	return nil
+}
+
+// withFirst returns name with its first letter changed by change.
+func withFirst(name string, change func(rune) rune) string {
+	r, size := utf8.DecodeRuneInString(name)
+
+	return string(change(r)) + name[size:]
+}
+
+func (c *compiler) uniqueVar() string {
+	c.count++
+
+	return fmt.Sprintf("__go%d", c.count)
 }
 
 func inject(c *compiler, t token) error {
@@ -1370,46 +1508,14 @@ func inject(c *compiler, t token) error {
 	if err != nil {
 		return err
 	}
-	if len(names) != 2 {
-		return c.errorf("@inject takes a variable's name and a service's name, as in @inject('metrics', 'Metrics')")
+	if len(names) != 2 || !gotoken.IsIdentifier(names[0]) {
+		return c.errorf("@inject takes a variable's name and a service's name, as in @inject(\"metrics\", \"Metrics\")")
 	}
-	name, value := strings.TrimPrefix(names[0], "$"), "bladeInject "+quote(names[1])
+	name, value := names[0], "bladeInject "+quote(names[1])
 	if len(c.scopes) == 1 {
 		c.injects = append(c.injects, [2]string{name, value})
 	}
 	c.action(c.declare(name, value))
-
-	return nil
-}
-
-func use(c *compiler, t token) error {
-	names, err := c.literalArgs(t)
-	if err != nil {
-		return err
-	}
-	if len(names) == 0 || len(names) > 2 {
-		return c.errorf("@use takes an exposed name, and optionally an alias")
-	}
-	name := names[0]
-	short := name[strings.LastIndex(name, `\`)+1:]
-	exposed := ""
-	for _, candidate := range []string{name, short} {
-		if c.opts.Class == nil {
-			break
-		}
-		if ok, _ := c.opts.Class(candidate, ""); ok {
-			exposed = candidate
-			break
-		}
-	}
-	if exposed == "" {
-		return c.errorf("@use(%s): nothing is exposed as %s: expose it with blade.Expose", quote(name), short)
-	}
-	alias := short
-	if len(names) == 2 {
-		alias = names[1]
-	}
-	c.uses[alias] = exposed
 
 	return nil
 }

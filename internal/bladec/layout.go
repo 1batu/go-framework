@@ -2,7 +2,7 @@ package bladec
 
 import (
 	"fmt"
-	"strconv"
+	"go/ast"
 	"strings"
 )
 
@@ -69,17 +69,18 @@ func (c *compiler) viewName(src, directive string) (string, error) {
 	return name, nil
 }
 
+// literal returns the value of the Go string literal in src.
 func (c *compiler) literal(src string) (string, error) {
 	n, err := parseExpr(src)
 	if err != nil {
 		return "", err
 	}
-	lit, ok := n.(litNode)
+	value, ok := stringLiteral(n)
 	if !ok {
-		return "", fmt.Errorf("not a literal")
+		return "", fmt.Errorf("not a quoted string")
 	}
 
-	return strconv.Unquote(lit.value)
+	return value, nil
 }
 
 func section(c *compiler, t token) error {
@@ -300,18 +301,14 @@ func includeFirst(c *compiler, t token) error {
 	if err != nil {
 		return err
 	}
-	array, ok := n.(arrayNode)
-	if !ok {
-		return c.errorf("@includeFirst takes a list of quoted views' names")
+	list, ok := n.(*ast.CompositeLit)
+	if _, isSlice := list.Type.(*ast.ArrayType); !ok || !isSlice {
+		return c.errorf("@includeFirst takes a list of views' names, as in []string{\"custom.nav\", \"nav\"}")
 	}
-	for _, item := range array.items {
-		lit, ok := item.value.(litNode)
+	for _, item := range list.Elts {
+		name, ok := stringLiteral(item)
 		if !ok {
-			return c.errorf("@includeFirst takes a list of quoted views' names")
-		}
-		name, err := strconv.Unquote(lit.value)
-		if err != nil {
-			return c.errorf("@includeFirst takes a list of quoted views' names")
+			return c.errorf("@includeFirst takes a list of views' names, as in []string{\"custom.nav\", \"nav\"}")
 		}
 		if c.opts.View != nil && !c.opts.View(name) {
 			continue
@@ -343,10 +340,10 @@ func each(c *compiler, t token) error {
 	}
 	item, err := c.literal(parts[2])
 	if err != nil {
-		return c.errorf("@each's item name must be quoted")
+		return c.errorf("@each's item name must be quoted, as in \"order\"")
 	}
 	c.action("range $loop := bladeLoop " + items + " nil")
-	c.action("template " + quote(view) + " " + call("bladeWith", "nil", call("bladeArray", quote(item), "$loop.Value", quote("key"), "$loop.Key")))
+	c.action("template " + quote(view) + " " + call("bladeWith", "nil", call("bladeArray", quote(item), "$loop.Value", quote("key"), "$loop.Key", quote("loop"), "$loop")))
 	if len(parts) == 4 {
 		empty, err := c.literal(parts[3])
 		if err != nil {

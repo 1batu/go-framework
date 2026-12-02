@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"go.laravel.com/config"
 	"go.laravel.com/db"
@@ -115,7 +114,7 @@ func (s *State) stack(name string) *stackContent {
 	return content
 }
 
-// An ErrorBag is $errors: the validation errors a view shows.
+// An ErrorBag is errors: the validation errors a view shows.
 type ErrorBag struct {
 	errors validation.Errors
 }
@@ -170,23 +169,6 @@ func (b ErrorBag) Count() int {
 	return len(b.All())
 }
 
-// Auth is what auth() returns.
-type Auth struct {
-	user any
-}
-
-// User returns the logged-in user, or nil.
-func (a Auth) User() any { return a.user }
-
-// Check reports whether a user is logged in.
-func (a Auth) Check() bool { return !bladeval.IsNil(a.user) }
-
-// Guest reports whether no user is logged in.
-func (a Auth) Guest() bool { return bladeval.IsNil(a.user) }
-
-// ID returns the logged-in user's ID, or nil.
-func (a Auth) ID() any { return get(a.user, "ID") }
-
 // Funcs returns the functions that compiled views call, bound to ctx.
 func Funcs(ctx context.Context, registry *Registry) template.FuncMap {
 	current := viewrequest.Current(ctx)
@@ -229,118 +211,50 @@ func Funcs(ctx context.Context, registry *Registry) template.FuncMap {
 		"bladeWith":  with,
 		"bladeLoop":  func(items any, parent *Loop) ([]*Loop, error) { return loop(items, parent) },
 		"bladeFor":   forRange,
-		"bladeGet":   get,
 		"bladeIndex": index,
 		"bladeCall": func(obj any, name string, args ...any) (any, error) {
 			return method(current(), obj, name, args)
 		},
-		"bladeCallSafe": func(obj any, name string, args ...any) (any, error) {
-			if bladeval.IsNil(obj) {
-				return nil, nil
+		"bladeEq":     equal,
+		"bladeLt":     func(a, b any) (bool, error) { n, err := compare(a, b); return n < 0, err },
+		"bladeLe":     func(a, b any) (bool, error) { n, err := compare(a, b); return n <= 0, err },
+		"bladeGt":     func(a, b any) (bool, error) { n, err := compare(a, b); return n > 0, err },
+		"bladeGe":     func(a, b any) (bool, error) { n, err := compare(a, b); return n >= 0, err },
+		"bladeAdd":    func(a, b any) (any, error) { return arithmetic("+", a, b) },
+		"bladeSub":    func(a, b any) (any, error) { return arithmetic("-", a, b) },
+		"bladeMul":    func(a, b any) (any, error) { return arithmetic("*", a, b) },
+		"bladeDiv":    func(a, b any) (any, error) { return arithmetic("/", a, b) },
+		"bladeMod":    func(a, b any) (any, error) { return arithmetic("%", a, b) },
+		"bladeNeg":    func(a any) (any, error) { return arithmetic("-", 0, a) },
+		"bladeTruthy": bladeval.Truthy,
+		// bladeOr returns the first value that is true as a condition, or
+		// else the last value.
+		"bladeOr": func(first any, rest ...any) any {
+			values := append([]any{first}, rest...)
+			for _, value := range values {
+				if bladeval.Truthy(value) {
+					return value
+				}
 			}
 
-			return method(current(), obj, name, args)
+			return values[len(values)-1]
 		},
-		"bladeEq":   equal,
-		"bladeSame": same,
-		"bladeLt":   func(a, b any) bool { return compare(a, b) < 0 },
-		"bladeLe":   func(a, b any) bool { return compare(a, b) <= 0 },
-		"bladeGt":   func(a, b any) bool { return compare(a, b) > 0 },
-		"bladeGe":   func(a, b any) bool { return compare(a, b) >= 0 },
-		"bladeCmp":  compare,
-		"bladeAdd":  func(a, b any) (any, error) { return arithmetic("+", a, b) },
-		"bladeSub":  func(a, b any) (any, error) { return arithmetic("-", a, b) },
-		"bladeMul":  func(a, b any) (any, error) { return arithmetic("*", a, b) },
-		"bladeDiv":  func(a, b any) (any, error) { return arithmetic("/", a, b) },
-		"bladeMod":  func(a, b any) (any, error) { return arithmetic("%", a, b) },
-		"bladePow":  func(a, b any) (any, error) { return arithmetic("**", a, b) },
-		"bladeNeg":  func(a any) (any, error) { return arithmetic("-", 0, a) },
-		"bladeCoalesce": func(a, b any) any {
-			if bladeval.IsNil(a) {
-				return b
-			}
-
-			return a
-		},
-		"bladeTruthy":  bladeval.Truthy,
-		"bladeLiteral": func(text string) bladeval.Literal { return bladeval.Literal(text) },
-		"bladeElvis": func(value, fallback any) any {
-			if bladeval.Truthy(value) {
-				return value
-			}
-
-			return fallback
-		},
-		"bladeTernary": func(cond, then, els any) any {
+		"bladeList": func(items ...any) []any { return items },
+		"bladeLen":  length,
+		"bladeCond": func(cond, then, els any) any {
 			if bladeval.Truthy(cond) {
 				return then
 			}
 
 			return els
 		},
-		"bladeCast": cast,
-		"bladeIsset": func(values ...any) bool {
-			return !slices.ContainsFunc(values, bladeval.IsNil)
-		},
-		"bladeEmpty":  func(value any) bool { return !bladeval.Truthy(value) },
-		"bladeIsNull": bladeval.IsNil,
-		"bladeCount": func(value any) (int, error) {
-			if c, ok := value.(interface{ Count() int }); ok {
-				return c.Count(), nil
-			}
-			pairs, err := iterate(value)
-
-			return len(pairs), err
-		},
-		"bladeUcfirst": func(s any) string { return ucfirst(display(s)) },
-		"bladeLcfirst": func(s any) string { return lcfirst(display(s)) },
-		"bladeTrim": func(s any, chars ...string) string {
-			if len(chars) > 0 {
-				return strings.Trim(display(s), chars[0])
-			}
-
-			return strings.TrimSpace(display(s))
-		},
-		"bladeStrlen": func(s any) int { return utf8.RuneCountInString(display(s)) },
-		"bladeImplode": func(separator any, list ...any) (string, error) {
-			if len(list) == 0 {
-				separator, list = "", []any{separator}
-			}
-			result, _, err := collectionMethod(list[0], "Implode", []any{separator})
-			if err != nil {
-				return "", err
-			}
-
-			return display(result), nil
-		},
-		"bladeExplode": func(separator, s any) []string { return strings.Split(display(s), display(separator)) },
-		"bladeJSON":    toJSON,
+		"bladeConvert": convertTo,
+		"bladeLiteral": func(text string) bladeval.Literal { return bladeval.Literal(text) },
 		"bladeJS": func(value any) (template.JS, error) {
 			encoded, err := toJSON(value)
 
 			return template.JS(encoded), err
 		},
-		"bladeInArray": func(needle, list any) (bool, error) {
-			result, _, err := collectionMethod(list, "Contains", []any{needle})
-
-			return result == true, err
-		},
-		"bladeKeys": func(list any) (any, error) {
-			result, _, err := collectionMethod(list, "Keys", nil)
-			return result, err
-		},
-		"bladeValues": func(list any) (any, error) {
-			result, _, err := collectionMethod(list, "Values", nil)
-			return result, err
-		},
-		"bladeNl2br":    func(s any) string { return strings.ReplaceAll(display(s), "\n", "<br />\n") },
-		"bladeEscape":   func(s any) string { return template.HTMLEscapeString(display(s)) },
-		"bladeRepeat":   func(s any, n int) string { return strings.Repeat(display(s), max(n, 0)) },
-		"bladeContains": func(haystack, needle any) bool { return strings.Contains(display(haystack), display(needle)) },
-		"bladeReplace": func(search, replace, subject any) string {
-			return strings.ReplaceAll(display(subject), display(search), display(replace))
-		},
-		"bladeNumberFormat": numberFormat,
 		"bladeClass": func(classes any) (template.HTMLAttr, error) {
 			list, err := view.ClassList(classes)
 
@@ -352,21 +266,8 @@ func Funcs(ctx context.Context, registry *Registry) template.FuncMap {
 			return template.HTMLAttr(`style="` + template.HTMLEscapeString(list) + `"`), err
 		},
 
-		"bladeCtx":     func() context.Context { return current() },
-		"bladeErrors":  func(errors validation.Errors) ErrorBag { return ErrorBag{errors} },
-		"bladeAuth":    func(user any) Auth { return Auth{user} },
-		"bladeRequest": func() any { return viewrequest.From(current()) },
-		"bladeConfig": func(path string, fallback ...any) any {
-			var value any = config.From(current())
-			for _, name := range strings.Split(path, ".") {
-				value = get(value, bladeval.ExportName(name))
-			}
-			if bladeval.IsNil(value) && len(fallback) > 0 {
-				return fallback[0]
-			}
-
-			return value
-		},
+		"bladeCtx":    func() context.Context { return current() },
+		"bladeErrors": func(errors validation.Errors) ErrorBag { return ErrorBag{errors} },
 		"bladeEnv": func(names ...any) bool {
 			env := string(config.From(current()).App.Env)
 			return slices.ContainsFunc(names, func(name any) bool { return display(name) == env })
@@ -398,11 +299,11 @@ func Funcs(ctx context.Context, registry *Registry) template.FuncMap {
 			}
 			fn := reflect.ValueOf(value)
 			if fn.Kind() != reflect.Func {
-				return nil, fmt.Errorf("blade: %s::%s isn't a function", class, member)
+				return nil, fmt.Errorf("blade: %s.%s isn't a function", class, member)
 			}
 			result, err := callValue(current(), fn, args)
 			if err != nil {
-				return nil, fmt.Errorf("%s::%s: %w", class, member, err)
+				return nil, fmt.Errorf("%s.%s: %w", class, member, err)
 			}
 
 			return result, nil
@@ -522,29 +423,61 @@ func echoString(registry *Registry, value any) any {
 	}
 }
 
-func cast(to string, value any) (any, error) {
-	switch to {
-	case "int", "integer":
-		i, _, _, ok := number(value)
-		if !ok && !bladeval.IsNil(value) {
-			return int64(0), nil
+// convertTo converts value as int(x), int64(x), float64(x), and string(x)
+// do, where string(x) of a value that isn't a string displays it.
+func convertTo(to string, value any) (any, error) {
+	if to == "string" {
+		if v := reflect.ValueOf(value); v.Kind() == reflect.String {
+			return v.String(), nil
+		}
+		if r, ok := value.(rune); ok {
+			return string(r), nil
 		}
 
-		return i, nil
-	case "float", "double":
-		_, f, _, _ := number(value)
-
-		return f, nil
-	case "string":
 		return display(value), nil
-	case "bool", "boolean":
-		return bladeval.Truthy(value), nil
+	}
+	n, ok := toNumber(value)
+	if !ok {
+		return nil, fmt.Errorf("cannot convert %T to %s", value, to)
+	}
+	switch to {
+	case "int":
+		return int(n.int()), nil
+	case "int64":
+		return n.int(), nil
 	}
 
-	return value, nil
+	return n.float(), nil
 }
 
-// spread adds the {{ $attributes }} written in a component's tag to its
+// length returns len(value): the number of items of a list, map, Blade
+// array, or attributes, or the bytes of a string.
+func length(value any) (int, error) {
+	switch v := value.(type) {
+	case nil:
+		return 0, nil
+	case *bladeval.Array:
+		return v.Len(), nil
+	case view.Attributes:
+		return len(v.Pairs()), nil
+	}
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Pointer && !rv.IsNil() && rv.Elem().Kind() == reflect.Array {
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Array, reflect.String, reflect.Chan:
+		return rv.Len(), nil
+	case reflect.Pointer, reflect.Interface:
+		if rv.IsNil() {
+			return 0, nil
+		}
+	}
+
+	return 0, fmt.Errorf("invalid argument: %T has no length", value)
+}
+
+// spread adds the {{ Attributes }} written in a component's tag to its
 // attributes.
 func spread(attrs any, spreads ...any) (*bladeval.Array, error) {
 	result, err := bladeval.NewArray()

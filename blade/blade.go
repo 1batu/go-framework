@@ -1,6 +1,6 @@
 // Package blade registers what an application's Blade views use: class
-// components, custom directives, and the values that @inject and @use give
-// views. Blade views are the .blade.html and .blade.txt files under
+// components, custom directives, and the values that @inject and exposed
+// names give views. Blade views are the .blade.html and .blade.txt files under
 // resources/views, which Laravel compiles to html/template and renders like
 // any other view.
 //
@@ -57,15 +57,14 @@ func Registry(extensions ...Extension) *bladert.Registry {
 //
 // A component may have these methods on its pointer:
 //
-//   - Mount(ctx context.Context) error runs after the props are set, as
-//     the constructor of a PHP component does, so it can read services.
+//   - Mount(ctx context.Context) error runs after the props are set, so it
+//     can read services.
 //   - ShouldRender(ctx context.Context) bool skips the component when false.
 //   - View() string names the view, which is components.<name> otherwise.
 //   - Template() string writes the Blade view inline.
 //
-// Its view reads the props and exported methods by name, as $type and
-// $isError(), and the tag's other attributes and slots as $attributes and
-// $slot.
+// Its view reads the props and methods by name, as Type and IsError(), and
+// the tag's other attributes and slots as Attributes and Slot.
 func Component[T any](name string) Extension {
 	return extension(func(r *bladert.Registry) {
 		r.AddComponent(name, reflect.TypeFor[T]())
@@ -125,7 +124,7 @@ func (a *Args) setErr(err error) {
 	}
 }
 
-// Directive registers a custom directive, such as @money($total). compile
+// Directive registers a custom directive, such as @money(order.Total()). compile
 // returns the html/template source that the directive stands for, which may
 // call the functions views have, such as those in ViewFuncs:
 //
@@ -182,16 +181,14 @@ func Precompile(change func(source string) string) Extension {
 	})
 }
 
-// Expose gives views values and functions by name, which a view reads as
-// Name::member after importing the name with @use, as PHP views import
-// classes:
+// Expose gives every view values and functions under a name, which a
+// view reads as Name.Member, as Go code reads a package:
 //
 //	blade.Expose("OrderStatus", map[string]any{"Shipped": enums.Shipped})
 //
-//	@use('OrderStatus', 'Status')
-//	@if ($order->status === Status::Shipped) … @endif
+//	@if (order.Status == OrderStatus.Shipped) … @endif
 //
-// A function member is called as Name::member($args), and may take the
+// A function member is called as Name.Member(args), and may take the
 // render's context.Context first.
 func Expose(name string, members map[string]any) Extension {
 	return extension(func(r *bladert.Registry) {
@@ -199,7 +196,7 @@ func Expose(name string, members map[string]any) Extension {
 	})
 }
 
-// Inject registers a value that @inject('variable', 'name') gives views.
+// Inject registers a value that @inject("variable", "name") gives views.
 // Without it, @inject resolves a field of your services, such as Metrics,
 // a package's services by type name, or config, db, or storage.
 func Inject(name string, resolve func(ctx context.Context) any) Extension {
@@ -209,10 +206,9 @@ func Inject(name string, resolve func(ctx context.Context) any) Extension {
 }
 
 // Render renders a Blade template written as a string with data, with the
-// application's views, components, and directives, as PHP's Blade::render
-// does. Each source compiles once and stays compiled until the views
-// reload, so pass sources from a fixed set rather than building them
-// from data.
+// application's views, components, and directives. Each source compiles
+// once and stays compiled until the views reload, so pass sources from a
+// fixed set rather than building them from data.
 func Render(ctx context.Context, source string, data any) (template.HTML, error) {
 	views, ok := scope.Find[interface{ Views() web.Views }](ctx)
 	if !ok {

@@ -5,14 +5,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"math"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"go.laravel.com/internal/bladeval"
 	"go.laravel.com/view"
@@ -20,7 +17,8 @@ import (
 
 var contextType = reflect.TypeFor[context.Context]()
 
-// display returns value as PHP's echo shows it.
+// display returns value as {{ }} shows it, as fmt prints it, with nil as
+// nothing and floats without an exponent.
 func display(value any) string {
 	if bladeval.IsNil(value) {
 		return ""
@@ -28,12 +26,6 @@ func display(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
-	case bool:
-		if v {
-			return "1"
-		}
-
-		return ""
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	case float32:
@@ -45,208 +37,174 @@ func display(value any) string {
 	return fmt.Sprint(value)
 }
 
-// number returns value as a number, and reports whether it is one: an
-// integer, a float, or a numeric string.
-func number(value any) (i int64, f float64, isFloat, ok bool) {
-	if bladeval.IsNil(value) {
-		return 0, 0, false, false
+// A num is a number of any of Go's integer and float types.
+type num struct {
+	i       int64
+	f       float64
+	isFloat bool
+}
+
+func (n num) int() int64 {
+	if n.isFloat {
+		return int64(n.f)
 	}
+
+	return n.i
+}
+
+func (n num) float() float64 {
+	if n.isFloat {
+		return n.f
+	}
+
+	return float64(n.i)
+}
+
+// toNumber returns value as a number, and reports whether it is one.
+func toNumber(value any) (num, bool) {
 	rv := reflect.ValueOf(value)
 	switch rv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return rv.Int(), float64(rv.Int()), false, true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return int64(rv.Uint()), float64(rv.Uint()), false, true
+		return num{i: rv.Int()}, true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return num{i: int64(rv.Uint())}, true
 	case reflect.Float32, reflect.Float64:
-		return int64(rv.Float()), rv.Float(), true, true
-	case reflect.String:
-		s := strings.TrimSpace(rv.String())
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return n, float64(n), false, true
-		}
-		if n, err := strconv.ParseFloat(s, 64); err == nil {
-			return int64(n), n, true, true
-		}
-	case reflect.Bool:
-		if rv.Bool() {
-			return 1, 1, false, true
-		}
-
-		return 0, 0, false, true
+		return num{f: rv.Float(), isFloat: true}, true
 	}
 
-	return 0, 0, false, false
+	return num{}, false
 }
 
-func isNumeric(value any) bool {
-	rv := reflect.ValueOf(value)
-	if !rv.IsValid() {
-		return false
+// family returns the kind of value that Go compares value with: a number,
+// a string, a bool, or anything else.
+func family(value any) reflect.Kind {
+	if _, ok := toNumber(value); ok {
+		return reflect.Float64
 	}
-	switch rv.Kind() {
-	case reflect.Bool:
-		return false
-	}
-	_, _, _, ok := number(value)
-
-	return ok
-}
-
-// equal reports whether a == b, as PHP compares loosely.
-func equal(a, b any) bool {
-	switch {
-	case bladeval.IsNil(a) || bladeval.IsNil(b):
-		return bladeval.IsNil(a) && bladeval.IsNil(b) || !bladeval.Truthy(a) && !bladeval.Truthy(b) && !isNumericString(a) && !isNumericString(b)
-	case isBool(a) || isBool(b):
-		return bladeval.Truthy(a) == bladeval.Truthy(b)
-	case isNumeric(a) && isNumeric(b):
-		_, fa, _, _ := number(a)
-		_, fb, _, _ := number(b)
-
-		return fa == fb
-	}
-	if ta, ok := a.(time.Time); ok {
-		if tb, ok := b.(time.Time); ok {
-			return ta.Equal(tb)
-		}
-	}
-	if stringKind(a) || stringKind(b) {
-		return display(a) == display(b)
+	switch k := reflect.ValueOf(value).Kind(); k {
+	case reflect.String, reflect.Bool:
+		return k
 	}
 
-	return reflect.DeepEqual(a, b)
+	return reflect.Invalid
 }
 
-func isBool(value any) bool {
-	return reflect.ValueOf(value).Kind() == reflect.Bool
-}
-
-func stringKind(value any) bool {
-	return reflect.ValueOf(value).Kind() == reflect.String
-}
-
-func isNumericString(value any) bool {
-	return stringKind(value) && isNumeric(value)
-}
-
-// same reports whether a === b: equal values of the same kind.
-func same(a, b any) bool {
+// equal reports whether a == b. Numbers of different types compare by
+// value, as Go's untyped constants do, and values of a named string type
+// compare with strings.
+func equal(a, b any) (bool, error) {
 	if bladeval.IsNil(a) || bladeval.IsNil(b) {
-		return bladeval.IsNil(a) && bladeval.IsNil(b)
+		return bladeval.IsNil(a) && bladeval.IsNil(b), nil
 	}
-	ka, kb := kindFamily(a), kindFamily(b)
-	if ka != kb {
-		return false
+	fa, fb := family(a), family(b)
+	if fa != fb {
+		return false, fmt.Errorf("invalid comparison: mismatched types %T and %T", a, b)
 	}
-	switch ka {
-	case "int", "float":
-		_, fa, _, _ := number(a)
-		_, fb, _, _ := number(b)
+	switch fa {
+	case reflect.Float64:
+		na, _ := toNumber(a)
+		nb, _ := toNumber(b)
+		if na.isFloat || nb.isFloat {
+			return na.float() == nb.float(), nil
+		}
 
-		return fa == fb
-	case "string":
-		return reflect.ValueOf(a).String() == reflect.ValueOf(b).String()
-	}
-
-	return reflect.DeepEqual(a, b)
-}
-
-func kindFamily(value any) string {
-	switch reflect.ValueOf(value).Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return "int"
-	case reflect.Float32, reflect.Float64:
-		return "float"
+		return na.i == nb.i, nil
 	case reflect.String:
-		return "string"
+		return reflect.ValueOf(a).String() == reflect.ValueOf(b).String(), nil
 	case reflect.Bool:
-		return "bool"
+		return reflect.ValueOf(a).Bool() == reflect.ValueOf(b).Bool(), nil
 	}
-
-	return fmt.Sprintf("%T", value)
-}
-
-// compare returns -1, 0, or 1, as PHP's <=> does.
-func compare(a, b any) int {
 	if ta, ok := a.(time.Time); ok {
 		if tb, ok := b.(time.Time); ok {
-			return ta.Compare(tb)
+			return ta.Equal(tb), nil
 		}
 	}
-	if isNumeric(a) && isNumeric(b) || bladeval.IsNil(a) || bladeval.IsNil(b) || isBool(a) || isBool(b) {
-		_, fa, _, _ := number(a)
-		_, fb, _, _ := number(b)
-
-		return cmp.Compare(fa, fb)
+	if reflect.TypeOf(a) == reflect.TypeOf(b) && reflect.TypeOf(a).Comparable() {
+		return a == b, nil
 	}
 
-	return strings.Compare(display(a), display(b))
+	return reflect.DeepEqual(a, b), nil
 }
 
-// arithmetic applies op to two numbers, keeping integers when both are.
-func arithmetic(op string, a, b any) (any, error) {
-	ia, fa, floatA, okA := number(orZero(a))
-	ib, fb, floatB, okB := number(orZero(b))
-	if !okA || !okB {
-		return nil, fmt.Errorf("%s needs numbers, not %T and %T", op, a, b)
+// compare returns -1, 0, or 1 for two numbers, strings, or times.
+func compare(a, b any) (int, error) {
+	if ta, ok := a.(time.Time); ok {
+		if tb, ok := b.(time.Time); ok {
+			return ta.Compare(tb), nil
+		}
 	}
-	floats := floatA || floatB
+	fa, fb := family(a), family(b)
+	switch {
+	case fa != fb:
+		return 0, fmt.Errorf("invalid comparison: mismatched types %T and %T", a, b)
+	case fa == reflect.Float64:
+		na, _ := toNumber(a)
+		nb, _ := toNumber(b)
+		if na.isFloat || nb.isFloat {
+			return cmp.Compare(na.float(), nb.float()), nil
+		}
+
+		return cmp.Compare(na.i, nb.i), nil
+	case fa == reflect.String:
+		return strings.Compare(reflect.ValueOf(a).String(), reflect.ValueOf(b).String()), nil
+	}
+
+	return 0, fmt.Errorf("invalid comparison: %T can't be ordered", a)
+}
+
+// arithmetic applies op to two numbers, as Go does: integers stay
+// integers, so 7 / 2 is 3, and + joins two strings.
+func arithmetic(op string, a, b any) (any, error) {
+	if op == "+" && family(a) == reflect.String && family(b) == reflect.String {
+		return reflect.ValueOf(a).String() + reflect.ValueOf(b).String(), nil
+	}
+	na, okA := toNumber(a)
+	nb, okB := toNumber(b)
+	if !okA || !okB {
+		return nil, fmt.Errorf("invalid operation: %s needs numbers, or two strings for +, not %T and %T", op, a, b)
+	}
+	if na.isFloat || nb.isFloat {
+		x, y := na.float(), nb.float()
+		switch op {
+		case "+":
+			return x + y, nil
+		case "-":
+			return x - y, nil
+		case "*":
+			return x * y, nil
+		case "/":
+			if y == 0 {
+				return nil, fmt.Errorf("division by zero")
+			}
+
+			return x / y, nil
+		}
+
+		return nil, fmt.Errorf("invalid operation: %% needs integers")
+	}
+	x, y := na.i, nb.i
 	switch op {
 	case "+":
-		if floats {
-			return fa + fb, nil
-		}
-
-		return ia + ib, nil
+		return x + y, nil
 	case "-":
-		if floats {
-			return fa - fb, nil
-		}
-
-		return ia - ib, nil
+		return x - y, nil
 	case "*":
-		if floats {
-			return fa * fb, nil
+		return x * y, nil
+	case "/", "%":
+		if y == 0 {
+			return nil, fmt.Errorf("integer division by zero")
+		}
+		if op == "/" {
+			return x / y, nil
 		}
 
-		return ia * ib, nil
-	case "/":
-		if fb == 0 {
-			return nil, fmt.Errorf("division by zero")
-		}
-		if !floats && ia%ib == 0 {
-			return ia / ib, nil
-		}
-
-		return fa / fb, nil
-	case "%":
-		if ib == 0 {
-			return nil, fmt.Errorf("modulo by zero")
-		}
-
-		return ia % ib, nil
-	case "**":
-		result := math.Pow(fa, fb)
-		if !floats && fb >= 0 && result <= math.MaxInt64 {
-			return int64(result), nil
-		}
-
-		return result, nil
+		return x % y, nil
 	}
 
 	return nil, fmt.Errorf("unknown operator %s", op)
 }
 
-func orZero(value any) any {
-	if bladeval.IsNil(value) {
-		return 0
-	}
-
-	return value
-}
-
-// A Loop is the $loop variable of a @foreach.
+// A Loop is the loop variable of a @for.
 type Loop struct {
 	Index     int
 	Iteration int
@@ -304,9 +262,18 @@ func iterate(items any) ([]bladeval.Pair, error) {
 
 		return pairs, nil
 	}
+	if rv.Kind() == reflect.String {
+		// As in Go, the key is the byte offset and the value is the rune.
+		var pairs []bladeval.Pair
+		for i, r := range rv.String() {
+			pairs = append(pairs, bladeval.Pair{Key: i, Value: r})
+		}
+
+		return pairs, nil
+	}
 	pairs, err := bladeval.Pairs(items)
 	if err != nil {
-		return nil, fmt.Errorf("@foreach can't loop over %T", items)
+		return nil, fmt.Errorf("cannot range over %T", items)
 	}
 
 	return pairs, nil
@@ -316,12 +283,13 @@ func iterate(items any) ([]bladeval.Pair, error) {
 func iterateSeq(fn reflect.Value) ([]bladeval.Pair, error) {
 	t := fn.Type()
 	if t.NumIn() != 1 || t.In(0).Kind() != reflect.Func || t.In(0).NumIn() < 1 || t.In(0).NumIn() > 2 {
-		return nil, fmt.Errorf("@foreach can't loop over a %s", t)
+		return nil, fmt.Errorf("cannot range over a %s", t)
 	}
 	var pairs []bladeval.Pair
 	yield := reflect.MakeFunc(t.In(0), func(args []reflect.Value) []reflect.Value {
 		if len(args) == 1 {
-			pairs = append(pairs, bladeval.Pair{Key: len(pairs), Value: args[0].Interface()})
+			// A range over an iter.Seq sets its one variable to the value.
+			pairs = append(pairs, bladeval.Pair{Key: args[0].Interface(), Value: args[0].Interface()})
 		} else {
 			pairs = append(pairs, bladeval.Pair{Key: args[0].Interface(), Value: args[1].Interface()})
 		}
@@ -335,19 +303,19 @@ func iterateSeq(fn reflect.Value) ([]bladeval.Pair, error) {
 
 // forRange returns the counter's values of a @for loop.
 func forRange(from, to, step any, op string) ([]any, error) {
-	_, f, floatFrom, ok1 := number(from)
-	_, t, floatTo, ok2 := number(to)
-	_, s, floatStep, ok3 := number(step)
+	f, ok1 := toNumber(from)
+	t, ok2 := toNumber(to)
+	s, ok3 := toNumber(step)
 	if !ok1 || !ok2 || !ok3 {
-		return nil, fmt.Errorf("@for needs numbers")
+		return nil, fmt.Errorf("@for's counter needs numbers")
 	}
-	if s == 0 {
+	if s.float() == 0 {
 		return nil, fmt.Errorf("@for's step can't be zero")
 	}
-	floats := floatFrom || floatTo || floatStep
+	floats := f.isFloat || t.isFloat || s.isFloat
 	var values []any
-	for i := f; ; i += s {
-		inRange := map[string]bool{"<": i < t, "<=": i <= t, ">": i > t, ">=": i >= t}[op]
+	for i := f.float(); ; i += s.float() {
+		inRange := map[string]bool{"<": i < t.float(), "<=": i <= t.float(), ">": i > t.float(), ">=": i >= t.float()}[op]
 		if !inRange {
 			return values, nil
 		}
@@ -415,24 +383,17 @@ func lookup(v reflect.Value, name string) (reflect.Value, bool) {
 	return reflect.Value{}, false
 }
 
-// index returns obj[key], or nil when obj has no such key.
+// index returns obj[key]: as in Go, a map's zero value for a missing key,
+// and an error for an index out of range.
 func index(obj, key any) (any, error) {
 	if bladeval.IsNil(obj) {
 		return nil, nil
 	}
 	switch o := obj.(type) {
 	case *bladeval.Array:
-		if value, ok := o.Get(key); ok {
-			return value, nil
-		}
-		if s, ok := key.(string); ok {
-			if i, err := strconv.Atoi(s); err == nil {
-				value, _ := o.Get(i)
-				return value, nil
-			}
-		}
+		value, _ := o.Get(key)
 
-		return nil, nil
+		return value, nil
 	case view.Attributes:
 		return o.Get(display(key)), nil
 	}
@@ -462,29 +423,28 @@ func index(obj, key any) (any, error) {
 			return value.Interface(), nil
 		}
 
-		return nil, nil
+		return reflect.Zero(v.Type().Elem()).Interface(), nil
 	case reflect.Slice, reflect.Array, reflect.String:
-		i, _, _, ok := number(key)
-		if !ok {
-			return nil, fmt.Errorf("a list's index must be a number, not %T", key)
+		n, ok := toNumber(key)
+		if !ok || n.isFloat {
+			return nil, fmt.Errorf("invalid argument: index must be an integer, not %T", key)
 		}
+		i := n.i
 		if i < 0 || int(i) >= v.Len() {
-			return nil, nil
+			return nil, fmt.Errorf("index out of range [%d] with length %d", i, v.Len())
 		}
 		if v.Kind() == reflect.String {
-			return string(v.String()[i]), nil
+			return v.String()[i], nil
 		}
 
 		return v.Index(int(i)).Interface(), nil
-	case reflect.Struct:
-		return get(v.Interface(), bladeval.ExportName(display(key))), nil
 	}
 
 	return nil, fmt.Errorf("can't index a %T", obj)
 }
 
 // convert converts value to t, parsing strings as a component's attributes
-// need.
+// need, so count="3" sets an int prop.
 func convert(value any, t reflect.Type) (reflect.Value, error) {
 	if bladeval.IsNil(value) {
 		return reflect.Zero(t), nil
@@ -517,8 +477,24 @@ func convert(value any, t reflect.Type) (reflect.Value, error) {
 			}
 		}
 	}
-	if isNumeric(value) {
-		i, f, _, _ := number(value)
+	if s, ok := value.(string); ok {
+		switch t.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+			if err != nil {
+				return reflect.Value{}, fmt.Errorf("needs a %s, not %q", t, s)
+			}
+			value = n
+		case reflect.Float32, reflect.Float64:
+			n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+			if err != nil {
+				return reflect.Value{}, fmt.Errorf("needs a %s, not %q", t, s)
+			}
+			value = n
+		}
+	}
+	if n, ok := toNumber(value); ok {
+		i, f := n.int(), n.float()
 		switch t.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			return reflect.ValueOf(i).Convert(t), nil
@@ -607,7 +583,7 @@ func isContext(value any) bool {
 	return ok
 }
 
-// method calls obj's method name, or a PHP collection method on a list.
+// method calls obj's method name.
 func method(ctx context.Context, obj any, name string, args []any) (any, error) {
 	if bladeval.IsNil(obj) {
 		return nil, fmt.Errorf("can't call %s on nil", name)
@@ -619,101 +595,15 @@ func method(ctx context.Context, obj any, name string, args []any) (any, error) 
 		p.Elem().Set(v)
 		m = p.MethodByName(name)
 	}
-	if m.IsValid() {
-		result, err := callValue(ctx, m, args)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-
-		return result, nil
+	if !m.IsValid() {
+		return nil, fmt.Errorf("%T has no method %s", obj, name)
 	}
-	if result, ok, err := collectionMethod(obj, name, args); ok {
-		return result, err
-	}
-
-	return nil, fmt.Errorf("%T has no method %s", obj, name)
-}
-
-// collectionMethod calls the Laravel collection methods that views use on
-// lists and maps.
-func collectionMethod(obj any, name string, args []any) (any, bool, error) {
-	pairs, err := iterate(obj)
+	result, err := callValue(ctx, m, args)
 	if err != nil {
-		return nil, false, nil
-	}
-	values := make([]any, len(pairs))
-	for i, p := range pairs {
-		values[i] = p.Value
-	}
-	switch name {
-	case "Count":
-		return len(pairs), true, nil
-	case "IsEmpty":
-		return len(pairs) == 0, true, nil
-	case "IsNotEmpty":
-		return len(pairs) > 0, true, nil
-	case "First":
-		if len(values) == 0 {
-			return nil, true, nil
-		}
-
-		return values[0], true, nil
-	case "Last":
-		if len(values) == 0 {
-			return nil, true, nil
-		}
-
-		return values[len(values)-1], true, nil
-	case "Keys":
-		keys := make([]any, len(pairs))
-		for i, p := range pairs {
-			keys[i] = p.Key
-		}
-
-		return keys, true, nil
-	case "Values", "All", "ToArray":
-		return values, true, nil
-	case "Contains":
-		if len(args) != 1 {
-			return nil, true, fmt.Errorf("contains takes one value")
-		}
-
-		return slices.ContainsFunc(values, func(v any) bool { return equal(v, args[0]) }), true, nil
-	case "Implode", "Join":
-		if len(args) == 0 {
-			return nil, true, fmt.Errorf("%s takes a separator", strings.ToLower(name))
-		}
-		parts := make([]string, len(values))
-		for i, v := range values {
-			parts[i] = display(v)
-		}
-
-		return strings.Join(parts, display(args[0])), true, nil
-	case "Pluck":
-		if len(args) != 1 {
-			return nil, true, fmt.Errorf("pluck takes a field's name")
-		}
-		plucked := make([]any, len(values))
-		for i, v := range values {
-			plucked[i] = get(v, bladeval.ExportName(display(args[0])))
-		}
-
-		return plucked, true, nil
-	case "Sum":
-		var total any = int64(0)
-		for _, v := range values {
-			if len(args) == 1 {
-				v = get(v, bladeval.ExportName(display(args[0])))
-			}
-			if total, err = arithmetic("+", total, v); err != nil {
-				return nil, true, err
-			}
-		}
-
-		return total, true, nil
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
-	return nil, false, nil
+	return result, nil
 }
 
 // toMap returns the fields of a struct, or the entries of a map or Blade
@@ -740,24 +630,6 @@ func toMap(value any) (map[string]any, error) {
 	return bladeval.StringMap(value)
 }
 
-func ucfirst(s string) string {
-	r, size := utf8.DecodeRuneInString(s)
-	if size == 0 {
-		return s
-	}
-
-	return string(unicode.ToUpper(r)) + s[size:]
-}
-
-func lcfirst(s string) string {
-	r, size := utf8.DecodeRuneInString(s)
-	if size == 0 {
-		return s
-	}
-
-	return string(unicode.ToLower(r)) + s[size:]
-}
-
 func toJSON(value any) (string, error) {
 	if a, ok := value.(*bladeval.Array); ok {
 		if slices.ContainsFunc(a.Keys(), func(k any) bool { return !bladeval.IsPositional(k) }) {
@@ -769,42 +641,6 @@ func toJSON(value any) (string, error) {
 	encoded, err := json.Marshal(value)
 
 	return string(encoded), err
-}
-
-func numberFormat(value any, args ...any) (string, error) {
-	_, f, _, ok := number(value)
-	if !ok {
-		return "", fmt.Errorf("number_format needs a number, not %T", value)
-	}
-	decimals, point, thousands := 0, ".", ","
-	if len(args) > 0 {
-		d, _, _, _ := number(args[0])
-		decimals = int(d)
-	}
-	if len(args) > 1 {
-		point = display(args[1])
-	}
-	if len(args) > 2 {
-		thousands = display(args[2])
-	}
-	formatted := strconv.FormatFloat(math.Abs(f), 'f', decimals, 64)
-	whole, fraction, _ := strings.Cut(formatted, ".")
-	var b strings.Builder
-	for i, digit := range whole {
-		if i > 0 && (len(whole)-i)%3 == 0 {
-			b.WriteString(thousands)
-		}
-		b.WriteRune(digit)
-	}
-	result := b.String()
-	if fraction != "" {
-		result += point + fraction
-	}
-	if f < 0 && strings.Trim(result, "0.,") != "" {
-		result = "-" + result
-	}
-
-	return result, nil
 }
 
 // styles returns the declarations of a list, or of a map or Blade array

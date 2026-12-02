@@ -26,18 +26,18 @@ func (g *greeter) Greet(ctx context.Context, name string) string { return g.gree
 
 func bladeApp() laravel.Options {
 	views := fstest.MapFS{
-		"form.blade.html": {Data: []byte(`<form method="POST" action="/posts">@csrf @method('PUT')
-<input name="title" value="{{ old('title', 'Draft') }}">
-@error('title')<p class="error">{{ $message }}</p>@enderror
-@if ($errors->any())<b>{{ $errors->count() }} errors</b>@endif
+		"form.blade.html": {Data: []byte(`<form method="POST" action="/posts">@csrf @method("PUT")
+<input name="title" value="{{ old("title", "Draft") }}">
+@error("title")<p class="error">{{ message }}</p>@enderror
+@if (errors.Any())<b>{{ errors.Count() }} errors</b>@endif
 </form>`)},
-		"home.blade.html": {Data: []byte(`@auth<p>Hi {{ auth()->user()->name }}</p>@endauth
+		"home.blade.html": {Data: []byte(`@auth<p>Hi {{ user().Name }}</p>@endauth
 @guest<a href="/login">Log in</a>@endguest
-@session('status')<div>{{ $value }}</div>@endsession
-@env('testing')<i>testing</i>@endenv
-@inject('greeter', 'Greeter')
-{{ $greeter->greet('Taylor') }}
-{{ config('app.name') }}`)},
+@session("status")<div>{{ value }}</div>@endsession
+@env("testing")<i>testing</i>@endenv
+@inject("greeter", "Greeter")
+{{ greeter.Greet("Taylor") }}
+{{ config().App.Name }}`)},
 	}
 
 	return laravel.Options{
@@ -57,7 +57,7 @@ func bladeApp() laravel.Options {
 				return web.Redirect("/home").With("status", "Saved!")
 			})
 			route.Get("/inline", func(r *web.Request) *web.Response {
-				html, err := blade.Render(r, "<b>{{ strtoupper($name) }}</b>", map[string]any{"Name": "go"})
+				html, err := blade.Render(r, "<b>{{ upper(Name) }}</b>", map[string]any{"Name": "go"})
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -109,7 +109,7 @@ func (bladePackage) Register(app *laravel.Registrar) error {
 	app.Blade(blade.Directive("shout", func(args *blade.Args) (string, error) {
 		return "{{upper " + args.Expr(0) + "}}", args.Err()
 	}))
-	app.Views("billing", fstest.MapFS{"invoice.blade.html": {Data: []byte(`@shout('paid')`)}})
+	app.Views("billing", fstest.MapFS{"invoice.blade.html": {Data: []byte(`@shout("paid")`)}})
 
 	return nil
 }

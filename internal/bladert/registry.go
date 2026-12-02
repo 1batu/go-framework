@@ -153,8 +153,8 @@ func (r *Registry) AddPrecompiler(fn func(string) string) {
 	r.precompilers = append(r.precompilers, fn)
 }
 
-// AddExposed registers values and functions that views read as
-// Name::member after @use.
+// AddExposed registers values and functions that every view reads as
+// Name.Member.
 func (r *Registry) AddExposed(name string, members map[string]any) {
 	r.exposed[name] = maps.Clone(members)
 }
@@ -214,7 +214,7 @@ func (r *Registry) Options(name string, viewExists, funcExists func(string) bool
 			_, ok := r.ifs[name]
 			return ok
 		},
-		Class: func(class, member string) (bool, bool) {
+		Exposed: func(class, member string) (bool, bool) {
 			members, ok := r.exposed[class]
 			_, has := members[member]
 

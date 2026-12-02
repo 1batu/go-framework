@@ -12,7 +12,7 @@ import (
 )
 
 // Component is what a Blade class component embeds, so its view can read
-// the attributes and slots of its tag as $attributes, $slot, and $slots:
+// the attributes and slots of its tag as Attributes, Slot, and Slots:
 //
 //	type Alert struct {
 //		view.Component
@@ -31,7 +31,7 @@ type Component struct {
 }
 
 // A Slot is a component's content: the default slot between its tags, or
-// a named slot such as <x-slot:title>. A view displays it with {{ $slot }}.
+// a named slot such as <x-slot:title>. A view displays it with {{ Slot }}.
 type Slot struct {
 	html template.HTML
 	// Attributes are the attributes of the slot's tag.
@@ -73,7 +73,7 @@ func (s Slot) HasActualContent() bool {
 
 // Attributes are the HTML attributes of a component's tag, in the order the
 // tag wrote them. A view writes them on an element with
-// {{ $attributes }}, which escapes each value, writes a true value as the
+// {{ Attributes }}, which escapes each value, writes a true value as the
 // attribute's name, and leaves out a false or nil one.
 type Attributes struct {
 	pairs []bladeval.Pair

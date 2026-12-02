@@ -1,5 +1,5 @@
 // Package bladeval holds the values that compiled Blade views pass between
-// the view package and the Blade runtime, such as PHP-style arrays.
+// the view package and the Blade runtime, such as the M{} maps of views.
 package bladeval
 
 import (
@@ -10,7 +10,7 @@ import (
 	"strconv"
 )
 
-// An Array is a PHP array literal from a Blade view: keys in the order the
+// An Array is an M{} map or list from a Blade view: keys in the order the
 // view wrote them, each with its value. Positional items get integer keys.
 type Array struct {
 	keys   []any
@@ -126,7 +126,7 @@ func Pairs(value any) ([]Pair, error) {
 	return nil, fmt.Errorf("blade: expected an array, map, or list, not %T", value)
 }
 
-// KeyString returns a key as a string, as PHP does for array keys.
+// KeyString returns a key as a string.
 func KeyString(key any) string {
 	switch k := key.(type) {
 	case string:
@@ -138,7 +138,7 @@ func KeyString(key any) string {
 	return fmt.Sprint(key)
 }
 
-// IsPositional reports whether key is an integer, as PHP gives the items
+// IsPositional reports whether key is an integer, as Blade gives the items
 // of a list.
 func IsPositional(key any) bool {
 	_, ok := key.(int)
@@ -175,7 +175,7 @@ func StringMap(value any) (map[string]any, error) {
 }
 
 // A Literal is an attribute value the view wrote as text, such as the href
-// of <x-link href="/home">, which $attributes writes as it is.
+// of <x-link href="/home">, which Attributes writes as it is.
 type Literal string
 
 // Unwrap returns value, or a Literal's text.

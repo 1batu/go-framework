@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"go.laravel.com/blade"
 	"go.laravel.com/internal/viewset"
@@ -71,25 +72,25 @@ func (p *person) Greet(greeting string) string { return greeting + ", " + p.Name
 func TestBladeRendersEchoesAndConditionals(t *testing.T) {
 	set := views(t, map[string]string{
 		"page.blade.html": `
-<h1>{{ $title }}</h1>
-<p>{{ $body }}</p>
-<div>{!! $body !!}</div>
+<h1>{{ Title }}</h1>
+<p>{{ Body }}</p>
+<div>{!! Body !!}</div>
 {{-- hidden --}}
 @{{ literal }}
-@if ($user)
-	{{ $user->greet('Hi') }} #{{ $user->id }}
-@elseif (count($items) > 1)
+@if (User != nil)
+	{{ User.Greet("Hi") }} #{{ User.ID }}
+@elseif (len(Items) > 1)
 	many
 @else
 	guest
 @endif
-@unless (empty($items)) has items @endunless
-@isset($user->name) named @endisset
-{{ $user?->name ?? 'anonymous' }}
+@unless (len(Items) == 0) has items @endunless
+@if (User != nil) {{ User.Name }} @endif
+{{ cond(User != nil, "named", "anonymous") }}
 `,
 	})
 	got := render(t, set, "page", page{Title: "Hello", Body: "<b>bold</b>", User: &person{Name: "Taylor", ID: 7}, Items: []string{"a"}})
-	want := `<h1>Hello</h1> <p>&lt;b&gt;bold&lt;/b&gt;</p> <div><b>bold</b></div> {{ literal }} Hi, Taylor #7 has items named Taylor`
+	want := `<h1>Hello</h1> <p>&lt;b&gt;bold&lt;/b&gt;</p> <div><b>bold</b></div> {{ literal }} Hi, Taylor #7 has items Taylor named`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -99,65 +100,90 @@ func TestBladeRendersEchoesAndConditionals(t *testing.T) {
 	}
 }
 
-func TestBladeLoops(t *testing.T) {
+func TestBladeLoopsAndGoStatements(t *testing.T) {
 	set := views(t, map[string]string{
 		"list.blade.html": `
-@foreach ($items as $i => $item)
-	@continue($item === 'skip')
-	{{ $loop->iteration }}/{{ $loop->count }}:{{ $i }}={{ $item }}@if($loop->last)!@endif
-	@foreach (['x'] as $inner){{ $loop->depth }}{{ $loop->parent->index }}@endforeach
-@endforeach
-@forelse ($empty as $e) {{ $e }} @empty none @endforelse
-@for ($n = 1; $n <= 3; $n++){{ $n }}@endfor
-@switch($items[0])
-	@case('a')
-	@case('b')
+@for (i, item := range Items)
+	@continue(item == "skip")
+	{{ loop.Iteration }}/{{ loop.Count }}:{{ i }}={{ item }}@if(loop.Last)!@endif
+	@for (range []string{"x"}){{ loop.Depth }}{{ loop.Parent.Index }}@endfor
+@endfor
+@for (_, e := range Empty) {{ e }} @empty none @endfor
+@for (n := 1; n <= 3; n++){{ n }}@endfor
+@for (n := 6; n > 0; n -= 2){{ n }}@endfor
+@for (i := range 2)[{{ i }}]@endfor
+@switch(Items[0])
+	@case("z", "a")
+	@case("b")
 		first-a
 		@break
 	@default
 		other
 @endswitch
-@php($total = 1)
-@php
-	$total += 2;
-	$label = 'total: ' . $total;
-@endphp
-{{ $label }}
+@go(total := 1)
+@go
+	total += 2
+	total++
+	label := printf("total: %d", total)
+	a, b := 1, 2
+	a, b = b, a
+@endgo
+{{ label }} {{ a }}{{ b }}
+@go(count := 0)@for (range Items)@go(count++)@endfor{{ count }}
+@for (_, n := range []int{1, 2, 3})@switch(n)@case(2)@break(true)@default[{{ n }}]@endswitch @endfor
+@for (i, r := range "héy")[{{ i }}:{{ string(r) }}:{{ r }}]@endfor
 `,
 	})
 	got := render(t, set, "list", map[string]any{"Items": []string{"a", "skip", "c"}, "Empty": []string{}})
-	want := `1/3:0=a 20 3/3:2=c! 22 none 123 first-a total: 3`
+	want := `1/3:0=a 20 3/3:2=c! 22 none 123642[0][1] first-a total: 4 21 3 [1] [0:h:104][1:é:233][3:y:121]`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
+func TestBladeExpressionsFollowGo(t *testing.T) {
+	set := views(t, map[string]string{
+		"page.blade.html": `{{ 7 / 2 }} {{ 7.0 / 2 }} {{ Done }} {{ "a" + "b" }} {{ len("héllo") }} {{ Count == 2 }} ` +
+			`{{ Items[1:] }} {{ int(2.9) }} {{ string(Status) }} {{ or(Empty, "fallback") }}`,
+		"bad.blade.html": `{{ Count == "2" }}`,
+	})
+	type status string
+	data := map[string]any{"Done": true, "Count": int8(2), "Items": []int{1, 2, 3}, "Status": status("paid"), "Empty": ""}
+	if got, want := render(t, set, "page", data), `3 3.5 true ab 6 true [2 3] 2 paid fallback`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if err := renderErr(set, "bad", data); err == nil || !strings.Contains(err.Error(), "mismatched types int8 and string") {
+		t.Errorf("mismatched types: %v", err)
+	}
+}
+
 func TestBladeLayoutsAndIncludes(t *testing.T) {
 	set := views(t, map[string]string{
-		"layouts/app.blade.html": `<title>@yield('title', 'Default')</title>
-@section('nav')<nav>main</nav>@show
-@hasSection('aside')<aside>@yield('aside')</aside>@endif
-<main>@yield('content')</main>
-@stack('scripts')`,
-		"page.blade.html": `@extends('layouts.app')
-@section('title', $title)
-@section('nav')@parent<nav>page</nav>@endsection
-@section('content')
-	@foreach ($items as $item)
-		@include('partials.row', ['extra' => '!'])
-	@endforeach
-	@includeIf('missing')
-	@includeWhen($title, 'partials.row', ['item' => 'when', 'extra' => ''])
-	@each('partials.row', ['e1'], 'item')
-	@push('scripts')<script>{{ $title }}</script>@endpush
-	@prepend('scripts')<script>first</script>@endprepend
+		"layouts/app.blade.html": `<title>@yield("title", "Default")</title>
+@section("nav")<nav>main</nav>@show
+@hasSection("aside")<aside>@yield("aside")</aside>@endif
+<main>@yield("content")</main>
+@stack("scripts")`,
+		"page.blade.html": `@extends("layouts.app")
+@section("title", Title)
+@section("nav")@parent<nav>page</nav>@endsection
+@section("content")
+	@for (_, item := range Items)
+		@include("partials.row", M{"extra": "!"})
+	@endfor
+	@includeIf("missing")
+	@includeWhen(Title, "partials.row", M{"item": "when", "extra": ""})
+	@includeFirst([]string{"missing", "partials.row"}, M{"item": "first"})
+	@each("partials.row", []string{"e1"}, "item")
+	@push("scripts")<script>{{ Title }}</script>@endpush
+	@prepend("scripts")<script>first</script>@endprepend
 	@once<i>once</i>@endonce
 @endsection`,
-		"partials/row.blade.html": `<li>{{ $item }}{{ $extra ?? '' }}</li>@once<i>row</i>@endonce`,
+		"partials/row.blade.html": `<li>{{ Item }}{{ Extra }}</li>@once<i>row</i>@endonce`,
 	})
 	got := render(t, set, "page", page{Title: "Home", Items: []string{"a", "b"}})
 	// html/template writes the title as a JavaScript string inside <script>.
-	want := `<title>Home</title> <nav>main</nav><nav>page</nav><main> <li>a!</li><i>row</i> <li>b!</li> <li>when</li> <li>e1</li> <i>once</i></main> <script>first</script><script>"Home"</script>`
+	want := `<title>Home</title> <nav>main</nav><nav>page</nav><main> <li>a!</li><i>row</i> <li>b!</li> <li>when</li> <li>first</li> <li>e1</li> <i>once</i></main> <script>first</script><script>"Home"</script>`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -165,7 +191,7 @@ func TestBladeLayoutsAndIncludes(t *testing.T) {
 
 func TestBladeFragments(t *testing.T) {
 	set := views(t, map[string]string{
-		"posts.blade.html": `<div>@fragment('form')<form>{{ $title }}</form>@endfragment</div>`,
+		"posts.blade.html": `<div>@fragment("form")<form>{{ Title }}</form>@endfragment</div>`,
 	})
 	if got := render(t, set, "posts", page{Title: "x"}); got != `<div><form>x</form></div>` {
 		t.Errorf("full page: got %s", got)
@@ -177,20 +203,20 @@ func TestBladeFragments(t *testing.T) {
 
 func TestBladeHelpers(t *testing.T) {
 	set := views(t, map[string]string{
-		"helpers.blade.html": `<div @class(['p-4', 'active' => $active, 'hidden' => !$active]) @style(['color: red', 'font-weight: bold' => $active])></div>
-<input @checked($active) @disabled(false)>
-<script>var data = @json($data);</script>
-<a href="{{ $url }}">{{ number_format(1234.5, 2) }}</a>`,
+		"helpers.blade.html": `<div @class(M{"p-4": true, "active": Active, "hidden": !Active}) @style(M{"color: red": true, "font-weight: bold": Active})></div>
+<input @checked(Active) @disabled(false)>
+<script>var data = @json(Data);</script>
+<a href="{{ URL }}">{{ printf("%.2f", 1234.5) }}</a>`,
 	})
 	got := render(t, set, "helpers", map[string]any{"Active": true, "Data": map[string]any{"a": 1}, "URL": "javascript:alert(1)"})
-	want := `<div class="p-4 active" style="color: red; font-weight: bold;"></div> <input checked > <script>var data = {"a":1};</script> <a href="#ZgotmplZ">1,234.50</a>`
+	want := `<div class="p-4 active" style="color: red; font-weight: bold;"></div> <input checked > <script>var data = {"a":1};</script> <a href="#ZgotmplZ">1234.50</a>`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
 func TestBladeErrorsNameTheBladeLine(t *testing.T) {
-	_, err := newViews(map[string]string{"broken.blade.html": "<p>\n@if($a)\n"})
+	_, err := newViews(map[string]string{"broken.blade.html": "<p>\n@if(A)\n"})
 	if err == nil || !strings.Contains(err.Error(), "resources/views/broken.blade.html:2: @if is never closed") {
 		t.Errorf("compile error: %v", err)
 	}
@@ -200,7 +226,7 @@ func TestBladeErrorsNameTheBladeLine(t *testing.T) {
 		t.Errorf("name clash: %v", err)
 	}
 
-	set := views(t, map[string]string{"page.blade.html": "<p>\n\n{{ $titel }}</p>"})
+	set := views(t, map[string]string{"page.blade.html": "<p>\n\n{{ Titel }}</p>"})
 	err = renderErr(set, "page", page{})
 	if err == nil || !strings.Contains(err.Error(), "resources/views/page.blade.html:3:") || !strings.Contains(err.Error(), "Titel") {
 		t.Errorf("render error: %v", err)
@@ -209,25 +235,25 @@ func TestBladeErrorsNameTheBladeLine(t *testing.T) {
 
 func TestBladeAnonymousComponents(t *testing.T) {
 	set := views(t, map[string]string{
-		"components/alert.blade.html": `@props(['type' => 'info', 'message'])
-<div {{ $attributes->merge(['class' => 'alert alert-' . $type]) }}>
-	@isset($title)<h4 {{ $title->attributes }}>{{ $title }}</h4>@endisset
-	{{ $message }}
-	@if ($slot->isNotEmpty())<p>{{ $slot }}</p>@endif
+		"components/alert.blade.html": `@props(M{"type": "info", "message": nil})
+<div {{ Attributes.Merge(M{"class": "alert alert-" + Type}) }}>
+	@if (Title != nil)<h4 {{ Title.Attributes }}>{{ Title }}</h4>@endif
+	{{ Message }}
+	@if (Slot)<p>{{ Slot }}</p>@endif
 </div>`,
-		"components/card/index.blade.html": `<section>{{ $slot }}</section>`,
-		"components/menu.blade.html":       `@props(['color' => 'gray'])<ul>{{ $slot }}</ul>`,
-		"components/menu/item.blade.html":  `@aware(['color' => 'gray'])<li class="{{ $color }}">{{ $slot }}</li>`,
+		"components/card/index.blade.html": `<section>{{ Slot }}</section>`,
+		"components/menu.blade.html":       `@props(M{"color": "gray"})<ul>{{ Slot }}</ul>`,
+		"components/menu/item.blade.html":  `@aware(M{"color": "gray"})<li class="{{ Color }}">{{ Slot }}</li>`,
 		"page.blade.html": `
-<x-alert type="error" :message="$title" class="mb-4" data-id="{{ $user->id }}">
+<x-alert type="error" :message="Title" class="mb-4" data-id="{{ User.ID }}">
 	<x-slot:title class="bold">Oops</x-slot>
-	@foreach ($items as $item)<b>{{ $item }}</b>@endforeach
+	@for (_, item := range Items)<b>{{ item }}</b>@endfor
 </x-alert>
 <x-alert message="plain" />
-<x-card>{{ $title }}</x-card>
+<x-card>{{ Title }}</x-card>
 <x-menu color="purple"><x-menu.item>One</x-menu.item></x-menu>
-<x-dynamic-component :component="'card'">dyn</x-dynamic-component>
-@foreach ($items as $item)<x-card>{{ $loop->index }}:{{ $item }}</x-card>@endforeach
+<x-dynamic-component :component="` + "`card`" + `">dyn</x-dynamic-component>
+@for (_, item := range Items)<x-card>{{ loop.Index }}:{{ item }}</x-card>@endfor
 `,
 	})
 	got := render(t, set, "page", page{Title: "Failed", Items: []string{"a", "b"}, User: &person{ID: 3}})
@@ -268,13 +294,14 @@ type Badge struct {
 	Label string
 }
 
-func (Badge) Template() string { return `<span {{ $attributes }}>{{ $label }}</span>` }
+func (Badge) Template() string { return `<span {{ Attributes }}>{{ Label }}</span>` }
 
 func TestBladeClassComponents(t *testing.T) {
 	set := views(t, map[string]string{
-		"components/alert.blade.html": `<div {{ $attributes->class(['alert', 'error' => $isError()]) }}>{{ $title }}|{{ $type }}|{{ $count + 1 }}|{{ $mounted() }}|{{ $slot }}</div>`,
+		"components/alert.blade.html": `<div {{ Attributes.Class(M{"alert": true, "error": IsError()}) }}>{{ Title }}|{{ Type }}|{{ Count + 1 }}|{{ Mounted() }}|{{ Slot }}</div>`,
 		"page.blade.html": `<x-alert type="error" count="2" id="a"><x-slot:title>T</x-slot>body</x-alert>
-<x-alert type="info" :count="$n" />
+@go(count := N)
+<x-alert type="info" :count />
 <x-alert type="hidden" />
 <x-badge label="new" class="b" />`,
 	}, blade.Component[Alert]("alert"), blade.Component[Badge]("badge"))
@@ -308,18 +335,7 @@ type metrics struct{ revenue int }
 func (m *metrics) MonthlyRevenue(ctx context.Context) int { return m.revenue }
 
 func TestBladeExtensions(t *testing.T) {
-	set := views(t, map[string]string{
-		"page.blade.html": `@money($price) @shout('hi')
-@disk('s3') on s3 @elsedisk('local') local @enddisk
-@unlessdisk('s3') not s3 @enddisk
-{{ $total }}
-@use('OrderStatus', 'Status')
-@if ($status === Status::Shipped) shipped @endif
-{{ Format::upper('x') }}
-@inject('metrics', 'metrics')
-{{ $metrics->monthlyRevenue() }}
-@@today`,
-	},
+	extensions := []blade.Extension{
 		blade.Directive("money", func(args *blade.Args) (string, error) {
 			return "{{printf \"$%.2f\" " + args.Expr(0) + "}}", args.Err()
 		}),
@@ -329,24 +345,35 @@ func TestBladeExtensions(t *testing.T) {
 		blade.If("disk", func(ctx context.Context, name string) bool { return name == "local" }),
 		blade.Stringable(func(m money) string { return "€" + strings.Repeat("9", int(m.cents)) }),
 		blade.Expose("OrderStatus", map[string]any{"Shipped": "shipped"}),
-		blade.Expose("Format", map[string]any{"upper": strings.ToUpper}),
+		blade.Expose("Format", map[string]any{"Upper": strings.ToUpper}),
 		blade.Inject("metrics", func(ctx context.Context) any { return &metrics{revenue: 42} }),
 		blade.Precompile(func(source string) string { return strings.ReplaceAll(source, "@@today", "TODAY") }),
-	)
+	}
+	set := views(t, map[string]string{
+		"page.blade.html": `@money(Price) @shout("hi")
+@disk("s3") on s3 @elsedisk("local") local @enddisk
+@unlessdisk("s3") not s3 @enddisk
+{{ Total }}
+@if (Status == OrderStatus.Shipped) shipped @endif
+{{ Format.Upper("x") }}
+@inject("metrics", "metrics")
+{{ metrics.MonthlyRevenue() }}
+@@today`,
+	}, extensions...)
 	got := render(t, set, "page", map[string]any{"Price": 3.5, "Total": money{cents: 2}, "Status": "shipped"})
 	want := `$3.50 HI! local not s3 €99 shipped X 42 TODAY`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 
-	_, err := newViews(map[string]string{"page.blade.html": `{{ Status::Shipped }}`})
-	if err == nil || !strings.Contains(err.Error(), "unknown class Status") {
-		t.Errorf("class without @use: %v", err)
+	_, err := newViews(map[string]string{"page.blade.html": `{{ OrderStatus.Pending }}`}, extensions...)
+	if err == nil || !strings.Contains(err.Error(), "OrderStatus has no member Pending") {
+		t.Errorf("missing member: %v", err)
 	}
 }
 
 func TestBladeTextViewsDontEscape(t *testing.T) {
-	set := views(t, map[string]string{"mail/welcome.blade.txt": "Hi {{ $name }},\n@if ($admin)You're an admin.@endif\n"})
+	set := views(t, map[string]string{"mail/welcome.blade.txt": "Hi {{ Name }},\n@if (Admin)You're an admin.@endif\n"})
 	var text bytes.Buffer
 	if err := set.RenderText(context.Background(), &text, "mail.welcome", map[string]any{"Name": "<Taylor>", "Admin": true}); err != nil {
 		t.Fatal(err)
@@ -358,8 +385,8 @@ func TestBladeTextViewsDontEscape(t *testing.T) {
 
 func TestBladeAttributesKeepContextualEscaping(t *testing.T) {
 	set := views(t, map[string]string{
-		"components/link.blade.html": `<a {{ $attributes }}>go</a>`,
-		"page.blade.html":            `<x-link :href="$body" :onclick="$title" /><x-link href="javascript:void(0)" onclick="save()" />`,
+		"components/link.blade.html": `<a {{ Attributes }}>go</a>`,
+		"page.blade.html":            `<x-link :href="Body" :onclick="Title" /><x-link href="javascript:void(0)" onclick="save()" />`,
 	})
 	got := render(t, set, "page", page{Title: "alert(1)", Body: "javascript:alert(1)"})
 	want := `<a href="#ZgotmplZ" onclick="&#34;alert(1)&#34;">go</a><a href="javascript:void(0)" onclick="save()">go</a>`
@@ -368,11 +395,21 @@ func TestBladeAttributesKeepContextualEscaping(t *testing.T) {
 	}
 }
 
+func TestBladeAttributesHoldGoStrings(t *testing.T) {
+	set := views(t, map[string]string{
+		"components/tag.blade.html": `<b {{ Attributes }}>{{ Slot }}</b>`,
+		"page.blade.html":           `<x-tag :title="cond(Title == "", "none", Title)" class="tag {{ cond(Body != "", "full", "empty") }}">x</x-tag>`,
+	})
+	if got, want := render(t, set, "page", page{Title: "T"}), `<b title="T" class="tag empty">x</b>`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 func TestBladeStacksReachLayoutsRenderedByName(t *testing.T) {
 	set := views(t, map[string]string{
-		"layout.blade.html": `<head>@stack('css')</head><script>@stack('js')</script>@yield('body')`,
-		"child.blade.html":  `@extends('layout')@push('css')<style></style>@endpush @push('js')go()@endpush @section('body')ok @endsection`,
-		"page.blade.html":   `@include($title)`,
+		"layout.blade.html": `<head>@stack("css")</head><script>@stack("js")</script>@yield("body")`,
+		"child.blade.html":  `@extends("layout")@push("css")<style></style>@endpush @push("js")go()@endpush @section("body")ok @endsection`,
+		"page.blade.html":   `@include(Title)`,
 	})
 	if got, want := render(t, set, "page", page{Title: "child"}), `<head><style></style></head><script>go()</script>ok`; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -381,12 +418,12 @@ func TestBladeStacksReachLayoutsRenderedByName(t *testing.T) {
 
 func TestBladeDynamicComponentsFindViewsLikeTags(t *testing.T) {
 	set := views(t, map[string]string{
-		"components/card/card.blade.html": `<section>{{ $slot }}</section>`,
-		"components/menu.blade.html":      `@props(['color' => 'gray'])<ul>{{ $slot }}</ul>`,
-		"components/wrapper.blade.html":   `<div>{{ $slot }}</div>`,
-		"components/menu/item.blade.html": `@aware(['color' => 'gray'])<li class="{{ $color }}">{{ $slot }}</li>`,
+		"components/card/card.blade.html": `<section>{{ Slot }}</section>`,
+		"components/menu.blade.html":      `@props(M{"color": "gray"})<ul>{{ Slot }}</ul>`,
+		"components/wrapper.blade.html":   `<div>{{ Slot }}</div>`,
+		"components/menu/item.blade.html": `@aware(M{"color": "gray"})<li class="{{ Color }}">{{ Slot }}</li>`,
 		"page.blade.html": `<x-dynamic-component component="card">a</x-dynamic-component>` +
-			`<x-dynamic-component :component="'card'">b</x-dynamic-component>` +
+			`<x-dynamic-component :component='"card"'>b</x-dynamic-component>` +
 			`<x-menu color="red"><x-wrapper><x-menu.item>c</x-menu.item></x-wrapper></x-menu>`,
 	})
 	want := `<section>a</section><section>b</section><ul><div><li class="red">c</li></div></ul>`
@@ -395,21 +432,22 @@ func TestBladeDynamicComponentsFindViewsLikeTags(t *testing.T) {
 	}
 }
 
-func TestBladeConditionsUsePHPTruthiness(t *testing.T) {
+func TestBladeConditionsUseZeroValues(t *testing.T) {
 	set := views(t, map[string]string{
-		"page.blade.html": `@if ($zero)if @endif @unless ($zero)unless @endunless {{ !$zero ? 'not' : '' }} ` +
-			`{{ $zero || $none ? 'or' : 'neither' }} {{ $zero ?: 'elvis' }} <i @class(['count' => $count, 'items' => $items, 'on' => $on])></i>`,
+		"page.blade.html": `@if (Empty)if @endif @unless (Empty)unless @endunless {{ cond(!Empty, "not", "") }} ` +
+			`{{ cond(Empty || None, "or", "neither") }} @if (Zero)zero-string @endif @if (When)when @endif {{ or(M{}, None, "fallback") }} ` +
+			`@if (or(None, Empty))or-if @endif {{ len([]M{{"a": 1}}) }} {{ M{"a": M{"b": "}}"}}["a"]["b"] }} <i @class(M{"count": Count, "items": Items, "on": On})></i>`,
 	})
-	data := map[string]any{"Zero": "0", "None": []string{}, "Count": int64(0), "Items": []string{}, "On": int64(2)}
-	if got, want := render(t, set, "page", data), `unless not neither elvis <i class="on"></i>`; got != want {
+	data := map[string]any{"Empty": "", "Zero": "0", "None": []string{}, "Count": int64(0), "Items": []string{}, "On": int64(2), "When": time.Time{}}
+	if got, want := render(t, set, "page", data), `unless not neither zero-string fallback 1 }} <i class="on"></i>`; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
 func TestBladeInjectionsReachSections(t *testing.T) {
 	set := views(t, map[string]string{
-		"layout.blade.html": `@yield('body')`,
-		"page.blade.html":   "@extends('layout')\n@inject('site', 'site')\n@section('body'){{ $site }}@endsection",
+		"layout.blade.html": `@yield("body")`,
+		"page.blade.html":   "@extends(\"layout\")\n@inject(\"site\", \"site\")\n@section(\"body\"){{ site }}@endsection",
 	}, blade.Inject("site", func(context.Context) any { return "Laravel" }))
 	if got := render(t, set, "page", nil); got != "Laravel" {
 		t.Errorf("got %q", got)
@@ -418,8 +456,8 @@ func TestBladeInjectionsReachSections(t *testing.T) {
 
 func TestBladeRendersConcurrently(t *testing.T) {
 	set := views(t, map[string]string{
-		"layout.blade.html": `@stack('s')|@yield('body')`,
-		"page.blade.html":   `@extends('layout')@section('body'){{ $title }}@endsection @push('s'){{ $title }}@endpush @once!@endonce`,
+		"layout.blade.html": `@stack("s")|@yield("body")`,
+		"page.blade.html":   `@extends("layout")@section("body"){{ Title }}@endsection @push("s"){{ Title }}@endpush @once!@endonce`,
 	})
 	var wg sync.WaitGroup
 	for i := range 20 {

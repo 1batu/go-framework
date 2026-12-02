@@ -17,8 +17,8 @@ func IsNil(value any) bool {
 	return false
 }
 
-// Truthy reports whether PHP treats value as true: nil, false, 0, "",
-// "0", and empty lists, maps, slots, and attributes are false.
+// Truthy reports whether a condition holds for value: nil, false, zero
+// numbers, "", and empty lists, maps, slots, and attributes don't.
 func Truthy(value any) bool {
 	if IsNil(value) {
 		return false
@@ -40,9 +40,11 @@ func Truthy(value any) bool {
 	case reflect.Float32, reflect.Float64:
 		return rv.Float() != 0
 	case reflect.String:
-		return rv.String() != "" && rv.String() != "0"
+		return rv.String() != ""
 	case reflect.Slice, reflect.Map, reflect.Array:
 		return rv.Len() > 0
+	case reflect.Struct:
+		return !rv.IsZero()
 	}
 
 	return true

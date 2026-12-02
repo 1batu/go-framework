@@ -999,8 +999,8 @@ func TestVendorPublishNamesBladeViewsWithoutTheirExtension(t *testing.T) {
 	cfg.App.BasePath = t.TempDir()
 	pkg := registerFunc(func(app *laravel.Registrar) {
 		app.Views("billing", fstest.MapFS{
-			"invoice.blade.html": {Data: []byte(`<p>{{ $total }}</p>`)},
-			"receipt.blade.html": {Data: []byte(`<p>{{ $total }}</p>`)},
+			"invoice.blade.html": {Data: []byte(`<p>{{ Total }}</p>`)},
+			"receipt.blade.html": {Data: []byte(`<p>{{ Total }}</p>`)},
 		})
 	})
 

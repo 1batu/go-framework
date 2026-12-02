@@ -5,7 +5,7 @@ import (
 	"unicode"
 )
 
-// ExportName returns the exported Go name for a PHP variable, property,
+// ExportName returns the exported Go name for an attribute, prop, slot,
 // method, or key: created_at is CreatedAt, isError is IsError, and id and
 // avatar_url follow Go's initialisms as ID and AvatarURL.
 func ExportName(name string) string {

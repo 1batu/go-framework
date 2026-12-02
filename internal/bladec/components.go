@@ -123,7 +123,7 @@ func (c *compiler) attrs(attrs []attr) (string, error) {
 			continue
 		}
 		if !a.bound && !a.bare && !strings.Contains(a.value, "{{") {
-			// The view's own text, which $attributes writes as it is.
+			// The view's own text, which Attributes writes as it is.
 			value = call("bladeLiteral", value)
 		}
 		pairs = append(pairs, quote(a.name), value)
@@ -218,7 +218,7 @@ func (c *compiler) slotOpen(t token) error {
 	for _, local := range frame.locals {
 		c.action(c.declare(local, "index $.L "+quote(local)))
 	}
-	frame.slots = append(frame.slots, quote(exportName(name)), call("bladeSlot", quote(define), frame.data, attrsOperand))
+	frame.slots = append(frame.slots, quote(bladeval.ExportName(name)), call("bladeSlot", quote(define), frame.data, attrsOperand))
 	if t.selfClosing {
 		return c.slotClose()
 	}
