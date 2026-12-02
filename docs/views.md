@@ -35,7 +35,7 @@ New Laravel applications build most of their UI with [Inertia](inertia.md) and R
 > [!NOTE]
 > Looking for details on template syntax such as loops, layouts, and helpers? Check out the [templates guide](templates.md).
 
-You may also write views with [Blade](blade.md), Laravel's PHP templating language, by giving them the `.blade.html` extension. Blade views compile to `html/template`, so everything on this page applies to them too.
+You may also write views with [Blade](blade.md), Laravel's templating language with Go expressions, by giving them the `.blade.html` extension. Blade views compile to `html/template`, so everything on this page applies to them too.
 
 <a name="creating-and-rendering-views"></a>
 ## Creating and rendering views

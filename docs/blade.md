@@ -2,12 +2,13 @@
 
 - [Introduction](#introduction)
 - [Creating Blade views](#creating-blade-views)
-    - [Variables and data](#variables-and-data)
+    - [Data and variables](#data-and-variables)
 - [Displaying data](#displaying-data)
     - [Raw output](#raw-output)
     - [Blade and JavaScript frameworks](#blade-and-javascript-frameworks)
     - [Comments](#comments)
 - [Expressions](#expressions)
+    - [How values behave](#how-values-behave)
     - [Functions](#functions)
 - [Directives](#directives)
     - [If statements](#if-statements)
@@ -15,9 +16,9 @@
     - [Switch statements](#switch-statements)
     - [Loops](#loops)
     - [The loop variable](#the-loop-variable)
+    - [Setting variables with go](#setting-variables-with-go)
     - [Conditional classes and attributes](#conditional-classes-and-attributes)
     - [Forms](#forms)
-    - [Raw PHP blocks](#raw-php-blocks)
 - [Layouts](#layouts)
     - [Extending a layout](#extending-a-layout)
     - [Including subviews](#including-subviews)
@@ -36,14 +37,14 @@
     - [Custom if statements](#custom-if-statements)
     - [Displaying your own types](#displaying-your-own-types)
     - [Injecting services](#injecting-services)
-    - [Importing values with use](#importing-values-with-use)
+    - [Exposing values](#exposing-values)
 - [Rendering inline Blade templates](#rendering-inline-blade-templates)
-- [Differences from Blade for PHP](#differences-from-blade-for-php)
+- [Coming from Blade for PHP](#coming-from-blade-for-php)
 
 <a name="introduction"></a>
 ## Introduction
 
-Blade is the templating language of Laravel for PHP. Laravel for Go reads Blade views too, so you may write `{{ $post->title }}`, `@foreach`, `@extends`, and `<x-alert>` in the same way you would in a PHP application.
+Blade is the templating language of Laravel for PHP. Laravel for Go brings its ideas to Go: directives such as `@if`, `@for`, and `@extends`, layouts with sections and stacks, and components written as `<x-alert>` tags. The expressions inside a Blade view are Go, so you write `{{ Post.Title }}` and `@for (_, post := range Posts)`.
 
 A Blade view compiles to Go's [`html/template`](https://pkg.go.dev/html/template) when the application starts. A Blade view therefore escapes each value for the place it appears, and it uses the same helpers, [reloading](views.md#reloading-and-deploying-views), [fragments](views.md#rendering-fragments), and [test assertions](views.md#testing-views) as any other [view](views.md). You may mix Blade views and plain [templates](templates.md) in one application, and one may include the other.
 
@@ -56,8 +57,8 @@ To create a Blade view, place a file with the `.blade.html` extension in `resour
 <!-- resources/views/posts/show.blade.html -->
 
 <article>
-    <h1>{{ $post->title }}</h1>
-    <p>Written by {{ $post->author->name }}</p>
+    <h1>{{ Post.Title }}</h1>
+    <p>Written by {{ Post.Author.Name }}</p>
 </article>
 ```
 
@@ -74,23 +75,21 @@ func Show(r *web.Request) *web.Response {
 
 Plain-text views for [mail](mail.md) use the `.blade.txt` extension. Their output isn't escaped as HTML. One directory can't hold both `welcome.html` and `welcome.blade.html`, because both files would be the `welcome` view.
 
-<a name="variables-and-data"></a>
-### Variables and data
+<a name="data-and-variables"></a>
+### Data and variables
 
-A view reads its data through variables. Laravel turns each variable's name into a Go field name, so `$post` reads the `Post` field of a struct, or the `Post` key of a map. Snake case and camel case names both work, and common initialisms are upper case, so `$created_at` reads `CreatedAt` and `$avatar_url` reads `AvatarURL`.
+A view reads the data that its handler passes by exported name. `Post` reads the `Post` field of a struct, or the `Post` key of a map, and `Post.Author.Name` reads fields as Go code does. Give the keys of a data map exported names, such as `Post` rather than `post`, so the view can read them.
 
-The same rule applies to properties and methods. `$post->author->name` reads `Post.Author.Name`, and `$post->excerpt(20)` calls the `Excerpt` method with `20`. A method whose first parameter is a `context.Context` receives the context of the render.
-
-A variable that a directive sets, such as the `$post` of `@foreach ($posts as $post)`, exists until the directive's block ends. Using it after the block is a compile error, so a misspelled name fails when the application starts rather than when a page renders.
+A name that starts with a lowercase letter is a variable that the view set. `@for`, `@go`, and `@inject` set variables, and so do `@error` and `@session`. A variable exists until the block that set it ends. A `@section` or `@fragment` renders apart from the rest of the view, so it sees the view's data and `@inject` variables but not variables set outside it: set them inside the section. Reading a variable after its block, or reading a name that nothing set, is a compile error that names the file and line, so the mistake fails when the application starts rather than when a page renders.
 
 <a name="displaying-data"></a>
 ## Displaying data
 
-`{{ }}` displays a value, escaped for where it appears. `nil` displays nothing, `true` displays `1`, and a type with a `String` method displays the method's result:
+`{{ }}` displays a value, escaped for where it appears. `nil` displays nothing, a bool displays `true` or `false`, and a type with a `String` method displays the method's result:
 
 ```html
-<p>Hello, {{ $name }}.</p>
-<p>You have {{ count($messages) }} new messages.</p>
+<p>Hello, {{ Name }}.</p>
+<p>You have {{ len(Messages) }} new messages.</p>
 ```
 
 <a name="raw-output"></a>
@@ -99,7 +98,7 @@ A variable that a directive sets, such as the `$post` of `@foreach ($posts as $p
 `{!! !!}` displays a value without escaping it as HTML text:
 
 ```html
-<div>{!! $post->body !!}</div>
+<div>{!! Post.Body !!}</div>
 ```
 
 > [!WARNING]
@@ -110,12 +109,12 @@ A variable that a directive sets, such as the `$post` of `@foreach ($posts as $p
 
 Some JavaScript frameworks also use `{{ }}`. Write `@{{ }}` to leave the braces for the framework, or wrap a larger block in `@verbatim` and `@endverbatim`. Write `@@` before a word to show a literal `@`, as in `@@if`.
 
-To hand a value to JavaScript, `@json` writes it as JSON, and `@js` writes it as a JavaScript expression:
+To hand a value to JavaScript, `@json` and `@js` write it as JSON:
 
 ```html
 <script>
-    const app = @json($settings);
-    const name = @js($user->name);
+    const settings = @json(Settings);
+    const name = @js(User.Name);
 </script>
 ```
 
@@ -131,107 +130,143 @@ Blade comments don't appear in the HTML that the view returns:
 <a name="expressions"></a>
 ## Expressions
 
-Blade for Go understands the parts of PHP that views use. Anything else is a compile error that names the file and line.
+Expressions in `{{ }}`, in directives, and in a component's bound attributes are Go expressions. The compiler parses them with Go's own parser, and anything a view can't do is a compile error that names the file and line.
 
 | Syntax | Example |
 | --- | --- |
-| Variables, properties, and methods | `$user`, `$user->name`, `$user->isAdmin()` |
-| Nullsafe access | `$user?->team?->name` |
-| Array access | `$settings['theme']`, `$items[0]` |
-| Strings, with interpolation in double quotes | `'Hello'`, `"Hello, {$name}"` |
-| Arrays | `[1, 2, 3]`, `['class' => 'active']` |
-| Arithmetic and concatenation | `$price * 2`, `'Hello, ' . $name` |
-| Comparison | `==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`, `<=>` |
-| Logic | `&&`, `\|\|`, `!`, `and`, `or` |
-| Ternary and null coalescing | `$a ? $b : $c`, `$a ?: $b`, `$a ?? 'default'` |
-| Casts | `(int) $count`, `(string) $id` |
-| Values that you [expose](#importing-values-with-use) | `Status::Shipped` |
+| Data and variables | `Title`, `post` |
+| Fields and methods | `Post.Title`, `Post.Excerpt(20)`, `IsAdmin()` |
+| Indexes and slices | `Settings["theme"]`, `Items[0]`, `Items[1:3]` |
+| Literals | `"Hello"`, `` `raw` ``, `42`, `1.5`, `'x'`, `true`, `nil` |
+| Maps | `M{"class": "active"}`, `map[string]int{"a": 1}` |
+| Slices | `[]string{"a", "b"}`, `[]M{{"label": "Home"}}` |
+| Arithmetic | `Price * 2`, `"Hello, " + Name` |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` |
+| Logic | `&&`, `\|\|`, `!` |
+| Conversions | `int(x)`, `int64(x)`, `float64(x)`, `string(x)` |
+| Predeclared functions | `len(x)`, `cond(c, a, b)`, `or(a, b)`, `print(a, b)`, `printf("%.2f", x)` |
+| Values that you [expose](#exposing-values) | `OrderStatus.Shipped`, `OrderStatus.Label(s)` |
 
-Comparison follows PHP's rules, so `1 == '1'` is true and `1 === '1'` is false. `??` and `isset` don't fail on a missing field or key.
+`M` is a map that keeps its keys in the order the view writes them, which `@class`, `@props`, and attribute defaults rely on. Read an `M` value by key, as in `item["name"]`. A method call such as `IsAdmin()` without a receiver calls a method of the view's data. A method whose first parameter is a `context.Context` receives the context of the render.
+
+Go has no ternary operator, so views have two functions in its place. `cond(c, a, b)` returns `a` when `c` holds and `b` otherwise, and `or(a, b)` returns the first of its arguments that isn't a zero value:
+
+```html
+<span>{{ cond(Order.Paid, "Paid", "Due") }}</span>
+<h1>{{ or(Title, "Untitled") }}</h1>
+```
+
+`cond` is a function, so Go evaluates all three arguments before it chooses one. When a branch would fail, such as reading a field of a `nil` pointer, write `@if` instead.
+
+<a name="how-values-behave"></a>
+### How values behave
+
+Values follow Go's rules, with the untyped constants of a Go program:
+
+- `7 / 2` is `3` and `7.0 / 2` is `3.5`, since integer division drops the remainder.
+- `+` adds numbers or joins two strings.
+- Numbers of different types compare by value, so an `int8` field equals the constant `2`. A named string type, such as `type Status string`, compares with a string.
+- Comparing values of different kinds, such as a number and a string, fails the render with Go's error, `mismatched types`.
+- `string(x)` returns a value of a named string type as a plain string, and displays any other value.
+- `len` counts the bytes of a string, as Go does.
+- Reading a map's missing key returns the zero value of the map's values, and indexing a slice out of range fails the render.
+
+A condition, as in `@if`, `!`, `&&`, and `||`, is false for a zero value, an empty slice or map, and an empty slot or attribute list. Any other value is true, so the string `"0"` is true.
 
 <a name="functions"></a>
 ### Functions
 
-A view may call Laravel's [template helpers](templates.md#laravels-helpers) and the functions in your `ViewFuncs` option by name, as in `{{ route('posts.show', ['post' => $post->id]) }}` or `{{ money($order->total) }}`. Blade for Go also translates these PHP functions to their Go equivalents:
+A view calls Laravel's [template helpers](templates.md#laravels-helpers) and the functions in your `ViewFuncs` option by name:
 
-`asset`, `auth`, `config`, `count`, `csrf_field`, `csrf_token`, `dump`, `e`, `empty`, `explode`, `implode`, `in_array`, `is_null`, `json_encode`, `lcfirst`, `mb_strlen`, `method_field`, `now`, `number_format`, `old`, `request`, `route`, `session`, `sprintf`, `str_contains`, `str_repeat`, `str_replace`, `strlen`, `strtolower`, `strtoupper`, `trim`, `ucfirst`, `ucwords`, `url`, `vite`, `array_keys`, and `array_values`.
+```html
+<a href="{{ route("posts.show", "post", Post.ID) }}">{{ upper(Post.Title) }}</a>
+<p>{{ config().App.Name }}, {{ date("2 Jan 2006", Post.PublishedAt) }}</p>
+<input name="title" value="{{ old("title", Post.Title) }}">
+```
 
-Calling any other function is a compile error. To give views a function of your own, add it to [`ViewFuncs`](templates.md#functions-of-your-own).
+Calling a function that isn't one of these is a compile error. To give views a function of your own, add it to [`ViewFuncs`](templates.md#functions-of-your-own), or [expose](#exposing-values) it under a name.
 
 <a name="directives"></a>
 ## Directives
 
+A directive starts with `@` and takes Go expressions in parentheses. Text that starts with `@` but isn't a directive, such as a CSS `@media` rule or an email address, stays as the view wrote it.
+
 <a name="if-statements"></a>
 ### If statements
 
-`@if`, `@elseif`, `@else`, and `@endif` work as they do in PHP. `@unless` renders its content when the condition is false. `@isset` and `@empty` check whether a value is set or empty:
+`@if`, `@elseif`, `@else`, and `@endif` choose what to render. `@unless` renders its content when the condition is false:
 
 ```html
-@if (count($records) === 1)
+@if (len(Records) == 1)
     I have one record!
-@elseif (count($records) > 1)
+@elseif (len(Records) > 1)
     I have multiple records!
 @else
     I don't have any records!
 @endif
 
-@isset($records)
-    {{-- $records is defined and is not null --}}
-@endisset
+@unless (User != nil)
+    You're not signed in.
+@endunless
 ```
 
-`@env('local')` and `@production` check the application's environment. `@hasSection('navigation')` and `@sectionMissing('navigation')` check whether a child view filled a [section](#extending-a-layout). `@session('status')` renders its content when the session has the key, with its value in `$value`:
+`@env("local")` and `@production` check the application's environment. `@hasSection("navigation")` and `@sectionMissing("navigation")` check whether a child view filled a [section](#extending-a-layout). `@session("status")` renders its content when the session has the key, with its value in `value`:
 
 ```html
-@session('status')
-    <div class="alert">{{ $value }}</div>
+@session("status")
+    <div class="alert">{{ value }}</div>
 @endsession
 ```
 
 <a name="authentication-and-authorization"></a>
 ### Authentication and authorization
 
-`@auth` renders its content for a logged-in user, and `@guest` renders it for a guest. `auth()->user()` returns the user:
+`@auth` renders its content for a logged-in user, and `@guest` renders it for a guest. `user()` returns the user:
 
 ```html
 @auth
-    <span>{{ auth()->user()->name }}</span>
+    <span>{{ user().Name }}</span>
 @endauth
 
 @guest
-    <a href="{{ route('login') }}">Log in</a>
+    <a href="{{ route("login") }}">Log in</a>
 @endguest
 ```
 
 `@can`, `@cannot`, and `@canany` check an [ability](authorization.md). A Go view can't look a policy up by name, so pass the ability itself, from a function in your `ViewFuncs`, as the [templates guide](templates.md#users-and-abilities) shows:
 
 ```html
-@can(updatePost($post))
-    <a href="{{ route('posts.edit', ['post' => $post->id]) }}">Edit</a>
+@can(updatePost(Post))
+    <a href="{{ route("posts.edit", "post", Post.ID) }}">Edit</a>
 @endcan
 ```
 
-`@error('title')` renders its content when the field has a validation error, with the first message in `$message`. `$errors` is the request's [error bag](validation.md), with the `any`, `has`, `first`, `get`, `all`, and `count` methods:
+`@error("title")` renders its content when the field has a validation error, with the first message in `message`. `errors` is the request's [error bag](validation.md), with the `Any`, `Has`, `First`, `Get`, `All`, and `Count` methods:
 
 ```html
-<input name="title" value="{{ old('title') }}">
+<input name="title" value="{{ old("title") }}">
 
-@error('title')
-    <p class="error">{{ $message }}</p>
+@error("title")
+    <p class="error">{{ message }}</p>
 @enderror
+
+@if (errors.Any())
+    <p>Please fix {{ errors.Count() }} errors.</p>
+@endif
 ```
 
 <a name="switch-statements"></a>
 ### Switch statements
 
-`@switch`, `@case`, `@default`, and `@endswitch` choose one block. `@break` after a case is optional, since a case with content never falls through to the next one. Cases written one after another share the block that follows them:
+`@switch`, `@case`, `@default`, and `@endswitch` choose one block. As in Go, a case may list several values, and a case never falls through to the next one, so `@break` is optional:
 
 ```html
-@switch($status)
-    @case('shipped')
-    @case('delivered')
+@switch(Order.Status)
+    @case("shipped", "delivered")
         On its way
         @break
+    @case("cancelled")
+        Cancelled
     @default
         Processing
 @endswitch
@@ -240,94 +275,105 @@ Calling any other function is a compile error. To give views a function of your 
 <a name="loops"></a>
 ### Loops
 
-`@foreach` loops over a slice, a map, a Blade array, or an `iter.Seq`. `@forelse` adds an `@empty` block for an empty list, and `@for` counts:
+`@for` takes a Go `for` clause. A `range` clause loops over a slice, a map, an `M`, a string, an integer, or an `iter.Seq`, and a counter clause counts:
 
 ```html
-@foreach ($users as $user)
-    <p>This is user {{ $user->id }}</p>
-@endforeach
+@for (_, user := range Users)
+    <p>This is user {{ user.ID }}</p>
+@endfor
 
-@foreach ($prices as $plan => $price)
-    <p>{{ $plan }}: {{ $price }}</p>
-@endforeach
+@for (plan, price := range Prices)
+    <p>{{ plan }}: {{ price }}</p>
+@endfor
 
-@forelse ($users as $user)
-    <li>{{ $user->name }}</li>
-@empty
-    <p>No users</p>
-@endforelse
+@for (i := 0; i < 10; i++)
+    The current value is {{ i }}
+@endfor
 
-@for ($i = 0; $i < 10; $i++)
-    The current value is {{ $i }}
+@for (range 3)
+    <span>★</span>
 @endfor
 ```
 
-`@continue` and `@break` skip an item or end the loop, and may take a condition, as in `@continue($user->type == 1)`. Blade for Go has no `@while`, so loop over a list instead.
+As in Go, the first variable of a range over a slice is the index, so write `_, user` for the item. A range over a string gives each rune with its byte offset, and `string(r)` turns a rune back into text. `@empty` adds content for a loop with nothing to loop over:
+
+```html
+@for (_, user := range Users)
+    <li>{{ user.Name }}</li>
+@empty
+    <p>No users</p>
+@endfor
+```
+
+`@continue` and `@break` skip an item or end the loop, and may take a condition, as in `@continue(user.Type == 1)`. A counter clause compares its counter with `<`, `<=`, `>`, or `>=`, and steps it with `++`, `--`, `+=`, or `-=`. The loop counts the values before it starts, so the body can't change the counter.
 
 <a name="the-loop-variable"></a>
 ### The loop variable
 
-Inside `@foreach` and `@forelse`, `$loop` describes the current item:
+Inside a `range` loop, `loop` describes the current item:
 
-| Property | Description |
+| Field | Description |
 | --- | --- |
-| `$loop->index` | The index of the current item, starting at 0. |
-| `$loop->iteration` | The current iteration, starting at 1. |
-| `$loop->remaining` | The number of items after the current one. |
-| `$loop->count` | The number of items in the list. |
-| `$loop->first` | Whether this is the first item. |
-| `$loop->last` | Whether this is the last item. |
-| `$loop->even` | Whether this is an even iteration. |
-| `$loop->odd` | Whether this is an odd iteration. |
-| `$loop->depth` | The nesting level of the loop, starting at 1. |
-| `$loop->parent` | The parent loop's variable, in a nested loop. |
+| `loop.Index` | The index of the current item, starting at 0. |
+| `loop.Iteration` | The current iteration, starting at 1. |
+| `loop.Remaining` | The number of items after the current one. |
+| `loop.Count` | The number of items in the list. |
+| `loop.First` | Whether this is the first item. |
+| `loop.Last` | Whether this is the last item. |
+| `loop.Even` | Whether this is an even iteration. |
+| `loop.Odd` | Whether this is an odd iteration. |
+| `loop.Depth` | The nesting level of the loop, starting at 1. |
+| `loop.Parent` | The parent loop's variable, in a nested loop. |
+| `loop.Key` | The current item's index or key. |
+| `loop.Value` | The current item. |
+
+<a name="setting-variables-with-go"></a>
+### Setting variables with go
+
+`@go` runs Go statements that set variables and call functions. It takes one statement inline, or several in a block:
+
+```html
+@go(total := 0)
+
+@go
+    discount := or(Order.Discount, 0)
+    total = Order.Subtotal - discount
+    label := printf("%d items", len(Order.Items))
+@endgo
+```
+
+`@go` takes `:=`, `=`, `+=` and the other assignment operators, `++` and `--`, `var x = value`, and function calls. A variable set inside a `@for` with `=` keeps its value after the loop, so a loop may add to a total. Control flow belongs to `@if`, `@for`, and `@switch`, and anything more than a few assignments belongs in your handler or in a function in `ViewFuncs`.
 
 <a name="conditional-classes-and-attributes"></a>
 ### Conditional classes and attributes
 
-`@class` writes a `class` attribute from an array. A key with a condition applies only when the condition is true. `@style` does the same for inline styles:
+`@class` writes a `class` attribute from an `M` of classes and conditions, or from a slice of classes. `@style` does the same for inline styles:
 
 ```html
-<span @class(['p-4', 'font-bold' => $isActive, 'bg-red' => $hasError])></span>
+<span @class(M{"p-4": true, "font-bold": IsActive, "bg-red": HasError})></span>
 
-<span @style(['background-color: red', 'font-weight: bold' => $isActive])></span>
+<span @style(M{"background-color: red": true, "font-weight: bold": IsActive})></span>
 ```
 
 `@checked`, `@selected`, `@disabled`, `@readonly`, and `@required` write their attribute when the condition is true:
 
 ```html
-<input type="checkbox" name="active" @checked(old('active', $user->active))>
+<input type="checkbox" name="active" @checked(User.Active)>
 ```
 
 <a name="forms"></a>
 ### Forms
 
-`@csrf` writes the hidden [CSRF](csrf.md) token field, and `@method('PUT')` writes the hidden field that sets the request's method:
+`@csrf` writes the hidden [CSRF](csrf.md) token field, and `@method("PUT")` writes the hidden field that sets the request's method:
 
 ```html
-<form method="POST" action="{{ route('posts.update', ['post' => $post->id]) }}">
+<form method="POST" action="{{ route("posts.update", "post", Post.ID) }}">
     @csrf
-    @method('PUT')
+    @method("PUT")
 </form>
 ```
 
-`@vite('resources/js/app.js')` writes the tags for [Vite](vite.md) assets, and `@viteReactRefresh` writes React's refresh script in development.
-
-<a name="raw-php-blocks"></a>
-### Raw PHP blocks
-
-`@php` sets variables. It takes assignments only, either inline or as a block:
-
-```html
-@php($total = 0)
-
-@php
-    $discount = $order->discount ?? 0;
-    $total = $order->subtotal - $discount;
-@endphp
-```
-
-Any other PHP statement is a compile error. Calculations that need more than an assignment belong in your handler or in a function in `ViewFuncs`.
+`@vite("resources/css/app.css", "resources/js/app.js")` writes the tags for [Vite](vite.md) assets, and `@viteReactRefresh` writes React's refresh script in development.
 
 <a name="layouts"></a>
 ## Layouts
@@ -342,15 +388,15 @@ A layout defines the page's shared HTML and yields to its children with `@yield`
 
 <html>
     <head>
-        <title>App Name - @yield('title')</title>
+        <title>App Name - @yield("title")</title>
     </head>
     <body>
-        @section('sidebar')
+        @section("sidebar")
             This is the master sidebar.
         @show
 
         <div class="container">
-            @yield('content')
+            @yield("content")
         </div>
     </body>
 </html>
@@ -361,35 +407,37 @@ A child view names its layout with `@extends` and fills the sections. `@parent` 
 ```html
 <!-- resources/views/child.blade.html -->
 
-@extends('layouts.app')
+@extends("layouts.app")
 
-@section('title', 'Page Title')
+@section("title", "Page Title")
 
-@section('sidebar')
+@section("sidebar")
     @parent
 
     <p>This is appended to the master sidebar.</p>
 @endsection
 
-@section('content')
+@section("content")
     <p>This is my body content.</p>
 @endsection
 ```
 
-`@yield` may take a default, as in `@yield('title', 'Home')`.
+`@yield` may take a default, as in `@yield("title", "Home")`.
 
 <a name="including-subviews"></a>
 ### Including subviews
 
-`@include` renders another view with the current variables, plus any that you pass:
+`@include` renders another view with the current data and variables, plus any values that you pass in an `M`:
 
 ```html
-@include('shared.errors')
+@include("shared.errors")
 
-@include('view.name', ['status' => 'complete'])
+@include("orders.row", M{"compact": true})
 ```
 
-`@includeIf` skips a view that doesn't exist. `@includeWhen` and `@includeUnless` include a view when a condition is true or false. `@includeFirst` includes the first view that exists. `@each('view.name', $jobs, 'job')` includes a view for each item of a list.
+The included view reads everything by exported name. A variable such as `order` is `Order` there, and the key `compact` is `Compact`.
+
+`@includeIf` skips a view that doesn't exist. `@includeWhen` and `@includeUnless` include a view when a condition is true or false. `@includeFirst([]string{"custom.nav", "nav"})` includes the first view that exists. `@each("orders.row", Orders, "order", "orders.empty")` includes a view for each item of a list, with the item as `Order`, its index as `Key`, and the loop variable as `Loop`, and includes the last view when the list is empty.
 
 <a name="stacks"></a>
 ### Stacks
@@ -397,18 +445,18 @@ A child view names its layout with `@extends` and fills the sections. `@parent` 
 `@push` adds content to a named stack, which a layout renders with `@stack`. Pushes from child views and components all reach the layout, even when they render after the stack:
 
 ```html
-@push('scripts')
+@push("scripts")
     <script src="/example.js"></script>
 @endpush
 ```
 
 ```html
 <head>
-    @stack('scripts')
+    @stack("scripts")
 </head>
 ```
 
-`@prepend` adds content to the start of a stack. `@pushOnce` and `@prependOnce` add it once per page, however many times the view renders. `@pushIf($condition, 'scripts')` pushes only when the condition is true.
+`@prepend` adds content to the start of a stack. `@pushOnce` and `@prependOnce` add it once per page, however many times the view renders. `@pushIf(condition, "scripts")` pushes only when the condition is true.
 
 <a name="the-once-directive"></a>
 ### The once directive
@@ -417,7 +465,7 @@ A child view names its layout with `@extends` and fills the sections. `@parent` 
 
 ```html
 @once
-    @push('scripts')
+    @push("scripts")
         <script>
             // Your custom JavaScript...
         </script>
@@ -431,11 +479,11 @@ A child view names its layout with `@extends` and fills the sections. `@parent` 
 `@fragment` names part of a view that a handler may render alone, as [htmx](https://htmx.org) requests need. The handler restricts the response to the fragment with [`Fragment`](views.md#rendering-fragments):
 
 ```html
-@fragment('user-list')
+@fragment("user-list")
     <ul>
-        @foreach ($users as $user)
-            <li>{{ $user->name }}</li>
-        @endforeach
+        @for (_, user := range Users)
+            <li>{{ user.Name }}</li>
+        @endfor
     </ul>
 @endfragment
 ```
@@ -452,47 +500,49 @@ return web.View("dashboard", data).Fragment("user-list")
 
 A component is a view under `resources/views/components` that other views render with an `<x-` tag. `resources/views/components/alert.blade.html` is the `<x-alert>` component, and `components/forms/input.blade.html` is `<x-forms.input>`. A component in `components/card/index.blade.html` or `components/card/card.blade.html` is `<x-card>`.
 
-`@props` declares the component's props, with any defaults:
+`@props` declares the component's props in an `M`, with their defaults. A prop without a default has `nil`. The component reads each prop by its exported name:
 
 ```html
 <!-- resources/views/components/alert.blade.html -->
 
-@props(['type' => 'info', 'message'])
+@props(M{"type": "info", "message": nil})
 
-<div {{ $attributes->merge(['class' => 'alert alert-' . $type]) }}>
-    {{ $message }}
+<div {{ Attributes.Merge(M{"class": "alert alert-" + Type}) }}>
+    {{ Message }}
 </div>
 ```
 
 ```html
-<x-alert type="error" :message="$message" class="mb-4" />
+<x-alert type="error" :message="Flash" class="mb-4" />
 ```
 
-An attribute with a `:` prefix passes a Blade expression, and one without passes a string. `:$message` is short for `:message="$message"`. A prop name in kebab case, such as `alert-type`, is `$alertType` in the component.
+An attribute with a `:` prefix passes a Go expression, and one without passes a string. `:order` with no value passes the variable `order`. A prop name in kebab case, such as `alert-type`, is `AlertType` in the component.
 
-A child component reads a value from its parent component with `@aware`, as in `@aware(['color' => 'gray'])`.
+A bound attribute's value sits inside the attribute's quotes, so a Go string inside it needs care. Inside parentheses, brackets, or braces, a `"` starts a Go string, as in `:title="cond(Done, "Done", "Open")"`. Elsewhere, write the string with backticks, or quote the attribute with single quotes.
+
+A child component reads a value from a parent component with `@aware`, as in `@aware(M{"color": "gray"})`.
 
 <a name="attributes"></a>
 ### Attributes
 
-`$attributes` holds the tag's attributes that aren't props. `{{ $attributes }}` writes them. A `true` value writes the attribute's name alone, and a `false` or `nil` value leaves the attribute out.
+`Attributes` holds the tag's attributes that aren't props. `{{ Attributes }}` writes them. A `true` value writes the attribute's name alone, and a `false` or `nil` value leaves the attribute out.
 
 A value that the tag writes as text, such as `href="/home"`, is written as it is. A bound or echoed value is escaped for its attribute as `html/template` escapes `{{ }}`. For example, a `javascript:` URL in `:href` becomes `#ZgotmplZ`, and a value in `:onclick` becomes a JavaScript string.
 
-`merge` adds default attributes. A given `class` or `style` adds to the default, and any other given attribute replaces its default:
+`Merge` adds default attributes. A given `class` or `style` adds to the default, and any other given attribute replaces its default:
 
 ```html
-<div {{ $attributes->merge(['class' => 'alert', 'role' => 'alert']) }}>
-    {{ $slot }}
+<div {{ Attributes.Merge(M{"class": "alert", "role": "alert"}) }}>
+    {{ Slot }}
 </div>
 ```
 
-`$attributes` also has the `class`, `only`, `except`, `has`, `hasAny`, `get`, `whereStartsWith`, `whereDoesntStartWith`, `first`, and `prepends` methods of Blade for PHP. In Go, these are the methods of [`view.Attributes`](https://pkg.go.dev/go.laravel.com/view#Attributes).
+`Attributes` also has the `Class`, `Only`, `Except`, `Has`, `HasAny`, `Get`, `WhereStartsWith`, `WhereDoesntStartWith`, `First`, and `Prepends` methods. They're the methods of [`view.Attributes`](https://pkg.go.dev/go.laravel.com/view#Attributes).
 
 <a name="slots"></a>
 ### Slots
 
-`$slot` holds the content between the component's tags. A named slot uses an `<x-slot>` tag, and the component reads it by name:
+`Slot` holds the content between the component's tags. A named slot uses an `<x-slot>` tag, and the component reads it by its exported name:
 
 ```html
 <x-alert>
@@ -506,12 +556,14 @@ A value that the tag writes as text, such as `href="/home"`, is written as it is
 <!-- resources/views/components/alert.blade.html -->
 
 <div class="alert">
-    <h2 {{ $title->attributes->class(['font-bold']) }}>{{ $title }}</h2>
-    {{ $slot }}
+    @if (Title)
+        <h2 {{ Title.Attributes.Class(M{"font-bold": true}) }}>{{ Title }}</h2>
+    @endif
+    {{ Slot }}
 </div>
 ```
 
-A slot has the `isEmpty`, `isNotEmpty`, and `hasActualContent` methods, and its tag's attributes in `$title->attributes`. The content of a slot has the variables of the view that wrote it.
+A slot is a [`view.Slot`](https://pkg.go.dev/go.laravel.com/view#Slot), with the `IsEmpty`, `IsNotEmpty`, and `HasActualContent` methods, and its tag's attributes in `Attributes`. A condition on an empty or missing slot is false. The content of a slot has the variables of the view that wrote it.
 
 <a name="class-components"></a>
 ### Class components
@@ -547,7 +599,7 @@ func (a *Alert) IsError() bool {
 }
 ```
 
-A field's prop name is its name in kebab case, such as `alert-type` for `AlertType`, or the name in its `prop` tag. `required` fails the view when the tag doesn't set the prop, and `-` hides a field from the tag.
+A field's prop name is its name in kebab case, such as `alert-type` for `AlertType`, or the name in its `prop` tag. `required` fails the view when the tag doesn't set the prop, and `-` hides a field from the tag. A string attribute converts to the field's type, so `count="3"` sets an `int` field.
 
 Register the component in the `Blade` option in `bootstrap/app.go`:
 
@@ -563,17 +615,17 @@ Blade: []blade.Extension{
 },
 ```
 
-`<x-alert>` now renders `resources/views/components/alert.blade.html` with the struct's fields and methods as variables:
+`<x-alert>` now renders `resources/views/components/alert.blade.html`, which reads the struct's fields and methods:
 
 ```html
-<div {{ $attributes->class(['alert', 'alert-danger' => $isError()]) }}>
-    {{ $icon }} {{ $message }}
+<div {{ Attributes.Class(M{"alert": true, "alert-danger": IsError()}) }}>
+    {{ Icon }} {{ Message }}
 </div>
 ```
 
 A component's pointer may have these methods:
 
-- `Mount(ctx context.Context) error` runs after the tag sets the props, as a PHP component's constructor does. It may read [services](services.md) and the request from `ctx`.
+- `Mount(ctx context.Context) error` runs after the tag sets the props. It may read [services](services.md) and the request from `ctx`.
 - `ShouldRender(ctx context.Context) bool` skips the component when it returns `false`.
 - `View() string` names the component's view, in place of `components.<name>`.
 - `Template() string` returns the component's Blade source, for a component without a view file.
@@ -584,7 +636,7 @@ A component's pointer may have these methods:
 `<x-dynamic-component>` renders the component that its `component` attribute names:
 
 ```html
-<x-dynamic-component :component="$componentName" class="mt-4" />
+<x-dynamic-component :component="ComponentName" class="mt-4" />
 ```
 
 <a name="package-components"></a>
@@ -609,7 +661,7 @@ Every extension goes in the `Blade` option in `bootstrap/app.go`, or in a packag
 <a name="custom-directives"></a>
 ### Custom directives
 
-A PHP directive returns PHP code. A Go directive returns `html/template` source, which may call your `ViewFuncs`. `args.Expr` compiles one of the directive's arguments into a template operand:
+A directive returns `html/template` source, which may call your `ViewFuncs`. `args.Expr` compiles one of the directive's arguments, a Go expression, into a template operand:
 
 ```go
 // bootstrap/app.go
@@ -627,7 +679,7 @@ Blade: []blade.Extension{
 ```
 
 ```html
-<td>@money($order->total)</td>
+<td>@money(Order.Total())</td>
 ```
 
 The source is parsed with the view, so `html/template` escapes what it writes. `args.Raw` returns the arguments as the view wrote them, and `args.Len` counts them.
@@ -644,15 +696,15 @@ blade.If("disk", func(ctx context.Context, name string) bool {
 ```
 
 ```html
-@disk('local')
+@disk("local")
     <!-- The application is using the local disk... -->
-@elsedisk('s3')
+@elsedisk("s3")
     <!-- The application is using the s3 disk... -->
 @else
     <!-- The application is using some other disk... -->
 @enddisk
 
-@unlessdisk('local')
+@unlessdisk("local")
     <!-- The application is not using the local disk... -->
 @enddisk
 ```
@@ -672,9 +724,9 @@ blade.Stringable(func(m money.Money) string { return m.Format("en_US") }),
 `@inject` gives a view one of your [services](services.md) as a variable. The second argument names a field of your services struct:
 
 ```html
-@inject('metrics', 'Metrics')
+@inject("metrics", "Metrics")
 
-<div>Monthly revenue: {{ $metrics->monthlyRevenue() }}</div>
+<div>Monthly revenue: {{ metrics.MonthlyRevenue() }}</div>
 ```
 
 `@inject` also resolves a package's services by their type's name, and `config`, `db`, and `storage`. To give views something else, register it with `blade.Inject`:
@@ -685,10 +737,10 @@ blade.Inject("geo", func(ctx context.Context) any { return geo.For(ctx) }),
 
 Your services are built after the views compile, so an unknown name fails when the view renders.
 
-<a name="importing-values-with-use"></a>
-### Importing values with use
+<a name="exposing-values"></a>
+### Exposing values
 
-A PHP view imports classes with `@use`. A Go view imports values and functions that you expose with `blade.Expose`:
+`blade.Expose` gives every view values and functions under one name, which views read as Go code reads a package:
 
 ```go
 blade.Expose("OrderStatus", map[string]any{
@@ -699,14 +751,12 @@ blade.Expose("OrderStatus", map[string]any{
 ```
 
 ```html
-@use('OrderStatus', 'Status')
-
-@if ($order->status === Status::Shipped)
-    {{ Status::Label($order->status) }}
+@if (Order.Status == OrderStatus.Shipped)
+    {{ OrderStatus.Label(Order.Status) }}
 @endif
 ```
 
-The second argument is an alias, and is optional. A function member may take the render's `context.Context` first. Like PHP's `use`, an import applies to its own file only, so a view that it includes needs its own `@use`.
+An exposed name is in scope in every view, and takes precedence over a field of the view's data with the same name. Reading a member that you didn't expose is a compile error. A function member may take the render's `context.Context` first.
 
 <a name="rendering-inline-blade-templates"></a>
 ## Rendering inline Blade templates
@@ -714,18 +764,38 @@ The second argument is an alias, and is optional. A function member may take the
 `blade.Render` renders Blade source written as a string, with the application's components and extensions. Each source compiles once and stays compiled until the views reload, so pass sources from a fixed set rather than building them from data:
 
 ```go
-html, err := blade.Render(r.Context(), "Hello, {{ $name }}", map[string]any{"Name": "Julian"})
+html, err := blade.Render(r.Context(), "Hello, {{ Name }}", map[string]any{"Name": "Julian"})
 ```
 
-<a name="differences-from-blade-for-php"></a>
-## Differences from Blade for PHP
+<a name="coming-from-blade-for-php"></a>
+## Coming from Blade for PHP
 
-Blade for Go compiles to `html/template` rather than PHP, so a few things differ:
+Blade for Go keeps Blade's directives, layouts, and components, and writes expressions in Go. If you know Blade for PHP, these are the changes:
 
-- Expressions are the subset of PHP that the [expressions](#expressions) section lists. Closures, `new`, `match`, and named arguments are compile errors.
-- `@php` takes assignments only, and a `@case` with content never falls through to the next case.
+| Blade for PHP | Blade for Go |
+| --- | --- |
+| `{{ $post->title }}` | `{{ Post.Title }}` |
+| `@foreach ($posts as $post)` | `@for (_, post := range Posts)` |
+| `@forelse ... @empty ... @endforelse` | `@for ... @empty ... @endfor` |
+| `@for ($i = 0; $i < 3; $i++)` | `@for (i := 0; i < 3; i++)` |
+| `$loop->first` | `loop.First` |
+| `@php($total = 0)` | `@go(total := 0)` |
+| `['class' => 'active']` | `M{"class": "active"}` |
+| `['a', 'b']` | `[]string{"a", "b"}` |
+| `'Hello, ' . $name` | `"Hello, " + Name` |
+| `$a ? $b : $c` | `cond(a, b, c)` |
+| `$title ?? 'Untitled'` | `or(Title, "Untitled")` |
+| `count($items)` | `len(Items)` |
+| `@isset($user)` | `@if (User != nil)` |
+| `@use('App\Status')` and `Status::Shipped` | `blade.Expose` and `OrderStatus.Shipped` |
+| `$attributes->merge([...])` | `Attributes.Merge(M{...})` |
+| `{{ $slot }}` | `{{ Slot }}` |
+
+A few things differ beyond syntax:
+
+- Values follow [Go's rules](#how-values-behave). Integer division drops the remainder, comparing a number with a string is an error, and the string `"0"` is true.
+- A `@case` never falls through to the next case.
 - `@can` takes an ability, not an ability's name.
-- `@while`, `@unset`, `@component`, and `@slot` aren't available. Write components as `<x-` tags.
+- `@while`, `@unset`, `@component`, and `@slot` aren't available. Loop with `@for`, and write components as `<x-` tags.
 - `@lang`, `@choice`, and `__()` aren't available, because Laravel for Go has no translations yet.
-- `$this`, `app()`, and Livewire's directives need PHP and aren't available.
 - `@inject` checks its service's name when the view renders, not when it compiles.
