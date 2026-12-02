@@ -415,13 +415,19 @@ func pushDirective(kind, fn string, once bool) handler {
 		c.push(b)
 		define := c.uniqueName(kind)
 		data := c.startDefine(b, define, true)
-		b.end = "{{" + fn + " " + name + " (render " + quote(define) + " " + data + ")}}"
+		b.end = captured(define, data) + "{{" + fn + " " + name + " bladeCaptured}}"
 		if once {
 			b.end = "{{if bladeOnce " + id + "}}" + b.end + "{{end}}"
 		}
 
 		return nil
 	}
+}
+
+// captured returns the actions that render a define into a capture, for a
+// block's end, which bladeCaptured then returns.
+func captured(define, data string) string {
+	return "{{if bladeCapture}}{{end}}{{template " + quote(define) + " " + data + "}}"
 }
 
 func pushIf(c *compiler, t token) error {
@@ -441,7 +447,7 @@ func pushIf(c *compiler, t token) error {
 	c.push(b)
 	define := c.uniqueName("pushIf")
 	data := c.startDefine(b, define, true)
-	b.end = "{{if " + truth(cond) + "}}{{bladePush " + name + " (render " + quote(define) + " " + data + ")}}{{end}}"
+	b.end = "{{if " + truth(cond) + "}}" + captured(define, data) + "{{bladePush " + name + " bladeCaptured}}{{end}}"
 
 	return nil
 }

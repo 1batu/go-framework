@@ -20,6 +20,13 @@ type lazySlot struct {
 	attrs  any
 }
 
+// A componentCall is a component whose tag is rendering: its data, which
+// its slots fill before its view renders.
+type componentCall struct {
+	state *State
+	data  any
+}
+
 // Views renders views by name, for the components and includes whose
 // names a view only knows when it renders.
 type Views interface {
@@ -27,10 +34,17 @@ type Views interface {
 	Render(ctx context.Context, name string, data any) (template.HTML, error)
 }
 
+// A Capture diverts what a view writes into a buffer, so a slot's or a
+// push's content becomes a value. Captures nest.
+type Capture interface {
+	Start()
+	End() template.HTML
+}
+
 // CloneFuncs returns the functions that need the template set a view
-// renders with: render executes one of its defines, and defined reports
-// whether it has one.
-func CloneFuncs(ctx context.Context, registry *Registry, views Views, render func(name string, data any) (template.HTML, error), defined func(name string) bool) template.FuncMap {
+// renders with: render executes one of its defines, defined reports
+// whether it has one, and capture collects what the set writes.
+func CloneFuncs(ctx context.Context, registry *Registry, views Views, render func(name string, data any) (template.HTML, error), defined func(name string) bool, capture Capture) template.FuncMap {
 	current := viewrequest.Current(ctx)
 	build := func(name string, attrs, slots any) (any, error) {
 		s, err := stateOf(current())
@@ -42,7 +56,31 @@ func CloneFuncs(ctx context.Context, registry *Registry, views Views, render fun
 	}
 
 	return template.FuncMap{
-		"bladeComponent": build,
+		"bladeComponentStart": func(name string, attrs any) (*componentCall, error) {
+			s, err := stateOf(current())
+			if err != nil {
+				return nil, err
+			}
+			data, err := startComponent(current(), s, registry, name, attrs)
+
+			return &componentCall{state: s, data: data}, err
+		},
+		"bladeCapture": func() bool {
+			capture.Start()
+			return false
+		},
+		"bladeCaptured": func() template.HTML { return capture.End() },
+		"bladeSlotEnd": func(call *componentCall, name string, attrs any) (bool, error) {
+			if err := fillSlot(call.data, name, capture.End(), attrs); err != nil {
+				call.state.pop()
+				return false, err
+			}
+
+			return false, nil
+		},
+		"bladeComponentReady": func(call *componentCall) any {
+			return readyComponent(current(), call.state, call.data)
+		},
 		"bladeDynamicComponent": func(name any, attrs, slots any) (template.HTML, error) {
 			tag := display(name)
 			viewName, ok := componentView(registry, views, tag)
@@ -106,22 +144,10 @@ func componentView(registry *Registry, views Views, name string) (string, bool) 
 // or nil when a class component's ShouldRender is false. It pushes the
 // component onto the render's components, which bladeEnd pops.
 func buildComponent(ctx context.Context, s *State, registry *Registry, name string, attrs, slots any, render func(string, any) (template.HTML, error)) (any, error) {
-	bag, err := view.NewAttributes(attrs)
+	data, err := startComponent(ctx, s, registry, name, attrs)
 	if err != nil {
-		return nil, fmt.Errorf("<x-%s>: %w", name, err)
+		return nil, err
 	}
-
-	var data any
-	class, isClass := registry.components[name]
-	if isClass {
-		if data, err = class.build(ctx, bag); err != nil {
-			return nil, fmt.Errorf("<x-%s>: %w", name, err)
-		}
-	} else {
-		data = map[string]any{"Attributes": bag, "Slot": view.Slot{}}
-	}
-	s.push(data)
-
 	pairs, err := bladeval.Pairs(slots)
 	if err != nil {
 		s.pop()
@@ -134,20 +160,56 @@ func buildComponent(ctx context.Context, s *State, registry *Registry, name stri
 			s.pop()
 			return nil, err
 		}
-		slotAttrs, err := view.NewAttributes(lazy.attrs)
-		if err != nil {
+		if err := fillSlot(data, bladeval.KeyString(p.Key), html, lazy.attrs); err != nil {
 			s.pop()
 			return nil, err
 		}
-		setSlot(data, bladeval.KeyString(p.Key), view.NewSlot(html, slotAttrs))
 	}
 
-	if should, ok := data.(interface{ ShouldRender(context.Context) bool }); ok && !should.ShouldRender(ctx) {
-		s.pop()
-		return nil, nil
+	return readyComponent(ctx, s, data), nil
+}
+
+// startComponent returns a component's data, before its slots, and pushes
+// it onto the render's components so its slots can read it with @aware.
+func startComponent(ctx context.Context, s *State, registry *Registry, name string, attrs any) (any, error) {
+	bag, err := view.NewAttributes(attrs)
+	if err != nil {
+		return nil, fmt.Errorf("<x-%s>: %w", name, err)
 	}
+	if class, ok := registry.components[name]; ok {
+		data, err := class.build(ctx, bag)
+		if err != nil {
+			return nil, fmt.Errorf("<x-%s>: %w", name, err)
+		}
+		s.push(data)
+
+		return data, nil
+	}
+	data := map[string]any{"Attributes": bag, "Slot": view.Slot{}}
+	s.push(data)
 
 	return data, nil
+}
+
+func fillSlot(data any, name string, html template.HTML, attrs any) error {
+	slotAttrs, err := view.NewAttributes(attrs)
+	if err != nil {
+		return err
+	}
+	setSlot(data, name, view.NewSlot(html, slotAttrs))
+
+	return nil
+}
+
+// readyComponent returns the component's data once its slots are filled,
+// or nil, popping it, when a class component's ShouldRender is false.
+func readyComponent(ctx context.Context, s *State, data any) any {
+	if should, ok := data.(interface{ ShouldRender(context.Context) bool }); ok && !should.ShouldRender(ctx) {
+		s.pop()
+		return nil
+	}
+
+	return data
 }
 
 func setSlot(data any, name string, slot view.Slot) {

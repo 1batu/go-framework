@@ -495,3 +495,18 @@ func TestBladeReloadParsesChangedViews(t *testing.T) {
 		t.Errorf("after a new view, got %q", got)
 	}
 }
+
+func TestBladeCapturesNestedSlotsAndPushes(t *testing.T) {
+	set := views(t, map[string]string{
+		"components/box.blade.html":  `@props(M{"tone": "quiet"})<div>{{ Title }}|{{ Slot }}</div>`,
+		"components/item.blade.html": `@aware(M{"tone": "plain"})<i class="{{ Tone }}">{{ Slot }}</i>`,
+		"page.blade.html": `<p>before</p>@for (_, item := range Items)<x-box tone="loud"><x-slot:title><b>{{ item }}</b></x-slot>` +
+			`<x-item>{{ item }}</x-item>@pushOnce("js")<script>once</script>@endPushOnce @pushIf(item == "b", "js")<script>{{ item }}</script>@endPushIf</x-box>@endfor` +
+			`<p>after</p>@stack("js")`,
+	})
+	got := render(t, set, "page", page{Items: []string{"a", "b"}})
+	want := `<p>before</p><div><b>a</b>|<i class="loud">a</i></div><div><b>b</b>|<i class="loud">b</i></div><p>after</p><script>once</script><script>"b"</script>`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

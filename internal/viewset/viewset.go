@@ -142,12 +142,15 @@ func (s *Set) Render(ctx context.Context, w io.Writer, name string, data any, fr
 func (s *Set) execute(ctx context.Context, v *view, w io.Writer, name string, data any, fragments []string) error {
 	pooled := s.clone(v)
 	pooled.scope.Set(ctx)
+	pooled.out.w = w
 	defer func() {
 		// A helper called after its render ends finds no context.
 		pooled.scope.Context = nil
+		pooled.out.w, pooled.out.captures = nil, pooled.out.captures[:0]
 		v.release(pooled)
 	}()
 	t := pooled.t
+	w = pooled.out
 	if s.options.Funcs != nil {
 		if funcs := s.options.Funcs(ctx); len(funcs) > 0 {
 			t.Funcs(funcs)
@@ -200,13 +203,14 @@ func (s *Set) RenderText(ctx context.Context, w io.Writer, name string, data any
 	ctx, state, started := bladert.Start(ctx)
 	t := texttemplate.New(name)
 	funcs := texttemplate.FuncMap(s.funcs(ctx))
+	out := &output{w: w}
 	render := func(name string, data any) (template.HTML, error) {
-		var text strings.Builder
-		err := t.ExecuteTemplate(&text, name, data)
+		out.Start()
+		err := t.ExecuteTemplate(out, name, data)
 
-		return template.HTML(text.String()), err
+		return out.End(), err
 	}
-	maps.Copy(funcs, texttemplate.FuncMap(bladert.CloneFuncs(ctx, s.options.Blade, nested{s}, render, func(name string) bool { return t.Lookup(name) != nil })))
+	maps.Copy(funcs, texttemplate.FuncMap(bladert.CloneFuncs(ctx, s.options.Blade, nested{s}, render, func(name string) bool { return t.Lookup(name) != nil }, out)))
 	funcs["render"] = func(name string, data any) (string, error) {
 		text, err := render(name, data)
 
@@ -222,10 +226,11 @@ func (s *Set) RenderText(ctx context.Context, w io.Writer, name string, data any
 	}
 
 	if !started {
-		return c.explain(t.ExecuteTemplate(w, name, data))
+		return c.explain(t.ExecuteTemplate(out, name, data))
 	}
 	var text strings.Builder
-	if err := t.ExecuteTemplate(&text, name, data); err != nil {
+	out.w = &text
+	if err := t.ExecuteTemplate(out, name, data); err != nil {
 		return c.explain(err)
 	}
 	_, err = io.WriteString(w, state.Finish(text.String()))
@@ -365,7 +370,7 @@ func (s *Set) compile(previous *compiled) *compiled {
 	}
 
 	stubs := texttemplate.FuncMap(s.funcs(context.Background()))
-	maps.Copy(stubs, texttemplate.FuncMap(bladert.CloneFuncs(context.Background(), s.options.Blade, nested{s}, nil, nil)))
+	maps.Copy(stubs, texttemplate.FuncMap(bladert.CloneFuncs(context.Background(), s.options.Blade, nested{s}, nil, nil, nil)))
 	stubs["render"] = func(string, any) (template.HTML, error) { return "", nil }
 	c := &compiled{html: library{}, text: library{}, blade: map[string]*file{}, stubs: stubs, texts: map[string]string{}, files: map[string]*file{}}
 	reuse := previous != nil && previous.err == nil && len(previous.texts) == len(sources)
@@ -659,6 +664,37 @@ type view struct {
 type clone struct {
 	t     *template.Template
 	scope *viewrequest.Scope
+	out   *output
+}
+
+// output is what a clone writes to: the render's writer, or the innermost
+// capture, which turns a slot's or a push's content into a value.
+type output struct {
+	w        io.Writer
+	captures []*bytes.Buffer
+}
+
+func (o *output) Write(p []byte) (int, error) {
+	if n := len(o.captures); n > 0 {
+		return o.captures[n-1].Write(p)
+	}
+
+	return o.w.Write(p)
+}
+
+func (o *output) Start() {
+	o.captures = append(o.captures, &bytes.Buffer{})
+}
+
+func (o *output) End() template.HTML {
+	n := len(o.captures)
+	if n == 0 {
+		return ""
+	}
+	html := o.captures[n-1].String()
+	o.captures = o.captures[:n-1]
+
+	return template.HTML(html)
 }
 
 // view returns the HTML view named name, building its set the first time.
@@ -764,16 +800,16 @@ func (s *Set) clone(v *view) *clone {
 
 	// The pristine set is never executed, so it always clones.
 	t, _ := v.pristine.Clone()
-	c := &clone{t: t, scope: &viewrequest.Scope{}}
+	c := &clone{t: t, scope: &viewrequest.Scope{}, out: &output{}}
 	funcs := s.helpers(c.scope)
 	render := func(name string, data any) (template.HTML, error) {
-		var html bytes.Buffer
-		err := t.ExecuteTemplate(&html, name, data)
+		c.out.Start()
+		err := t.ExecuteTemplate(c.out, name, data)
 
-		return template.HTML(html.String()), err
+		return c.out.End(), err
 	}
 	funcs["render"] = render
-	maps.Copy(funcs, bladert.CloneFuncs(c.scope, s.options.Blade, nested{s}, render, func(name string) bool { return t.Lookup(name) != nil }))
+	maps.Copy(funcs, bladert.CloneFuncs(c.scope, s.options.Blade, nested{s}, render, func(name string) bool { return t.Lookup(name) != nil }, c.out))
 	t.Funcs(funcs)
 
 	return c

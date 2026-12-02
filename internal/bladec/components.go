@@ -19,9 +19,15 @@ type componentFrame struct {
 	// named slots capture.
 	locals []string
 	scopes []*scope
-	slots  []string
+	slots  []slotCall
 	// slot is the named slot being written, if any.
 	slot *block
+}
+
+// slotCall is one of a component's slots: its define, the data the define
+// renders with, and its attributes.
+type slotCall struct {
+	key, define, data, attrs string
 }
 
 // tagOpen compiles <x-name ...> and <x-slot ...>.
@@ -78,7 +84,7 @@ func (c *compiler) tagOpen(t token) error {
 	c.push(b)
 	define := c.uniqueName("slot")
 	frame.data = c.startDefine(b, define, true)
-	frame.slots = append(frame.slots, quote("slot"), call("bladeSlot", quote(define), frame.data, "nil"))
+	frame.slots = append(frame.slots, slotCall{key: quote("slot"), define: define, data: frame.data, attrs: "nil"})
 
 	return nil
 }
@@ -218,7 +224,7 @@ func (c *compiler) slotOpen(t token) error {
 	for _, local := range frame.locals {
 		c.action(c.declare(local, "index $.L "+quote(local)))
 	}
-	frame.slots = append(frame.slots, quote(bladeval.ExportName(name)), call("bladeSlot", quote(define), frame.data, attrsOperand))
+	frame.slots = append(frame.slots, slotCall{key: quote(bladeval.ExportName(name)), define: define, data: frame.data, attrs: attrsOperand})
 	if t.selfClosing {
 		return c.slotClose()
 	}
@@ -257,19 +263,32 @@ func (c *compiler) tagClose(t token) error {
 	return nil
 }
 
-// renderComponent writes the actions that render a component in place.
+// renderComponent writes the actions that render a component in place. Its
+// slots render inline and are captured, so html/template escapes them with
+// the page instead of separately as each first renders.
 func (c *compiler) renderComponent(frame *componentFrame) {
-	slots := "nil"
-	if len(frame.slots) > 0 {
-		slots = call("bladeArray", frame.slots...)
-	}
 	if frame.dynamic != "" {
+		slots := "nil"
+		if len(frame.slots) > 0 {
+			var pairs []string
+			for _, slot := range frame.slots {
+				pairs = append(pairs, slot.key, call("bladeSlot", quote(slot.define), slot.data, slot.attrs))
+			}
+			slots = call("bladeArray", pairs...)
+		}
 		c.action("bladeDynamicComponent " + frame.dynamic + " " + frame.attrs + " " + slots)
 
 		return
 	}
-	c.action("with bladeComponent " + quote(frame.name) + " " + frame.attrs + " " + slots)
+	c.action("with bladeComponentStart " + quote(frame.name) + " " + frame.attrs)
+	for _, slot := range frame.slots {
+		c.out.write(captured(slot.define, slot.data), c.tok.line)
+		c.action("if bladeSlotEnd . " + slot.key + " " + slot.attrs)
+		c.action("end")
+	}
+	c.action("with bladeComponentReady .")
 	c.action("template " + quote(frame.view.View) + " .")
 	c.action("bladeEnd")
+	c.action("end")
 	c.action("end")
 }
