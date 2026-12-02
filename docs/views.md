@@ -346,7 +346,7 @@ Outside debug mode, Laravel uses views compiled into your application's binary. 
 A [package](packages.md) that provides pages or emails ships its own views by embedding them in its module, then registering them under a namespace with `app.Views` in its `Register` method:
 
 ```go
-//go:embed views
+//go:embed all:views
 var views embed.FS
 
 func (q *Quotes) Register(app *laravel.Registrar) error {
@@ -359,6 +359,8 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 	return nil
 }
 ```
+
+The `all:` prefix keeps files whose names start with `_` or `.`, such as Blade partials like `_rows.blade.html`, which `//go:embed views` would leave out.
 
 Package views are referenced with a `namespace::` prefix, so `inspire::quote` resolves to the package's `views/quote.html`. Laravel's own [mail components](mail.md#mail-components) live in the `mail` namespace.
 
