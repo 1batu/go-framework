@@ -26,6 +26,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -144,7 +145,7 @@ func (s *Set) execute(ctx context.Context, v *view, w io.Writer, name string, da
 	defer func() {
 		// A helper called after its render ends finds no context.
 		pooled.scope.Context = nil
-		v.pool.Put(pooled)
+		v.release(pooled)
 	}()
 	t := pooled.t
 	if s.options.Funcs != nil {
@@ -644,7 +645,10 @@ func (l library) closure(name string) []*file {
 // clone and then reuse.
 type view struct {
 	pristine *template.Template
-	pool     sync.Pool
+	// idle are the clones no render is using. Unlike a sync.Pool's, they
+	// survive garbage collection, which would otherwise make each one again.
+	mu   sync.Mutex
+	idle []*clone
 	// blade reports whether the view includes a Blade file, whose stacks
 	// are filled in once the render ends.
 	blade bool
@@ -682,12 +686,11 @@ func (l library) build(name string) (*view, error) {
 	for _, f := range l.closure(name) {
 		blade = blade || f.blade
 		for _, tree := range f.ordered() {
-			if _, err := pristine.AddParseTree(tree.Name, tree.Copy()); err != nil {
+			if _, err := pristine.AddParseTree(tree.Name, tree); err != nil {
 				return nil, err
 			}
 		}
 	}
-
 	return &view{pristine: pristine, blade: blade}, nil
 }
 
@@ -749,9 +752,15 @@ func (s *Set) inlineView(c *compiled, name, text string) (*view, error) {
 
 // clone returns an idle clone of v, making one when there's none.
 func (s *Set) clone(v *view) *clone {
-	if c, ok := v.pool.Get().(*clone); ok {
+	v.mu.Lock()
+	if n := len(v.idle); n > 0 {
+		c := v.idle[n-1]
+		v.idle = v.idle[:n-1]
+		v.mu.Unlock()
+
 		return c
 	}
+	v.mu.Unlock()
 
 	// The pristine set is never executed, so it always clones.
 	t, _ := v.pristine.Clone()
@@ -768,6 +777,15 @@ func (s *Set) clone(v *view) *clone {
 	t.Funcs(funcs)
 
 	return c
+}
+
+// release keeps c for the next render, up to one idle clone per processor.
+func (v *view) release(c *clone) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.idle) < runtime.GOMAXPROCS(0) {
+		v.idle = append(v.idle, c)
+	}
 }
 
 // missingView returns an error for a view that wasn't registered.
