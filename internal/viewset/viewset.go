@@ -27,11 +27,11 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"text/template/parse"
-	"time"
 
 	texttemplate "text/template"
 
@@ -91,7 +91,7 @@ func New(options Options) (*Set, error) {
 		return s, nil
 	}
 
-	c := s.compile()
+	c := s.compile(nil)
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -273,7 +273,7 @@ func (s *Set) load() (*compiled, error) {
 	if c := s.current.Load(); c != nil && c.stamp == stamp {
 		return c, c.err
 	}
-	c = s.compile()
+	c = s.compile(s.current.Load())
 	c.stamp = stamp
 	s.current.Store(c)
 
@@ -285,19 +285,22 @@ func fingerprint(fsys fs.FS) string {
 	if fsys == nil {
 		return ""
 	}
-	var stamp strings.Builder
+	var stamp []byte
 	_ = fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return nil
 		}
 		if info, err := entry.Info(); err == nil {
-			fmt.Fprintf(&stamp, "%s %d %s\n", name, info.Size(), info.ModTime().Format(time.RFC3339Nano))
+			stamp = append(stamp, name...)
+			stamp = strconv.AppendInt(append(stamp, ' '), info.Size(), 10)
+			stamp = strconv.AppendInt(append(stamp, ' '), info.ModTime().UnixNano(), 10)
+			stamp = append(stamp, '\n')
 		}
 
 		return nil
 	})
 
-	return stamp.String()
+	return string(stamp)
 }
 
 // compiled is every view, parsed, or the error that kept them from
@@ -314,6 +317,10 @@ type compiled struct {
 	stubs texttemplate.FuncMap
 	// inline are the views of blade.Render's templates, by source.
 	inline sync.Map
+	// texts and files are each source's text and parsed file, by the
+	// source's name and extension, so a reload parses only changed files.
+	texts map[string]string
+	files map[string]*file
 }
 
 // A library is the parsed files of one kind, HTML or text, by name.
@@ -348,8 +355,9 @@ func (f *file) ordered() []*parse.Tree {
 	return trees
 }
 
-// compile parses every view.
-func (s *Set) compile() *compiled {
+// compile parses every view. Given the views parsed before, it reuses the
+// files whose text hasn't changed, when no file was added or removed.
+func (s *Set) compile(previous *compiled) *compiled {
 	sources, err := s.sources()
 	if err != nil {
 		return &compiled{err: err}
@@ -358,7 +366,14 @@ func (s *Set) compile() *compiled {
 	stubs := texttemplate.FuncMap(s.funcs(context.Background()))
 	maps.Copy(stubs, texttemplate.FuncMap(bladert.CloneFuncs(context.Background(), s.options.Blade, nested{s}, nil, nil)))
 	stubs["render"] = func(string, any) (template.HTML, error) { return "", nil }
-	c := &compiled{html: library{}, text: library{}, blade: map[string]*file{}, stubs: stubs}
+	c := &compiled{html: library{}, text: library{}, blade: map[string]*file{}, stubs: stubs, texts: map[string]string{}, files: map[string]*file{}}
+	reuse := previous != nil && previous.err == nil && len(previous.texts) == len(sources)
+	for id := range sources {
+		if !reuse {
+			break
+		}
+		_, reuse = previous.texts[id]
+	}
 	exists := func(ext string) func(string) bool {
 		return func(name string) bool {
 			_, ok := sources[name+ext]
@@ -375,6 +390,15 @@ func (s *Set) compile() *compiled {
 		lib := c.html
 		if src.ext == ".txt" {
 			lib = c.text
+		}
+		c.texts[id] = src.text
+		if f := previous.reused(reuse, id, src.text); f != nil {
+			c.files[id] = f
+			if f.blade {
+				c.blade[src.name] = f
+			}
+			lib[src.name] = f
+			continue
 		}
 		var result *bladec.Result
 		if src.blade {
@@ -402,13 +426,47 @@ func (s *Set) compile() *compiled {
 		for _, tree := range f.ordered() {
 			f.refs = append(f.refs, references(tree.Root)...)
 		}
+		c.files[id] = f
 		lib[src.name] = f
 	}
 	if err := errors.Join(errs...); err != nil {
 		return &compiled{err: err}
 	}
+	if reuse {
+		c.keepViews(previous)
+	}
 
 	return c
+}
+
+// keepViews keeps the views built before whose files all stayed the same,
+// with their clones, so a reload builds and escapes only the views that
+// include a changed file.
+func (c *compiled) keepViews(previous *compiled) {
+	previous.views.Range(func(key, value any) bool {
+		name := key.(string)
+		if c.html[name] == nil {
+			return true
+		}
+		for _, f := range c.html.closure(name) {
+			if previous.html[f.name] != f {
+				return true
+			}
+		}
+		c.views.Store(name, value)
+
+		return true
+	})
+}
+
+// reused returns the file parsed before for the source id when its text
+// is the same, or nil.
+func (c *compiled) reused(reuse bool, id, text string) *file {
+	if !reuse || c.texts[id] != text {
+		return nil
+	}
+
+	return c.files[id]
 }
 
 // sources reads every view's file, by name and extension: the namespaces',
@@ -488,18 +546,16 @@ func collect(fsys fs.FS, prefix string, sources map[string]source) error {
 // parse as text/template does too: html/template escapes a tree only when
 // it executes.
 func parseTrees(src source, funcs texttemplate.FuncMap) (map[string]*parse.Tree, error) {
-	t, err := texttemplate.New(src.name).Funcs(funcs).Parse(src.text)
-	if err != nil {
-		return nil, err
-	}
-	trees := map[string]*parse.Tree{}
-	for _, x := range t.Templates() {
-		if x.Tree != nil {
-			trees[x.Name()] = x.Tree
-		}
-	}
+	// parse.Parse only checks that each function's name exists, which
+	// spares copying and checking every function for each file.
+	return parse.Parse(src.name, src.text, "", "", funcs, builtins)
+}
 
-	return trees, nil
+// builtins are the names of text/template's predefined functions.
+var builtins = map[string]any{
+	"and": true, "call": true, "html": true, "index": true, "slice": true, "js": true, "len": true, "not": true,
+	"or": true, "print": true, "printf": true, "println": true, "urlquery": true,
+	"eq": true, "ge": true, "gt": true, "le": true, "lt": true, "ne": true,
 }
 
 // references returns the names that a tree may include: those of the

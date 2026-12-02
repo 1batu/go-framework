@@ -470,3 +470,28 @@ func TestBladeRendersConcurrently(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestBladeReloadParsesChangedViews(t *testing.T) {
+	fsys := fstest.MapFS{
+		"page.blade.html": {Data: []byte(`@includeIf("extra")[@include("part")]`)},
+		"part.blade.html": {Data: []byte(`one`)},
+	}
+	set, err := viewset.New(viewset.Options{App: fsys, Reload: true, Helpers: view.Funcs, Blade: blade.Registry()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := render(t, set, "page", nil); got != "[one]" {
+		t.Errorf("got %q", got)
+	}
+
+	fsys["part.blade.html"] = &fstest.MapFile{Data: []byte(`two`), ModTime: time.Now()}
+	if got := render(t, set, "page", nil); got != "[two]" {
+		t.Errorf("after an edit, got %q", got)
+	}
+
+	// A new view can change how other views compile, so every view parses again.
+	fsys["extra.blade.html"] = &fstest.MapFile{Data: []byte(`extra`)}
+	if got := render(t, set, "page", nil); got != "extra[two]" {
+		t.Errorf("after a new view, got %q", got)
+	}
+}
