@@ -39,6 +39,7 @@ import (
 	"unicode"
 
 	"go.laravel.com/config"
+	"go.laravel.com/internal/aws"
 	"go.laravel.com/urls"
 )
 
@@ -492,7 +493,9 @@ func (d *Disk) URL(ctx context.Context, path string) (string, error) {
 			return "", fmt.Errorf("storage: the %s disk is a private bucket, so its files have only temporary URLs: %w", d.label(), errors.ErrUnsupported)
 		}
 
-		return store.publicURL() + "/" + escapePath(path), nil
+		// S3 reads a + in a path as a space, so the key is escaped as the
+		// requests the disk signs escape it.
+		return store.publicURL() + "/" + aws.Escape(path, true), nil
 	case unavailable:
 		return "", store.err
 	}

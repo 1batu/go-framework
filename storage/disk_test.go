@@ -522,6 +522,27 @@ func TestS3DisksWithoutARegionUseTheOneAWSFinds(t *testing.T) {
 	}
 }
 
+// S3 reads a + in an object's path as a space, so a public URL escapes it,
+// as the requests the disk signs do.
+func TestS3URLsEscapePlusSigns(t *testing.T) {
+	keys := config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}
+	disk := open(t, map[string]config.Disk{
+		"main": config.S3Disk{Bucket: "acme", Region: "us-east-1", Credentials: keys},
+		"cdn":  config.S3Disk{Bucket: "acme", Region: "us-east-1", URL: "https://cdn.example.com", Credentials: keys},
+	})
+
+	if link, err := disk.URL(t.Context(), "photos/a+b 1.jpg"); err != nil || link != "https://acme.s3.us-east-1.amazonaws.com/photos/a%2Bb%201.jpg" {
+		t.Errorf("URL = %s, %v", link, err)
+	}
+	if link, err := disk.Disk("cdn").URL(t.Context(), "photos/a+b 1.jpg"); err != nil || link != "https://cdn.example.com/photos/a%2Bb%201.jpg" {
+		t.Errorf("URL with a custom URL = %s, %v", link, err)
+	}
+	temporary, err := disk.TemporaryURL(t.Context(), "photos/a+b 1.jpg", time.Minute)
+	if err != nil || !strings.HasPrefix(temporary, "https://acme.s3.us-east-1.amazonaws.com/photos/a%2Bb%201.jpg?") {
+		t.Errorf("TemporaryURL = %s, %v", temporary, err)
+	}
+}
+
 // A Laravel Cloud bucket's visibility applies to all of its files, so only
 // a public bucket has public URLs, and a disk missing its keys fails each
 // operation rather than stopping the application.
