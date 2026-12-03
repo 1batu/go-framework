@@ -485,10 +485,10 @@ func (r *Request) QueryInto(dst any) error {
 	fields := dot.Fields(elem.Type())
 	defaults := snapshotFields(elem, fields)
 
-	b := binder{failed: map[jsontext.Pointer]validation.Failure{}, preserveDefaults: true}
+	b := binder{failed: newBindFailures(), preserveDefaults: true}
 	b.decode(elem, query, "")
 
-	failed, tracker, err := r.validateQuery(dst, query, b.failed)
+	failed, tracker, err := r.validateQuery(dst, query, b.failed.entries)
 	if err != nil {
 		return err
 	}
@@ -502,7 +502,7 @@ func (r *Request) QueryInto(dst any) error {
 	// cross-field checks (such as LTE, AfterOrEqual, and Different) evaluate
 	// against the final values, including defaults held by omitted fields.
 	firstSeen := map[string][]validation.FieldError{}
-	bindingFailed := failingTopPointers(b.failed, fields)
+	bindingFailed := failingTopPointers(b.failed.entries, fields)
 
 	stripped := maps.Clone(query)
 	dropped := map[string]bool{}
@@ -843,7 +843,7 @@ func (r *Request) check(dst any, validate bool) error {
 
 	in := r.state.input
 	data, mixed := shaped(in.data, in.files)
-	b := binder{files: in.files, mixed: mixed, failed: map[jsontext.Pointer]validation.Failure{}, numberText: in.numberText}
+	b := binder{files: in.files, mixed: mixed, failed: newBindFailures(), numberText: in.numberText}
 	b.decode(target.Elem(), data, "")
 
 	files := make(map[jsontext.Pointer][]validation.File, len(in.files))
@@ -857,7 +857,7 @@ func (r *Request) check(dst any, validate bool) error {
 		Data:         in.data,
 		Files:        files,
 		Target:       dst,
-		Invalid:      b.failed,
+		Invalid:      b.failed.entries,
 		NumberText:   in.numberText,
 		RuleResolver: requestRuleResolver{r},
 	}

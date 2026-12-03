@@ -1049,3 +1049,77 @@ func TestValidationBypassPayloads(t *testing.T) {
 		AssertStatus(http.StatusUnprocessableEntity).
 		AssertInvalid("tags")
 }
+
+type batchGroup struct {
+	Items []int `json:"items"`
+}
+
+func (g *batchGroup) Rules() validation.Rules {
+	return validation.For(g,
+		rule.Field(&g.Items, rule.Each(rule.Min(10))),
+	)
+}
+
+type batchForm struct {
+	Groups map[string]batchGroup `json:"groups"`
+}
+
+func (f *batchForm) Rules() validation.Rules {
+	return validation.For(f)
+}
+
+func TestValidationAndBindingCapAccumulatedErrorBytes(t *testing.T) {
+	c := validateClient[batchForm](t)
+	longKey := strings.Repeat("k", 64<<10)
+
+	// 300 binding failures under a 64 KiB key (~66 KiB body, under the 20 MiB
+	// JSON key cap) stay bounded well below 512 KiB instead of inflating to ~39 MB.
+	badDecodeItems := make([]string, 300)
+	for i := range badDecodeItems {
+		badDecodeItems[i] = "not-a-number"
+	}
+	decodeRes := c.PostJSON("/", map[string]any{
+		"groups": map[string]any{
+			longKey: map[string]any{"items": badDecodeItems},
+		},
+	}).AssertStatus(http.StatusUnprocessableEntity)
+	if n := len(decodeRes.Body); n >= 512<<10 {
+		t.Fatalf("422 bind response too large: %d bytes", n)
+	}
+	type errorBody struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	decodePayload := decodeRes.JSON[errorBody]()
+	if len(decodePayload.Errors) == 0 || len(decodePayload.Errors) >= 10 {
+		t.Fatalf("expected 1..9 bounded bind errors, got %d", len(decodePayload.Errors))
+	}
+
+	// 300 rule failures under the same 64 KiB key are bounded the same way.
+	badRuleItems := make([]int, 300)
+	for i := range badRuleItems {
+		badRuleItems[i] = 1
+	}
+	ruleRes := c.PostJSON("/", map[string]any{
+		"groups": map[string]any{
+			longKey: map[string]any{"items": badRuleItems},
+		},
+	}).AssertStatus(http.StatusUnprocessableEntity)
+	if n := len(ruleRes.Body); n >= 512<<10 {
+		t.Fatalf("422 validation response too large: %d bytes", n)
+	}
+	rulePayload := ruleRes.JSON[errorBody]()
+	if len(rulePayload.Errors) == 0 || len(rulePayload.Errors) >= 10 {
+		t.Fatalf("expected 1..9 bounded rule errors, got %d", len(rulePayload.Errors))
+	}
+
+	// Valid values under the same long key pass cleanly.
+	validItems := make([]int, 300)
+	for i := range validItems {
+		validItems[i] = 10
+	}
+	c.PostJSON("/", map[string]any{
+		"groups": map[string]any{
+			longKey: map[string]any{"items": validItems},
+		},
+	}).AssertNoContent()
+}
