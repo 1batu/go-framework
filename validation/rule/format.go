@@ -208,7 +208,7 @@ func validHost(host string, bracketed bool) bool {
 	}
 	if bracketed {
 		address, err := netip.ParseAddr(host)
-		return err == nil && address.Is6()
+		return err == nil && address.Is6() && address.Zone() == ""
 	}
 	labels := strings.Split(host, ".")
 	if last := labels[len(labels)-1]; last != "" && strings.Trim(last, "0123456789") == "" {

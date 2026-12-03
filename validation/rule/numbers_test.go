@@ -428,6 +428,34 @@ func TestRulesCheckNumbersExactly(t *testing.T) {
 			}
 		})
 
+		t.Run("URL rejects IPv6 zone identifiers", func(t *testing.T) {
+			type form struct {
+				Link string `json:"link"`
+			}
+			cases := []struct {
+				check rule.Check
+				link  string
+				ok    bool
+			}{
+				{rule.URL, "http://[::1%25eth0]/", false},
+				{rule.URL, "https://[fe80::1%25en0]:8080/path", false},
+				{rule.URL, "http://[::1]/", true},
+				{rule.URL, "http://[2001:db8::1]:8080/", true},
+				{rule.URLSchemes("wss"), "wss://[::1%25eth0]/", false},
+				{rule.URLSchemes("wss"), "wss://[::1]/", true},
+			}
+			for _, tc := range cases {
+				f := &form{Link: tc.link}
+				errs := mustValidate(t, validation.For(f, rule.Field(&f.Link, tc.check)), validation.Input{
+					Data:   map[string]any{"link": tc.link},
+					Target: f,
+				})
+				if got := len(errs.Messages("link")) == 0; got != tc.ok {
+					t.Errorf("%q valid = %t, want %t (errors: %v)", tc.link, got, tc.ok, errs)
+				}
+			}
+		})
+
 		t.Run("Message wraps When rules and When panics outside validation.For", func(t *testing.T) {
 			type form struct {
 				Name string `json:"name"`
