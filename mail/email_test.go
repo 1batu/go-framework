@@ -307,3 +307,20 @@ func TestADiskAttachmentReadsFromTheApplicationsDisk(t *testing.T) {
 		t.Errorf("read %q, %v", data, err)
 	}
 }
+
+func TestURLAttachmentName(t *testing.T) {
+	tests := []struct {
+		link string
+		want string
+	}{
+		{"https://example.com", "attachment"},
+		{"https://example.com/", "attachment"},
+		{"https://example.com?download=1", "attachment"},
+		{"https://example.com/files/report.pdf?token=1#x", "report.pdf"},
+	}
+	for _, test := range tests {
+		if got := mail.AttachURL(test.link).Name(); got != test.want {
+			t.Errorf("AttachURL(%q).Name() = %q, want %q", test.link, got, test.want)
+		}
+	}
+}

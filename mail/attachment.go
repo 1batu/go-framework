@@ -128,9 +128,13 @@ func (a Attachment) Name() string {
 	var name string
 	switch {
 	case a.url != "":
-		link, _, _ := strings.Cut(a.url, "?")
-		link, _, _ = strings.Cut(link, "#")
-		name = path.Base(link)
+		if parsed, err := url.Parse(a.url); err == nil {
+			name = path.Base(parsed.Path)
+		} else {
+			link, _, _ := strings.Cut(a.url, "?")
+			link, _, _ = strings.Cut(link, "#")
+			name = path.Base(link)
+		}
 	case a.fsys != nil || a.disk != "":
 		name = path.Base(a.file)
 	case a.file != "":
