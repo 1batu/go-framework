@@ -478,6 +478,17 @@ func (d *DB) operand(value any) (Expr, error) {
 	return Expr{SQL: "?", Args: []any{value}}, nil
 }
 
+// isExpression reports whether value is SQL that [DB.operand] writes in
+// place, rather than a value it binds.
+func isExpression(value any) bool {
+	switch value.(type) {
+	case Expr, *Query, Vector:
+		return true
+	}
+
+	return false
+}
+
 func (q *Query) add(boolean string, sql fragment) *Query {
 	c := q.clone()
 	c.wheres = append(c.wheres, condition{boolean, sql})
@@ -600,6 +611,16 @@ func (q *Query) whereIn(column, operator string, values any) *Query {
 		left, bind, err := conn.dialect.compared(column, args...)
 		if err != nil {
 			return Expr{}, err
+		}
+		// PostgreSQL compares a column with an array that binds every value,
+		// so a list of any length is one statement, which pgx and a pooler
+		// such as PgBouncer prepare once, rather than one for each length.
+		if conn.dialect == Postgres && !strings.Contains(column, "->") && !slices.ContainsFunc(args, isExpression) {
+			compare := " = any(?)"
+			if operator == "not in" {
+				compare = " <> all(?)"
+			}
+			return Expr{SQL: left + compare, Args: []any{array(args)}}, nil
 		}
 		list := make([]string, len(args))
 		var bound []any

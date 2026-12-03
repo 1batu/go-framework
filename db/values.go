@@ -44,6 +44,10 @@ func (d *DB) bound(ctx context.Context, args []any) ([]any, error) {
 	return bound, nil
 }
 
+// An array is a list of values that PostgreSQL binds as one array
+// parameter, each of them as bind converts it.
+type array []any
+
 // bind returns the value the database receives for arg: a clock's time, a
 // time as bindTime writes it, a [crypt.Encrypted]'s ciphertext, and a
 // [textual] value's text. A nil pointer to an encrypted or textual value is
@@ -66,6 +70,15 @@ func (d *DB) bind(ctx context.Context, arg any) (any, error) {
 			return nil, nil
 		}
 		return d.bindTime(v.Time), nil
+	case array:
+		values := make([]any, len(v))
+		for i, value := range v {
+			var err error
+			if values[i], err = d.bind(ctx, value); err != nil {
+				return nil, err
+			}
+		}
+		return values, nil
 	case encryptedValue:
 		if rv := reflect.ValueOf(arg); rv.Kind() == reflect.Pointer && rv.IsNil() {
 			return nil, nil

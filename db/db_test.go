@@ -83,6 +83,17 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 
 var published = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 
+// postTitle binds as its text, as a type with MarshalText and UnmarshalText
+// does.
+type postTitle struct{ text string }
+
+func (p postTitle) MarshalText() ([]byte, error) { return []byte(p.text), nil }
+
+func (p *postTitle) UnmarshalText(text []byte) error {
+	p.text = string(text)
+	return nil
+}
+
 func insert(t *testing.T, conn *db.DB, table string, values db.Values) int64 {
 	t.Helper()
 
@@ -311,6 +322,11 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"in":             posts.WhereIn("title", []string{"Hello", "Draft"}),
 			"empty in":       posts.WhereIn("title", []string{}),
 			"empty not in":   posts.WhereNotIn("title", []string{}),
+			"not in":         posts.WhereNotIn("title", []string{"Hello"}),
+			"in a null":      posts.WhereIn("title", []any{"Hello", nil}),
+			"not in a null":  posts.WhereNotIn("title", []any{"Hello", nil}),
+			"in times":       posts.WhereIn("published_at", []time.Time{published.In(time.FixedZone("EST", -5*60*60))}),
+			"in text":        posts.WhereIn("title", []postTitle{{"Hello"}, {"Draft"}}),
 			"between":        posts.WhereBetween("votes", 12, 99),
 			"raw between":    posts.WhereBetween("votes", db.Raw("? + 2", 10), db.Raw("?", 99)),
 			"raw in":         posts.WhereIn("votes", []any{db.Raw("? * 4", 3), 500}),
@@ -321,7 +337,7 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"limit negative": posts.Limit(-1),
 			"limit, grouped": posts.Select("user_id").GroupBy("user_id"),
 		}
-		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "raw between": 2, "raw in": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
+		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "not in": 2, "in a null": 1, "not in a null": 0, "in times": 2, "in text": 2, "between": 2, "raw between": 2, "raw in": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
 		for name, q := range counts {
 			count, err := q.Count(ctx)
 			if err != nil {
