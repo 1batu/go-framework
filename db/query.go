@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -391,9 +392,9 @@ func checkOperator(operator string) (string, error) {
 }
 
 // Where adds an AND condition comparing column with value using operator, such
-// as Where("votes", ">", 100). Comparing with nil translates "=" to IS NULL and
-// "<>" or "!=" to IS NOT NULL. value may also be a raw [Expr] or a scalar
-// subquery.
+// as Where("votes", ">", 100). Comparing with nil or a nil pointer translates
+// "=" to IS NULL and "<>" or "!=" to IS NOT NULL. value may also be a raw
+// [Expr] or a scalar subquery.
 //
 // column may include a JSON path such as "options->language" or
 // "options->languages[0]". Pass a Go value matching the JSON type: a number for
@@ -755,9 +756,9 @@ func (q *Query) WhereSub(sub *Query, operator string, value any) *Query {
 }
 
 // comparison returns the condition that left compares with value, where
-// nil is NULL.
+// nil, or a nil pointer such as (*int)(nil), is NULL.
 func comparison(conn *DB, left Expr, op string, value any) (Expr, error) {
-	if value == nil {
+	if rv := reflect.ValueOf(value); value == nil || rv.Kind() == reflect.Pointer && rv.IsNil() {
 		switch op {
 		case "=":
 			return Expr{SQL: left.SQL + " is null", Args: left.Args}, nil
