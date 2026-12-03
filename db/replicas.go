@@ -169,13 +169,14 @@ func writesIn(ctx context.Context) *writes {
 // reader returns the pool that runs query: a read replica for a select
 // outside a transaction, unless the context reads from the writer, and the
 // writer otherwise. A statement that the writer runs counts as a write for
-// a sticky connection.
+// a sticky connection, even on a [DB.Writer] handle without replicas, so
+// later reads through the connection's replicas see it.
 func (d *DB) reader(ctx context.Context, query string) *sql.DB {
-	if len(d.readers) == 0 {
-		return d.pool
-	}
 	if !isSelect(query) {
 		d.wrote(ctx)
+		return d.pool
+	}
+	if len(d.readers) == 0 {
 		return d.pool
 	}
 	if writes := scope.DatabaseWritesFor(ctx, d.pool); writes != nil && writes.ReadFromWriter {

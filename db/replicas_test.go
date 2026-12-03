@@ -277,6 +277,15 @@ func TestAWriteURLTakesWritesWhileHostReplicasKeepTheBaseURL(t *testing.T) {
 			if got := server(t, sticky, conn); got != "written" {
 				t.Errorf("a sticky read after a write read %q, want the write URL's updated row", got)
 			}
+			if name == "postgres" {
+				returning := db.TrackWrites(t.Context())
+				if _, err := db.Table("dbtest_servers").On(conn.Writer()).UpdateReturning[[]string](returning, db.Values{"name": "returned"}); err != nil {
+					t.Fatal(err)
+				}
+				if got := server(t, returning, conn); got != "returned" {
+					t.Errorf("a sticky read after a returning write through Writer() read %q, want the write URL's updated row", got)
+				}
+			}
 			if got := server(t, t.Context(), open(t, urls["base"])); got != "base" {
 				t.Errorf("the write changed the base URL's database to %q, want it unchanged", got)
 			}
