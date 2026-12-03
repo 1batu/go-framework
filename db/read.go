@@ -47,8 +47,9 @@ func (q *Query) compileSelect(conn *DB) (string, []any, error) {
 		return "", nil, err
 	}
 	order, args, err := orderSQL(conn, q.orders, q.groups, args)
+	limit, limitArgs := q.limitSQL(d)
 
-	return sql + order + q.limitSQL(d) + q.lockSQL(d), args, err
+	return sql + order + limit + q.lockSQL(d), append(args, limitArgs...), err
 }
 
 // compileUnion writes the query and the queries it adds with Union, each
@@ -90,8 +91,9 @@ func (q *Query) compileUnion(conn *DB) (string, []any, error) {
 		args = append(args, memberArgs...)
 	}
 	order, args, err := orderSQL(conn, unionOrders(q.orders), nil, args)
+	limit, limitArgs := q.limitSQL(d)
 
-	return sql + order + q.limitSQL(d), args, err
+	return sql + order + limit, append(args, limitArgs...), err
 }
 
 // unionOrders returns orders with each column named without its table,
@@ -331,21 +333,28 @@ func conditionSQL(conn *DB, conditions []condition) (string, []any, error) {
 	return sb.String(), args, nil
 }
 
-func (q *Query) limitSQL(d Dialect) string {
+// limitSQL returns the query's limit and offset clause and its arguments.
+// PostgreSQL binds them, so every page of a query is one statement that
+// pgx prepares once per connection, rather than one for each offset.
+func (q *Query) limitSQL(d Dialect) (string, []any) {
 	switch {
+	case d == Postgres && q.limit != nil && q.offset > 0:
+		return " limit ? offset ?", []any{*q.limit, q.offset}
+	case d == Postgres && q.limit != nil:
+		return " limit ?", []any{*q.limit}
+	case d == Postgres && q.offset > 0:
+		return " offset ?", []any{q.offset}
 	case q.limit != nil && q.offset > 0:
-		return fmt.Sprintf(" limit %d offset %d", *q.limit, q.offset)
+		return fmt.Sprintf(" limit %d offset %d", *q.limit, q.offset), nil
 	case q.limit != nil:
-		return fmt.Sprintf(" limit %d", *q.limit)
+		return fmt.Sprintf(" limit %d", *q.limit), nil
 	case q.offset > 0 && d == SQLite:
-		return fmt.Sprintf(" limit -1 offset %d", q.offset)
+		return fmt.Sprintf(" limit -1 offset %d", q.offset), nil
 	case q.offset > 0 && (d == MySQL || d == MariaDB):
-		return fmt.Sprintf(" limit 18446744073709551615 offset %d", q.offset)
-	case q.offset > 0:
-		return fmt.Sprintf(" offset %d", q.offset)
+		return fmt.Sprintf(" limit 18446744073709551615 offset %d", q.offset), nil
 	}
 
-	return ""
+	return "", nil
 }
 
 func (q *Query) lockSQL(d Dialect) string {
