@@ -2,12 +2,14 @@ package sqsqueue
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -35,6 +37,7 @@ type CloudDriver struct {
 // SQS settings in sqs, the agent and event socket addresses in cloud, and
 // options.
 func NewCloud(sqs config.SQS, cloud config.Cloud, options Options) *CloudDriver {
+	options.Logger = cmp.Or(options.Logger, slog.Default())
 	d := &CloudDriver{sqs: New(sqs, options), events: newEvents(cloud.Events, options)}
 	if cloud.Agent != "" {
 		d.agent = newAgent(cloud.Agent)

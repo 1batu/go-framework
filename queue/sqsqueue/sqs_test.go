@@ -342,6 +342,24 @@ func TestAFailedJobEventThatCantBeSentIsAnErrorNamingTheJob(t *testing.T) {
 	}
 }
 
+func TestNewCloudWithNilLoggerDropsUnreachableEventsWithoutPanicking(t *testing.T) {
+	agent := &cloudAgent{next: []map[string]any{
+		{"messageId": "m-1", "receiptHandle": "r-1", "body": `{"job":"app.SendInvoice"}`},
+	}}
+	d := NewCloud(config.SQS{}, config.Cloud{
+		Agent:  agent.serve(t),
+		Events: "unix:///nonexistent/cloud-events.sock",
+	}, Options{})
+
+	reserved, err := d.Reserve(t.Context(), []string{"emails"})
+	if err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+	if _, err := reserved.Delete(t.Context()); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+}
+
 func TestCloudFailedJobPagesAreReadByVersion(t *testing.T) {
 	page, err := readPage("1", `{"data":[{"id":7,"connection":"cloud","queue":"default","payload":"{}"}],"links":{"self":"https://cloud.test/a","next":"https://cloud.test/b"}}`)
 	if err != nil || len(page.Data) != 1 || string(page.Data[0].ID) != "7" || page.Links.Next != "https://cloud.test/b" {
