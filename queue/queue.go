@@ -535,7 +535,7 @@ func (q *Queue) Sizes(ctx context.Context, connection, queue string) (Sizes, boo
 	if !ok {
 		return Sizes{}, false, nil
 	}
-	sizes, err := sizer.Sizes(ctx, cmp.Or(queue, conn.Queue))
+	sizes, err := sizer.Sizes(ctx, cmp.Or(queue, conn.Queue, "default"))
 
 	return sizes, err == nil, err
 }
@@ -549,7 +549,7 @@ func (q *Queue) Clear(ctx context.Context, connection, queue string) (int64, err
 		return 0, fmt.Errorf("queue: there is no queue connection named %q", connection)
 	}
 
-	return conn.Driver.Clear(ctx, cmp.Or(queue, conn.Queue))
+	return conn.Driver.Clear(ctx, cmp.Or(queue, conn.Queue, "default"))
 }
 
 // Delays reports whether jobs dispatched to connection wait on a backend queue
