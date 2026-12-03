@@ -652,6 +652,23 @@ func TestAResumeURLResumesItsRunOnce(t *testing.T) {
 	client.Get(path).AssertStatus(http.StatusForbidden)
 }
 
+func TestResumeURLExpiresWithNonPositiveDuration(t *testing.T) {
+	for _, d := range []time.Duration{-time.Second, 0} {
+		client := workflowClient(t, approvalFlow{})
+		ctx := client.Context()
+
+		link, err := workflow.ResumeURL(ctx, decisionToken(14), "approved", workflow.Expires(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(link, "expires=") {
+			t.Fatalf("Expires(%s) URL %q missing expires parameter", d, link)
+		}
+		client.Travel(2 * time.Second)
+		client.Get(link).AssertStatus(http.StatusForbidden)
+	}
+}
+
 func TestAWebhookURLResumesItsRunWithTheBody(t *testing.T) {
 	client := workflowClient(t, approvalFlow{})
 	ctx := client.Context()

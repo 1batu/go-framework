@@ -32,18 +32,19 @@ type URLOption func(o *urlOptions)
 type urlOptions struct {
 	expires time.Time
 	within  time.Duration
+	timed   bool
 	route   string
 	params  []any
 }
 
 // Expires sets a resume URL to expire after duration d.
 func Expires(d time.Duration) URLOption {
-	return func(o *urlOptions) { o.within, o.expires = d, time.Time{} }
+	return func(o *urlOptions) { o.within, o.timed, o.expires = d, true, time.Time{} }
 }
 
 // ExpiresAt sets a resume URL to expire at time t.
 func ExpiresAt(t time.Time) URLOption {
-	return func(o *urlOptions) { o.expires, o.within = t, 0 }
+	return func(o *urlOptions) { o.expires, o.within, o.timed = t, 0, false }
 }
 
 // Through targets a named application route instead of the default
@@ -113,7 +114,7 @@ func signURL(ctx context.Context, token, value string, options []URLOption) (str
 	}
 
 	switch {
-	case o.within > 0:
+	case o.timed:
 		return urls.TemporarySignedRoute(ctx, o.route, o.within, params...)
 	case !o.expires.IsZero():
 		return urls.TemporarySignedRouteUntil(ctx, o.route, o.expires, params...)
