@@ -1117,16 +1117,13 @@ func TestSkipLockedClaimsRowsThatNoOtherTransactionLocked(t *testing.T) {
 }
 
 func TestToSQLWritesEachDialect(t *testing.T) {
-	// PostgreSQL binds the limit and offset, so every page of a query is
-	// one prepared statement.
 	cases := []struct {
 		url  string
 		want string
-		args []any
 	}{
-		{"postgres://postgres@127.0.0.1/app", `select "u"."name" from "users" as "u" where "u"."votes" > $1 and "u"."email" like $2 order by "u"."name" asc limit $3 offset $4 for update`, []any{100, "%@laravel.com", 10, 5}},
-		{"mysql://root@127.0.0.1/app", "select `u`.`name` from `users` as `u` where `u`.`votes` > ? and `u`.`email` like ? order by `u`.`name` asc limit 10 offset 5 for update", []any{100, "%@laravel.com"}},
-		{"sqlite::memory:", `select "u"."name" from "users" as "u" where "u"."votes" > ? and "u"."email" like ? order by "u"."name" asc limit 10 offset 5`, []any{100, "%@laravel.com"}},
+		{"postgres://postgres@127.0.0.1/app", `select "u"."name" from "users" as "u" where "u"."votes" > $1 and "u"."email" like $2 order by "u"."name" asc limit $3 offset $4 for update`},
+		{"mysql://root@127.0.0.1/app", "select `u`.`name` from `users` as `u` where `u`.`votes` > ? and `u`.`email` like ? order by `u`.`name` asc limit ? offset ? for update"},
+		{"sqlite::memory:", `select "u"."name" from "users" as "u" where "u"."votes" > ? and "u"."email" like ? order by "u"."name" asc limit ? offset ?`},
 	}
 
 	for _, c := range cases {
@@ -1149,8 +1146,8 @@ func TestToSQLWritesEachDialect(t *testing.T) {
 		if sql != c.want {
 			t.Errorf("%s:\ngot  %s\nwant %s", conn.Dialect(), sql, c.want)
 		}
-		if diff := cmp.Diff(c.args, args); diff != "" {
-			t.Errorf("%s args differ (-want +got):\n%s", conn.Dialect(), diff)
+		if diff := cmp.Diff([]any{100, "%@laravel.com", 10, 5}, args); diff != "" {
+			t.Errorf("args differ (-want +got):\n%s", diff)
 		}
 		_ = conn.Close()
 	}

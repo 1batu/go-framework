@@ -334,27 +334,24 @@ func conditionSQL(conn *DB, conditions []condition) (string, []any, error) {
 }
 
 // limitSQL returns the query's limit and offset clause and its arguments.
-// PostgreSQL binds them, so every page of a query is one statement that
-// pgx prepares once per connection, rather than one for each offset.
+// Binding them makes every page of a query one prepared statement.
 func (q *Query) limitSQL(d Dialect) (string, []any) {
+	var sql string
+	var args []any
 	switch {
-	case d == Postgres && q.limit != nil && q.offset > 0:
-		return " limit ? offset ?", []any{*q.limit, q.offset}
-	case d == Postgres && q.limit != nil:
-		return " limit ?", []any{*q.limit}
-	case d == Postgres && q.offset > 0:
-		return " offset ?", []any{q.offset}
-	case q.limit != nil && q.offset > 0:
-		return fmt.Sprintf(" limit %d offset %d", *q.limit, q.offset), nil
 	case q.limit != nil:
-		return fmt.Sprintf(" limit %d", *q.limit), nil
+		sql, args = " limit ?", []any{*q.limit}
 	case q.offset > 0 && d == SQLite:
-		return fmt.Sprintf(" limit -1 offset %d", q.offset), nil
+		sql = " limit -1"
 	case q.offset > 0 && (d == MySQL || d == MariaDB):
-		return fmt.Sprintf(" limit 18446744073709551615 offset %d", q.offset), nil
+		sql = " limit 18446744073709551615"
+	}
+	if q.offset > 0 {
+		sql += " offset ?"
+		args = append(args, q.offset)
 	}
 
-	return "", nil
+	return sql, args
 }
 
 func (q *Query) lockSQL(d Dialect) string {
