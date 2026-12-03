@@ -971,7 +971,7 @@ type Middleware struct {
 	// API runs on routes registered in [Routes.API].
 	API web.Stack
 	// Proxies lists IP addresses and CIDR networks whose X-Forwarded-* headers
-	// Laravel trusts, such as 10.0.0.0/8. Use "*" to trust every proxy. On
+	// Laravel trusts, such as 10.0.0.0/8. Use "*" to trust the calling proxy. On
 	// Laravel Cloud, Proxies defaults to "*".
 	Proxies []string
 }
