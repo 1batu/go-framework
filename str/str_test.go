@@ -99,25 +99,88 @@ func TestPlurals(t *testing.T) {
 	plurals := map[string]string{
 		"post":        "posts",
 		"category":    "categories",
+		"movie":       "movies",
+		"cookie":      "cookies",
+		"zombie":      "zombies",
 		"day":         "days",
 		"box":         "boxes",
 		"status":      "statuses",
+		"campus":      "campuses",
+		"gas":         "gases",
+		"canvas":      "canvases",
+		"abuse":       "abuses",
+		"hero":        "heroes",
+		"photo":       "photos",
+		"quiz":        "quizzes",
+		"wolf":        "wolves",
+		"knife":       "knives",
+		"menu":        "menus",
+		"criterion":   "criteria",
+		"phenomenon":  "phenomena",
+		"crisis":      "crises",
 		"analysis":    "analyses",
+		"matrix":      "matrices",
 		"child":       "children",
 		"Person":      "People",
 		"salesperson": "salespeople",
+		"policeman":   "policemen",
 		"human":       "humans",
 		"news":        "news",
+		"software":    "software",
+		"wildlife":    "wildlife",
+		"café":        "café",
+		"Élan":        "Élans",
 		"BlogPost":    "BlogPosts",
 		"blog_post":   "blog_posts",
+		"user_quiz":   "user_quizzes",
+		"UserQuiz":    "UserQuizzes",
+		"BlogFoot":    "BlogFeet",
+		"user_canvas": "user_canvases",
+		"iPhone":      "iPhones",
+		"CHILD":       "CHILDREN",
 	}
 	for word, plural := range plurals {
 		if got := str.Plural(word); got != plural {
 			t.Errorf("Plural(%q) = %q, want %q", word, got, plural)
 		}
+		if got := str.Plural(plural); got != plural {
+			t.Errorf("Plural(%q) = %q, want it unchanged", plural, got)
+		}
 		if got := str.Singular(plural); got != word {
 			t.Errorf("Singular(%q) = %q, want %q", plural, got, word)
 		}
+		if got := str.Singular(word); got != word {
+			t.Errorf("Singular(%q) = %q, want it unchanged", word, got)
+		}
+	}
+
+	acronyms := map[string]string{
+		"APIs":    "API",
+		"CPUs":    "CPU",
+		"SKUs":    "SKU",
+		"IDs":     "ID",
+		"URLs":    "URL",
+		"UserIDs": "UserID",
+		"APIs!":   "API!",
+	}
+	for plural, singular := range acronyms {
+		if got := str.Plural(plural); got != plural {
+			t.Errorf("Plural(%q) = %q, want it unchanged", plural, got)
+		}
+		if got := str.Singular(plural); got != singular {
+			t.Errorf("Singular(%q) = %q, want %q", plural, got, singular)
+		}
+	}
+
+	// Non-acronyms ending in "Is" keep normal word inflection.
+	if got := str.Plural("Is"); got != "Are" {
+		t.Errorf("Plural(%q) = %q, want %q", "Is", got, "Are")
+	}
+	if got := str.Plural("UserIs"); got != "UserAre" {
+		t.Errorf("Plural(%q) = %q, want %q", "UserIs", got, "UserAre")
+	}
+	if got := str.Plural("AP Is"); got != "AP Are" {
+		t.Errorf("Plural(%q) = %q, want %q", "AP Is", got, "AP Are")
 	}
 
 	for _, singular := range []string{"house", "bus", "mouse", "series", "address"} {
