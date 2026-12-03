@@ -468,7 +468,7 @@ func TestStickyConnectionsReadTheirOwnWritesForTheRestOfTheRequest(t *testing.T)
 	}
 	options.Config.Database.URL = "sqlite::memory:"
 	options.Config.Database.Connections = map[string]config.Connection{
-		"primary": {URL: writerURL, ReadHosts: []string{replica.Host}, Sticky: true},
+		"primary": {URL: writerURL, ReadHosts: []string{replica.Host}},
 	}
 
 	client := laraveltest.New(t, options)

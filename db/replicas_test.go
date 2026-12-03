@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 )
@@ -16,7 +17,7 @@ import (
 // replicated opens a connection whose writer is the MySQL server and whose
 // read replica is the MariaDB server. Each server's dbtest_servers table
 // holds its own name, so a read shows which one answered.
-func replicated(t *testing.T, sticky bool) *db.DB {
+func replicated(t *testing.T, sticky config.Sticky) *db.DB {
 	t.Helper()
 
 	writerURL, readerURL := os.Getenv("LARAVEL_TEST_MYSQL_URL"), os.Getenv("LARAVEL_TEST_MARIADB_URL")
@@ -65,7 +66,7 @@ func server(t *testing.T, ctx context.Context, conn *db.DB) string {
 }
 
 func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
-	conn := replicated(t, false)
+	conn := replicated(t, config.NeverSticky)
 	ctx := db.TrackWrites(t.Context())
 
 	if got := server(t, ctx, conn); got != "replica" {
@@ -75,7 +76,7 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := server(t, ctx, conn); got != "replica" {
-		t.Errorf("without Sticky, a select after a write ran on the %s, want the replica", got)
+		t.Errorf("with NeverSticky, a select after a write ran on the %s, want the replica", got)
 	}
 	if got := server(t, ctx, conn.Writer()); got != "written" {
 		t.Errorf("Writer() read %q, want the writer's updated row", got)
@@ -120,7 +121,7 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 }
 
 func TestStickyReadsUseTheWriterAfterAWriteInTheSameContext(t *testing.T) {
-	conn := replicated(t, true)
+	conn := replicated(t, config.StickyAfterWrites)
 	request, other := db.TrackWrites(t.Context()), db.TrackWrites(t.Context())
 
 	if got := server(t, request, conn); got != "replica" {
@@ -247,7 +248,7 @@ func host(t *testing.T, rawURL string) string {
 func TestAWriteURLTakesWritesWhileHostReplicasKeepTheBaseURL(t *testing.T) {
 	for name, urls := range endpoints(t) {
 		t.Run(name, func(t *testing.T) {
-			conn, err := db.Open(db.Config{URL: urls["base"], WriteURL: urls["writer"], ReadHosts: []string{host(t, urls["base"])}, Sticky: true}, drivers...)
+			conn, err := db.Open(db.Config{URL: urls["base"], WriteURL: urls["writer"], ReadHosts: []string{host(t, urls["base"])}}, drivers...)
 			if err != nil {
 				t.Fatal(err)
 			}
