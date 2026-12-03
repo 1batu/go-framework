@@ -231,7 +231,7 @@ laravel migrate:fresh
 
 `migrate:fresh` drops every table in the database, including tables that no migration created, so don't run it against a database that another application shares.
 
-To fill the database with rows right after rebuilding it, pass `--seed` to run your [seeders](seeding.md), or pass `--seeder=posts` to run one seeder by name:
+To seed the database right after rebuilding it, pass `--seed` to run your [seeders](seeding.md), or pass `--seeder=posts` to run one seeder by name:
 
 ```shell
 laravel migrate:fresh --seed
