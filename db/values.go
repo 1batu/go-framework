@@ -128,9 +128,8 @@ func textual(t reflect.Type) bool {
 	return traitsOf(t).textual
 }
 
-// traits is how a type binds and scans. A query asks for every value it
-// binds and every column of every row it scans, and reflection's Implements
-// is slow, so each type's answer is computed once.
+// traits is how a type binds and scans. Queries ask for every column of
+// every row, and Implements is slow, so each type's traits are cached.
 type traits struct {
 	textual   bool
 	encrypted bool

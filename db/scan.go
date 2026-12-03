@@ -136,8 +136,6 @@ func scanSet(rows *rows, dst any, from source) error {
 	if err != nil {
 		return err
 	}
-	// Each row scans into the slice's next element in place, rather than a
-	// new value that's then copied in.
 	for n := 0; rows.Next(); n++ {
 		slice.Grow(1)
 		slice.SetLen(n + 1)
