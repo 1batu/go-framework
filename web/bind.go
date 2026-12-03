@@ -47,7 +47,7 @@ func (r *Request) Bind[T any]() (T, error) {
 // BindInto decodes the request's body input into the struct pointed to by dst.
 // BindInto panics if dst is not a non-nil pointer.
 func (r *Request) BindInto(dst any) error {
-	return r.check(dst, false)
+	return r.check(dst, false, nil)
 }
 
 const maxBindErrorBytes = 256 << 10

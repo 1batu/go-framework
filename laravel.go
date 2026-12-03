@@ -189,7 +189,7 @@ type Options struct {
 	// [cache.Store]. When nil, Laravel uses the store named by CACHE_STORE.
 	Cache cache.Store
 	// CacheStores registers additional named cache stores, such as a Memcached
-	// store. CACHE_STORE, CACHE_FAILOVER_STORES, and [cache.Named] can select
+	// store. CACHE_STORE, CACHE_FAILOVER_STORES, and [cache.Use] can select
 	// them, and a store using a built-in name such as redis replaces the
 	// built-in store.
 	CacheStores map[string]cache.Store

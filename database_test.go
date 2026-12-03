@@ -382,7 +382,7 @@ func TestTheDatabaseCacheMayKeepLocksOnAnotherConnection(t *testing.T) {
 				if err := cache.Put(r, "invoice", "paid", time.Minute); err != nil {
 					return web.Fail(err)
 				}
-				if acquired, err := cache.Lock(r, "invoices", 1500*time.Millisecond).Acquire(r); err != nil || !acquired {
+				if acquired, err := cache.Lock("invoices", 1500*time.Millisecond).Acquire(r); err != nil || !acquired {
 					return web.Fail(fmt.Errorf("acquired the lock: %v, %w", acquired, err))
 				}
 				return web.NoContent()

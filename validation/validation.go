@@ -221,6 +221,10 @@ type Input struct {
 	// RuleResolver optionally invokes caller-specific Rules signatures on the
 	// root form, embedded structs, and nested structs.
 	RuleResolver RuleResolver
+	// Fields optionally supplies inline field rules built with
+	// [go.laravel.com/validation/rule.Field] for Target, replacing Target's own
+	// Rules method when non-empty.
+	Fields []FieldRules
 }
 
 // Validate checks target's fields directly, without an HTTP request, and
@@ -274,6 +278,9 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	rv := reflect.ValueOf(in.Target)
 	if !rv.IsValid() || rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		panic(fmt.Sprintf("validation: Input.Target must be a non-nil pointer to a struct, not %T", in.Target))
+	}
+	if !v.Rules.set && len(in.Fields) > 0 {
+		v.Rules = forTarget(in.Target, in.Fields...)
 	}
 
 	run, err := v.prepare(in, rv)

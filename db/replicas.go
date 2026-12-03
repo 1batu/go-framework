@@ -95,12 +95,9 @@ func closeAll(pools []*sql.DB) {
 
 // Writer returns a shallow copy of d that routes all reads to the primary
 // writer instead of read replicas, which is useful when reading a row that
-// another request just wrote:
-//
-//	order, err := db.Table("orders").On(db.Writer(r)).Find[Order](r, id)
-//
-// The writer is [Config.WriteURL] when it's set, and [Config.URL] otherwise.
-// When d has no configured [Config.ReadHosts], Writer returns d unchanged.
+// another request just wrote. The writer is [Config.WriteURL] when it's set,
+// and [Config.URL] otherwise. When d has no configured [Config.ReadHosts],
+// Writer returns d unchanged.
 func (d *DB) Writer() *DB {
 	if len(d.readers) == 0 {
 		return d
@@ -108,15 +105,18 @@ func (d *DB) Writer() *DB {
 	return d.with(func(c *database) { c.readers = nil })
 }
 
-// Writer returns ctx's default database connection routed to the primary
-// writer instead of read replicas, matching [DB.Writer]:
+// Writer returns a copy of ctx bound to its database connection's primary
+// writer instead of read replicas, so a single query, model lookup, or raw SQL
+// statement reads from the primary without sticking the rest of the request to
+// the writer:
 //
-//	order, err := db.Table("orders").On(db.Writer(r)).Find[Order](r, id)
+//	order, err := db.Table("orders").Find[Order](db.Writer(r), id)
+//	post, err := model.Find[models.Post](db.Writer(r), id)
 //
 // Writer panics if ctx carries neither an application nor a database
 // connection.
-func Writer(ctx context.Context) *DB {
-	return connection(ctx, "db.Writer").Writer()
+func Writer(ctx context.Context) context.Context {
+	return connection(ctx, "db.Writer").Writer().Context(ctx)
 }
 
 // TrackWrites returns a copy of ctx that records which sticky connections have
