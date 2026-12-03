@@ -136,12 +136,17 @@ func scanSet(rows *rows, dst any, from source) error {
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		item := reflect.New(slice.Type().Elem())
-		if err := scanRow(rows, fields, item, keys); err != nil {
+	// Each row scans into the slice's next element in place, rather than a
+	// new value that's then copied in.
+	for n := 0; rows.Next(); n++ {
+		slice.Grow(1)
+		slice.SetLen(n + 1)
+		item := slice.Index(n)
+		item.SetZero()
+		if err := scanRow(rows, fields, item.Addr(), keys); err != nil {
+			slice.SetLen(n)
 			return err
 		}
-		slice.Set(reflect.Append(slice, item.Elem()))
 	}
 
 	return rows.Err()
