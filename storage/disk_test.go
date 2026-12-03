@@ -267,6 +267,29 @@ func TestDirectories(t *testing.T) {
 	})
 }
 
+func TestDeleteDirectoryLeavesFiles(t *testing.T) {
+	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
+		ctx := t.Context()
+		report := dir + "/report.txt"
+		must(t, disk.Put(ctx, report, []byte("important")))
+		must(t, disk.Put(ctx, dir+"/nested/item.txt", []byte("nested")))
+
+		must(t, disk.DeleteDirectory(ctx, report))
+		if exists, err := disk.Exists(ctx, report); err != nil || !exists {
+			t.Errorf("Exists(report.txt) after DeleteDirectory(report.txt) = %v, %v; want true, nil", exists, err)
+		}
+		must(t, disk.DeleteDirectory(ctx, dir+"/missing"))
+
+		must(t, disk.DeleteDirectory(ctx, dir+"/nested"))
+		if exists, err := disk.DirectoryExists(ctx, dir+"/nested"); err != nil || exists {
+			t.Errorf("DirectoryExists(nested) after DeleteDirectory = %v, %v; want false, nil", exists, err)
+		}
+		if exists, err := disk.Exists(ctx, report); err != nil || !exists {
+			t.Errorf("Exists(report.txt) after deleting sibling directory = %v, %v; want true, nil", exists, err)
+		}
+	})
+}
+
 func TestCopyingAndMoving(t *testing.T) {
 	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
 		ctx := t.Context()
