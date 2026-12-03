@@ -380,7 +380,7 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 	}
 	connection := b.connectionName()
 	if via, ok := event.(interface{ BroadcastVia() string }); ok {
-		connection = via.BroadcastVia()
+		connection = cmp.Or(via.BroadcastVia(), connection)
 	}
 
 	var props any
