@@ -344,8 +344,6 @@ func (m Migrator) lock(ctx context.Context) (unlock func(), err error) {
 	var acquire, release string
 	switch d.dialect {
 	case Postgres:
-		acquire = fmt.Sprintf("select pg_advisory_lock(%d)", migrationLock)
-		release = fmt.Sprintf("select pg_advisory_unlock(%d)", migrationLock)
 	case MySQL, MariaDB:
 		// A named lock is server-wide, so its name includes the database.
 		name := "left(concat('laravel_migrations:', database()), 64)"
@@ -356,21 +354,18 @@ func (m Migrator) lock(ctx context.Context) (unlock func(), err error) {
 	if d.pool.Stats().MaxOpenConnections == 1 {
 		return nil, errors.New("db: migrations need two or more connections, one of them to hold the migration lock: set DB_MAX_CONNECTIONS to 2 or more")
 	}
+	if d.dialect == Postgres {
+		return m.lockPostgres(ctx)
+	}
 
 	conn, err := d.pool.Conn(ctx)
 	if err != nil {
 		return nil, d.wrap("connect", err)
 	}
 
-	// pg_advisory_lock waits as long as it takes, and get_lock returns 0
-	// when its wait times out.
+	// get_lock returns 0 when its wait times out.
 	acquired := int64(1)
-	if d.dialect == Postgres {
-		_, err = conn.ExecContext(ctx, acquire)
-	} else {
-		err = conn.QueryRowContext(ctx, acquire).Scan(&acquired)
-	}
-	if err != nil || acquired != 1 {
+	if err := conn.QueryRowContext(ctx, acquire).Scan(&acquired); err != nil || acquired != 1 {
 		_ = conn.Close()
 
 		return nil, cmp.Or(d.wrap(acquire, err), errors.New("db: another migrate held the migration lock for a day"))
@@ -384,6 +379,32 @@ func (m Migrator) lock(ctx context.Context) (unlock func(), err error) {
 		}
 		_ = conn.Close()
 	}, nil
+}
+
+// lockPostgres takes the migration lock in a transaction that stays open
+// until the migrations finish, and returns the function that ends it. A
+// session's advisory lock would belong to whichever server connection a
+// pooler such as PgBouncer ran the statement on, so a pooler could run the
+// unlock on another one and leave the lock held. A transaction keeps one
+// server connection until it ends, and its lock ends with it, even when
+// the process dies. The transaction is idle while the migrations run on
+// other connections, so it turns off any idle-in-transaction timeout, which
+// would end it, and the lock, partway through.
+func (m Migrator) lockPostgres(ctx context.Context) (func(), error) {
+	d := m.DB
+	tx, err := d.pool.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return nil, d.wrap("begin", err)
+	}
+	// pg_advisory_xact_lock waits as long as it takes.
+	acquire := fmt.Sprintf("select set_config('idle_in_transaction_session_timeout', '0', true), pg_advisory_xact_lock(%d)", migrationLock)
+	if _, err := tx.ExecContext(ctx, acquire); err != nil {
+		_ = tx.Rollback()
+
+		return nil, d.wrap(acquire, err)
+	}
+
+	return func() { _ = tx.Rollback() }, nil
 }
 
 // CreateDatabase creates the database named in cfg.URL on its server, using the
