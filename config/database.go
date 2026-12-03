@@ -54,7 +54,8 @@ type Connection struct {
 	ReadHosts []string
 	// Sticky routes a request's or command's subsequent reads to the writer
 	// once it has executed a write, so code reads its own writes while
-	// replicas catch up.
+	// replicas catch up. DB_STICKY sets it for the default connection, and
+	// defaults to true.
 	Sticky bool
 	// TimePrecision controls how finely the database stores timestamps, such
 	// as [time.Second]. DB_TIME_PRECISION sets it as fractional digits of a
@@ -83,7 +84,7 @@ func databaseFromEnv(env *Env, cloud bool) Database {
 			MaxConnections: env.Value("DB_MAX_CONNECTIONS", 10, parseCount),
 			WriteURL:       env.String("DB_WRITE_URL", ""),
 			ReadHosts:      env.List("DB_READ_HOSTS"),
-			Sticky:         env.Bool("DB_STICKY", false),
+			Sticky:         env.Bool("DB_STICKY", true),
 			TimePrecision:  env.Value("DB_TIME_PRECISION", time.Microsecond, parseTimePrecision),
 		},
 	}
