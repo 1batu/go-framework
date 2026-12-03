@@ -44,8 +44,7 @@ func (d *DB) bound(ctx context.Context, args []any) ([]any, error) {
 	return bound, nil
 }
 
-// An array is a list of values that PostgreSQL binds as one array
-// parameter, each of them as bind converts it.
+// An array binds as one PostgreSQL array, each element as bind converts it.
 type array []any
 
 // bind returns the value the database receives for arg: a clock's time, a

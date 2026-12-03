@@ -83,8 +83,6 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 
 var published = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 
-// postTitle binds as its text, as a type with MarshalText and UnmarshalText
-// does.
 type postTitle struct{ text string }
 
 func (p postTitle) MarshalText() ([]byte, error) { return []byte(p.text), nil }
