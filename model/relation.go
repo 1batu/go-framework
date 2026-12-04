@@ -888,7 +888,7 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 	// A zero-only count condition matches the same rows as DoesntHave, so it
 	// can skip grouping and aggregating related rows altogether.
 	if operator == "=" && count == 0 || operator == "<=" && count == 0 || operator == "<" && count == 1 {
-		return whereNotExists(q, s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key"))
+		return whereNotExists(q, s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key").Reorder())
 	}
 
 	// A model without related rows has none in the subquery's groups, so

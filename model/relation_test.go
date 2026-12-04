@@ -1988,6 +1988,23 @@ func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 			if diff := cmp.Diff([]string{"Abigail", "Taylor"}, titlesOf(users, userName)); diff != "" {
 				t.Errorf("WhereHasCount users differ (-want +got):\n%s", diff)
 			}
+
+			none, err := model.Query[orderedArticlesUser]().
+				WhereHasCount("recent_articles", "=", 0, func(q *model.Builder[Article]) *model.Builder[Article] {
+					return q.Distinct()
+				}).
+				OrderBy("name").
+				Get(ctx)
+			if err != nil {
+				t.Fatalf("WhereHasCount = 0 on ordered relation failed: %v", err)
+			}
+			got := make([]string, len(none))
+			for i, u := range none {
+				got[i] = u.Name
+			}
+			if diff := cmp.Diff([]string{"Nuno"}, got); diff != "" {
+				t.Errorf("WhereHasCount = 0 users differ (-want +got):\n%s", diff)
+			}
 		})
 
 		t.Run("OrderByCount", func(t *testing.T) {
@@ -2197,13 +2214,21 @@ func TestDoesntHaveAndHasCountPlanAntiJoinOnPostgres(t *testing.T) {
 				return err
 			}
 
-			// Verify Limit(15) stops early instead of scanning all 10,000+ articles.
+			// Verify Limit(15) stops early instead of scanning all 10,000+ articles,
+			// including for an ordered relation on zero-only HasCount.
 			page, err := model.Query[User]().DoesntHave("articles").OrderBy("id").Limit(15).Get(ctx)
 			if err != nil {
 				return err
 			}
 			if len(page) != 15 || page[0].ID != 5 || page[14].ID != 75 {
 				t.Errorf("DoesntHave Limit 15 returned %+v, want 15 users with IDs 5..75", page)
+			}
+			orderedPage, err := model.Query[orderedArticlesUser]().HasCount("recent_articles", "=", 0).OrderBy("id").Limit(15).Get(ctx)
+			if err != nil {
+				return err
+			}
+			if len(orderedPage) != 15 || orderedPage[0].ID != 5 || orderedPage[14].ID != 75 {
+				t.Errorf("ordered HasCount = 0 Limit 15 returned %+v, want 15 users with IDs 5..75", orderedPage)
 			}
 			read, err := db.Select[int64](ctx, "select seq_tup_read + idx_tup_fetch from pg_stat_xact_user_tables where relname = ?", "modeltest_articles")
 			if err != nil {
