@@ -1,14 +1,53 @@
 package validation
 
 import (
-	"cmp"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
+
+	"go.laravel.com/internal/scope"
 )
 
+// Messages supplies validation message templates in place of Laravel's
+// built-in English ones, such as translations for the request's locale.
+// Message returns the template for key, such as "required" or "min.string",
+// and false to fall back to the default. Templates use the same placeholders
+// as the defaults, such as :attribute and :min.
+type Messages interface {
+	Message(ctx context.Context, key string) (string, bool)
+}
+
+type validationMessages interface {
+	ValidationMessages() Messages
+}
+
+func resolveMessages(ctx context.Context) Messages {
+	if app, ok := scope.Find[validationMessages](ctx); ok {
+		return app.ValidationMessages()
+	}
+
+	return nil
+}
+
+func (r *run) template(failure *Failure, kind Kind) string {
+	if failure.Message != "" {
+		return failure.Message
+	}
+	if r.messages != nil {
+		if text, ok := r.messages.Message(r.ctx, failure.Rule+"."+kind.messageKey()); ok {
+			return text
+		}
+		if text, ok := r.messages.Message(r.ctx, failure.Rule); ok {
+			return text
+		}
+	}
+
+	return defaultMessage(failure.Rule, kind)
+}
+
 func (r *run) message(field Field, failure *Failure) string {
-	text := cmp.Or(failure.Message, defaultMessage(failure.Rule, field.Kind()))
+	text := r.template(failure, field.Kind())
 	if strings.IndexByte(text, ':') < 0 {
 		return text
 	}
