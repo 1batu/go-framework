@@ -221,15 +221,19 @@ func validHost(host string, bracketed bool) bool {
 }
 
 // UUIDVersion requires a hyphenated UUID of the given version, such as 4 or 7,
-// with the RFC 9562 variant. Version 0 requires the nil UUID.
+// with the RFC 9562 variant. Version 0 requires the nil UUID and version 15
+// the max UUID.
 func UUIDVersion(version int) Check {
 	return Check{name: "uuid", passes: func(f validation.Field) bool {
 		id, ok := parseUUID(f.String())
 		if !ok {
 			return false
 		}
-		if version == 0 {
+		switch version {
+		case 0:
 			return id == uuid.Nil()
+		case 15:
+			return id == uuid.Max()
 		}
 
 		return id[8]&0xc0 == 0x80 && int(id[6]>>4) == version

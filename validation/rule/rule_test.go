@@ -1811,6 +1811,7 @@ func TestUUIDVersionRequiresVariant(t *testing.T) {
 		{4, "550e8400-e29b-41d4-a716-446655440000"},
 		{7, "0195a1b2-c3d4-7000-8000-000000000000"},
 		{0, "00000000-0000-0000-0000-000000000000"},
+		{15, "ffffffff-ffff-ffff-ffff-ffffffffffff"},
 	}
 	for _, tc := range valid {
 		var s input
@@ -1829,6 +1830,7 @@ func TestUUIDVersionRequiresVariant(t *testing.T) {
 		{4, "550e8400-e29b-41d4-c716-446655440000"},
 		{7, "0195a1b2-c3d4-7000-0000-000000000000"},
 		{0, "11111111-1111-0111-1111-111111111111"},
+		{15, "ffffffff-ffff-ffff-bfff-ffffffffffff"},
 	}
 	for _, tc := range invalid {
 		var s input
