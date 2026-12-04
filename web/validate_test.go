@@ -1123,3 +1123,60 @@ func TestValidationAndBindingCapAccumulatedErrorBytes(t *testing.T) {
 		},
 	}).AssertNoContent()
 }
+
+func TestValidateIntoAndQueryIntoAcceptInlineRules(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form struct {
+			Name string `json:"name"`
+		}
+		err := r.ValidateInto(&form,
+			rule.Field(&form.Name, rule.Required, rule.Max(10)),
+		)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.Text(form.Name)
+	})
+
+	c.PostJSON("/", map[string]any{"name": "Acme"}).AssertOK().AssertSee("Acme")
+	c.PostJSON("/", map[string]any{"name": ""}).AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors.name.0", "The name field is required.")
+	c.PostJSON("/", map[string]any{"name": "WayTooLongTeamName"}).AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors.name.0", "The name field must not be greater than 10 characters.")
+
+	bagClient := client(t, func(r *web.Request) *web.Response {
+		var form struct {
+			Name string `json:"name"`
+		}
+		if err := r.ValidateInInto("rename", &form, rule.Field(&form.Name, rule.Required)); err != nil {
+			var inputErr *web.InputError
+			if errors.As(err, &inputErr) {
+				return web.Text(inputErr.Bag)
+			}
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	})
+	bagClient.PostJSON("/", map[string]any{}).AssertOK().AssertSee("rename")
+
+	queryClient := client(t, func(r *web.Request) *web.Response {
+		params := struct {
+			Page   int    `json:"page"`
+			Status string `json:"status"`
+		}{Page: 1}
+		err := r.QueryInto(&params,
+			rule.Field(&params.Page, rule.Min(1)),
+			rule.Field(&params.Status, rule.Required, rule.In("open", "closed")),
+		)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(params)
+	})
+	queryClient.GetJSON("/?status=open&page=3").AssertOK().AssertJSON(map[string]any{"page": 3, "status": "open"})
+	queryClient.GetJSON("/?status=open&page=0").AssertOK().AssertJSON(map[string]any{"page": 1, "status": "open"})
+	queryClient.GetJSON("/").AssertStatus(http.StatusBadRequest).AssertJSONPath("errors.status.0", "The status field is required.")
+}
