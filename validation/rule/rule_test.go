@@ -1798,3 +1798,35 @@ func TestDirectStructTimeDateAndPresenceValidation(t *testing.T) {
 		t.Errorf("expected only non-nil empty slice to fail Min(1), got %v", errs)
 	}
 }
+
+func TestBooleanRejectsTrueFalseStrings(t *testing.T) {
+	type input struct {
+		Active any `json:"active"`
+	}
+	var s input
+	rules := validation.For(&s, rule.Field(&s.Active, rule.Boolean))
+
+	for _, valid := range []any{true, false, 1, 0, "1", "0"} {
+		if got := validateAs(t, reflect.TypeFor[input](), rules, map[string]any{"active": valid}); len(got) != 0 {
+			t.Errorf("rule.Boolean rejected %#v: %v", valid, got)
+		}
+	}
+
+	want := map[string][]string{"active": {"The active field must be true or false."}}
+	for _, invalid := range []any{"true", "false", "on", "yes", "maybe"} {
+		got := validateAs(t, reflect.TypeFor[input](), rules, map[string]any{"active": invalid})
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("rule.Boolean(%#v) errors differ (-want +got):\n%s", invalid, diff)
+		}
+	}
+
+	type flag string
+	type namedInput struct {
+		Active flag `json:"active"`
+	}
+	named := namedInput{Active: flag("true")}
+	namedRules := validation.For(&named, rule.Field(&named.Active, rule.Boolean))
+	if errs := mustValidate(t, namedRules, validation.Input{Target: &named}); len(errs.Messages("active")) != 1 {
+		t.Errorf("rule.Boolean(%#v) = %v, want 1 error on active", named.Active, errs)
+	}
+}

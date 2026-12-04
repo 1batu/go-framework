@@ -89,7 +89,16 @@ var (
 	}}
 	// Boolean requires true, false, 1, 0, "1", or "0".
 	Boolean = Check{name: "boolean", passes: func(f validation.Field) bool {
-		return f.Value != nil && slices.Contains([]string{"true", "false", "1", "0"}, f.String())
+		if f.Value == nil {
+			return false
+		}
+		accepted := []string{"true", "false", "1", "0"}
+		if reflect.ValueOf(f.Value).Kind() == reflect.String {
+			// As in Laravel, the strings "true" and "false" aren't booleans.
+			accepted = []string{"1", "0"}
+		}
+
+		return slices.Contains(accepted, f.String())
 	}}
 	// List requires an array or an object whose keys are consecutive integers
 	// starting at 0.
