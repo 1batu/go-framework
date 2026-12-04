@@ -47,6 +47,7 @@ import (
 	"go.laravel.com/head"
 	"go.laravel.com/httpclient"
 	"go.laravel.com/internal/authguard"
+	"go.laravel.com/internal/inertiadevtools"
 	"go.laravel.com/internal/scope"
 	"go.laravel.com/internal/socialdrivers"
 	"go.laravel.com/internal/telemetry"
@@ -591,6 +592,10 @@ func New(options Options) (*App, error) {
 	stop := make(chan struct{})
 	assets := vite.New(cmp.Or(public, "public"))
 	assets.Cache = !cfg.App.Debug
+
+	if cfg.App.Env == config.Local && cfg.Inertia.DevTools {
+		m.Global.Append(&inertiadevtools.Recorder{})
+	}
 
 	*app = App{
 		kernel: &web.Kernel{
