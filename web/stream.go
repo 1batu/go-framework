@@ -117,6 +117,7 @@ type flusher struct {
 	mu      sync.Mutex
 	w       http.ResponseWriter
 	control *http.ResponseController
+	cancel  context.CancelFunc
 	wrote   time.Time
 }
 
@@ -129,6 +130,9 @@ func (f *flusher) Write(p []byte) (int, error) {
 		err = f.control.Flush()
 	}
 	if err != nil {
+		if f.cancel != nil {
+			f.cancel()
+		}
 		return n, fmt.Errorf("%w: %w", errClientGone, err)
 	}
 	f.wrote = time.Now()
@@ -148,7 +152,11 @@ func (k *Kernel) produce(w http.ResponseWriter, r *Request, status int, produce 
 	}()
 
 	w.WriteHeader(status)
-	out := &flusher{w: w, control: http.NewResponseController(w)}
+	if !bodyAllowed(status) || r.Method == http.MethodHead {
+		return
+	}
+
+	out := &flusher{w: w, control: http.NewResponseController(w), cancel: r.state.cancel}
 	out.control.Flush()
 
 	err := produce(out, r)
