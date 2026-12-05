@@ -1141,6 +1141,51 @@ func TestStatementSavepointsCommitsAfterAHandledFailedStatement(t *testing.T) {
 	}
 }
 
+func TestSelectStarKeepsWorkingOnPostgresAfterAColumnIsAdded(t *testing.T) {
+	url := os.Getenv("LARAVEL_TEST_POSTGRES_URL")
+	if url == "" {
+		t.Skip("LARAVEL_TEST_POSTGRES_URL isn't set")
+	}
+	// One connection, so each query reuses the statement it prepared before
+	// the migration, as a connection that a rolling deploy left open does.
+	conn, err := db.Open(db.Config{URL: createDatabase(t, url), MaxConnections: 1}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	ctx := conn.Context(t.Context())
+	for _, statement := range []string{
+		"create table songs (id bigint primary key, title varchar(255) not null)",
+		"insert into songs values (1, 'One'), (2, 'Two')",
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	type song struct {
+		ID    int64
+		Title string
+	}
+	queries := func(phase string) {
+		t.Helper()
+		if songs, err := db.Table("songs").Where("id", ">", 0).OrderBy("id").Get[song](ctx); err != nil || len(songs) != 2 || songs[1].Title != "Two" {
+			t.Fatalf("%s Get = (%+v, %v), want One and Two", phase, songs, err)
+		}
+		if songs, err := conn.Select[song](ctx, "select * from songs where id > ? order by id", 1); err != nil || len(songs) != 1 {
+			t.Fatalf("%s Select = (%+v, %v), want Two", phase, songs, err)
+		}
+		if _, err := conn.Exec(ctx, "update songs set title = title where id = ? returning *", 1); err != nil {
+			t.Fatalf("%s Exec returning * = %v", phase, err)
+		}
+	}
+	queries("before")
+	if _, err := conn.Exec(ctx, "alter table songs add column genre varchar(255) null"); err != nil {
+		t.Fatal(err)
+	}
+	queries("after")
+}
+
 func TestAQueryOnAnEndedTransactionSaysTheWorkOutlivedIt(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
