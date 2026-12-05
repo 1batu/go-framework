@@ -49,7 +49,10 @@ func init() {
 			return nil, fmt.Errorf("model: %s has no method func (%[1]s) %[2]s(q *model.Builder[%[1]s]) *model.Builder[%[1]s]", t.Name(), name)
 		}
 
-		return scope, nil
+		return func(q *db.Query) *db.Query {
+			q, _ = scope(q)
+			return q
+		}, nil
 	}
 	hooks.ModelRows = func(ctx context.Context, t reflect.Type, name, column string, keys []any) (reflect.Value, error) {
 		s := schemaFor(t)

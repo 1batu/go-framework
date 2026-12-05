@@ -2675,3 +2675,300 @@ func TestRelationsKeepWorkingAfterAColumnIsAdded(t *testing.T) {
 		runChecks("after")
 	})
 }
+
+type AggregateUser struct {
+	ID    int64
+	Name  string
+	Email string
+
+	Articles           []Article `model:"has_many,foreign_key=user_id"`
+	LatestArticle      *Article  `model:"has_one,foreign_key=user_id,of_many=latest"`
+	ArticleComments    []Comment `model:"has_many_through,through=articles.comments"`
+	HasLatest          *bool     `model:"exists=latest_article"`
+	LatestMaxVotes     *int64    `model:"max=latest_article.votes"`
+	HasArticleComments *bool     `model:"exists=article_comments"`
+	MaxCommentBody     *string   `model:"max=article_comments.body"`
+	HasAuthored        *bool     `model:"exists=authored"`
+	Authored           []Article `model:"has_many,foreign_key=author_email,local_key=email"`
+}
+
+func (AggregateUser) TableName() string { return "modeltest_users" }
+
+type AggregateArticle struct {
+	ID         int64
+	UserID     int64
+	EditorID   *int64
+	Title      string
+	Votes      int64
+	User       *User     `model:"belongs_to"`
+	Editor     *User     `model:"belongs_to"`
+	Tags       []Tag     `model:"belongs_to_many,table=article_tag,parent_column=article_id,related_column=tag_id"`
+	HasEditor  *bool     `model:"exists=editor"`
+	HasTags    *bool     `model:"exists=tags"`
+	MaxTagName *string   `model:"max=tags.name"`
+	Siblings   []Article `model:"has_many,foreign_key=user_id,local_key=user_id"`
+	HasSibling *bool     `model:"exists=siblings"`
+	MaxSibling *int64    `model:"max=siblings.votes"`
+}
+
+func (AggregateArticle) TableName() string { return "modeltest_articles" }
+
+type TreeNode struct {
+	ID           int64
+	ParentID     *int64
+	Name         string
+	Children     []TreeNode `model:"has_many,foreign_key=parent_id"`
+	HasChildren  bool       `model:"exists=children"`
+	MaxChildName *string    `model:"max=children.name"`
+}
+
+func (TreeNode) TableName() string { return "modeltest_tree_nodes" }
+
+type AliasParent struct {
+	ID                int64
+	LaravelAggregate0 string    `db:"laravel_aggregate_0"`
+	Articles          []Article `model:"has_many,foreign_key=user_id"`
+	HasArticles       bool      `model:"exists=articles"`
+}
+
+func (AliasParent) TableName() string { return "modeltest_alias_parents" }
+
+func TestRelationshipAggregateQueryShapes(t *testing.T) {
+	eachWithListener(t, func(t *testing.T, conn *db.DB, capture func(func() error) ([]string, error)) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+		mysqlLike := conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB
+
+		// 1. Plain Get/First/Sole/CursorPaginate inline exists, min, and max into 1 query.
+		var users []User
+		sqls, err := capture(func() error {
+			var err error
+			users, err = model.Query[User]().
+				WithExists("articles", "profile").
+				WithMin("articles", "votes").
+				WithMax("articles", "title").
+				OrderBy("id").
+				Get(ctx)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(sqls) != 1 {
+			t.Fatalf("Get with exists/min/max ran %d queries, want 1:\n%v", len(sqls), sqls)
+		}
+		if !strings.Contains(sqls[0], "exists (") || strings.Contains(sqls[0], "group by") {
+			t.Errorf("Get query did not inline correlated exists without group by: %s", sqls[0])
+		}
+		if mysqlLike {
+			if strings.Count(sqls[0], "limit 1") != 2 {
+				t.Errorf("MySQL/MariaDB should use ordered limit 1 for min/max subqueries: %s", sqls[0])
+			}
+		} else if !strings.Contains(sqls[0], "min(") || !strings.Contains(sqls[0], "max(") {
+			t.Errorf("PostgreSQL/SQLite should use min()/max() correlated subqueries: %s", sqls[0])
+		}
+		if len(users) != 3 || !users[0].HasArticles || users[0].ArticlesMinVotes == nil || *users[0].ArticlesMinVotes != 10 || users[0].ArticlesMaxTitle != "Second" || users[2].HasArticles || users[2].ArticlesMinVotes != nil {
+			t.Errorf("unexpected Get aggregate results: %+v", users)
+		}
+
+		// First, Sole, and CursorPaginate also run 1 query.
+		var first User
+		sqls, err = capture(func() error {
+			var err error
+			first, err = model.Query[User]().WithExists("articles").WithMin("articles", "votes").OrderBy("id").First(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 1 || !first.HasArticles || first.ArticlesMinVotes == nil || *first.ArticlesMinVotes != 10 {
+			t.Fatalf("First = (%+v, %v), queries=%d (%v)", first, err, len(sqls), sqls)
+		}
+
+		var sole User
+		sqls, err = capture(func() error {
+			var err error
+			sole, err = model.Query[User]().Where("id", "=", b.abigail.ID).WithExists("articles").WithMax("articles", "title").Sole(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 1 || !sole.HasArticles || sole.ArticlesMaxTitle != "Guest" {
+			t.Fatalf("Sole = (%+v, %v), queries=%d (%v)", sole, err, len(sqls), sqls)
+		}
+
+		var page *pagination.CursorPaginator[User]
+		sqls, err = capture(func() error {
+			var err error
+			page, err = model.Query[User]().WithExists("articles").WithMin("articles", "votes").OrderBy("id").CursorPaginate(ctx, pagination.Page{Size: 2})
+			return err
+		})
+		if err != nil || len(sqls) != 1 || len(page.Items()) != 2 || !page.Items()[0].HasArticles || *page.Items()[1].ArticlesMinVotes != 5 {
+			t.Fatalf("CursorPaginate = (%+v, %v), queries=%d (%v)", page, err, len(sqls), sqls)
+		}
+
+		// 2. Distinct and Load* fall back to correlated follow-up queries without grouping primary keys.
+		sqls, err = capture(func() error {
+			var err error
+			users, err = model.Query[User]().Distinct().WithExists("articles").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 2 || !strings.Contains(sqls[1], "exists (") || strings.Contains(sqls[1], "group by") {
+			t.Fatalf("Distinct fallback = (%v), queries=%v", err, sqls)
+		}
+
+		taylor := b.taylor
+		sqls, err = capture(func() error {
+			if err := model.LoadExists(ctx, &taylor, "articles"); err != nil {
+				return err
+			}
+			return model.LoadMin(ctx, &taylor, "articles", "votes")
+		})
+		if err != nil || len(sqls) != 2 || !taylor.HasArticles || taylor.ArticlesMinVotes == nil || *taylor.ArticlesMinVotes != 10 {
+			t.Fatalf("LoadExists/LoadMin = (%+v, %v), queries=%v", taylor, err, sqls)
+		}
+		for _, q := range sqls {
+			if strings.Contains(q, "group by") {
+				t.Errorf("LoadExists/LoadMin on primary key should not group by: %s", q)
+			}
+		}
+
+		// 3. Self-relations inline without outer-table shadowing, and non-PK local_key groups in Load*.
+		idCol := "integer primary key autoincrement"
+		switch conn.Dialect() {
+		case db.Postgres:
+			idCol = "bigserial primary key"
+		case db.MySQL, db.MariaDB:
+			idCol = "bigint unsigned auto_increment primary key"
+		}
+		for _, stmt := range []string{
+			"drop table if exists modeltest_tree_nodes",
+			"create table modeltest_tree_nodes (id " + idCol + ", parent_id integer null, name varchar(255) not null)",
+		} {
+			if _, err := conn.Exec(ctx, stmt); err != nil {
+				t.Fatalf("%s: %v", stmt, err)
+			}
+		}
+		root := TreeNode{Name: "Root"}
+		if err := model.Create(ctx, &root); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"Alpha", "Zulu"} {
+			child := TreeNode{ParentID: &root.ID, Name: name}
+			if err := model.Create(ctx, &child); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var nodes []TreeNode
+		sqls, err = capture(func() error {
+			var err error
+			nodes, err = model.Query[TreeNode]().WithExists("children").WithMax("children", "name").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 1 || len(nodes) != 3 || !nodes[0].HasChildren || nodes[0].MaxChildName == nil || *nodes[0].MaxChildName != "Zulu" || nodes[1].HasChildren || nodes[1].MaxChildName != nil {
+			t.Fatalf("self-relation aggregates = (%+v, %v), queries=%v", nodes, err, sqls)
+		}
+
+		// Non-PK local_key follow-up with multiple keys groups by local_key to deduplicate parent rows.
+		var siblingList []AggregateArticle
+		sqls, err = capture(func() error {
+			var err error
+			siblingList, err = model.Query[AggregateArticle]().Distinct().WithExists("siblings").WithMax("siblings", "votes").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(siblingList) != 3 || siblingList[0].HasSibling == nil || !*siblingList[0].HasSibling || *siblingList[0].MaxSibling != 50 || *siblingList[2].MaxSibling != 5 {
+			t.Fatalf("non-PK local_key Distinct fallback = (%+v, %v), queries=%v", siblingList, err, sqls)
+		}
+		for _, q := range sqls[1:] {
+			if !strings.Contains(q, "group by") {
+				t.Errorf("non-PK local_key multi-owner follow-up should group by local_key to deduplicate parent rows: %s", q)
+			}
+		}
+
+		// Single-model LoadExists/LoadMax works even when the owner row is not persisted in the parent table.
+		ghost := User{ID: b.abigail.ID}
+		if _, err := db.Table("modeltest_users").Where("id", "=", b.abigail.ID).Delete(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.LoadExists(ctx, &ghost, "articles"); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.LoadMax(ctx, &ghost, "articles", "title"); err != nil {
+			t.Fatal(err)
+		}
+		if !ghost.HasArticles || ghost.ArticlesMaxTitle != "Guest" {
+			t.Errorf("LoadExists/LoadMax on unpersisted owner = (%v, %q), want (true, Guest)", ghost.HasArticles, ghost.ArticlesMaxTitle)
+		}
+		// Restore Abigail for the remaining assertions.
+		if err := db.Table("modeltest_users").Insert(ctx, db.Values{"id": b.abigail.ID, "name": b.abigail.Name, "email": b.abigail.Email}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Inlined aggregate aliases never collide with a model column named laravel_aggregate_0.
+		for _, stmt := range []string{
+			"drop table if exists modeltest_alias_parents",
+			"create table modeltest_alias_parents (id " + idCol + ", laravel_aggregate_0 varchar(255) not null)",
+		} {
+			if _, err := conn.Exec(ctx, stmt); err != nil {
+				t.Fatalf("%s: %v", stmt, err)
+			}
+		}
+		if err := db.Table("modeltest_alias_parents").Insert(ctx, db.Values{"id": b.taylor.ID, "laravel_aggregate_0": "tenant-a"}); err != nil {
+			t.Fatal(err)
+		}
+		aliased, err := model.Query[AliasParent]().WithExists("articles").First(ctx)
+		if err != nil || aliased.LaravelAggregate0 != "tenant-a" || !aliased.HasArticles {
+			t.Fatalf("AliasParent WithExists = (%+v, %v), want (tenant-a, true)", aliased, err)
+		}
+
+		// 4. BelongsToMany and Through: exists inlines, max stays grouped.
+		var articles []AggregateArticle
+		sqls, err = capture(func() error {
+			var err error
+			articles, err = model.Query[AggregateArticle]().WithExists("tags").WithMax("tags", "name").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 2 {
+			t.Fatalf("belongs_to_many exists+max = (%v), queries=%v", err, sqls)
+		}
+		if !strings.Contains(sqls[0], "exists (") || !strings.Contains(sqls[1], "group by") {
+			t.Errorf("belongs_to_many should inline exists and group max: %v", sqls)
+		}
+		if articles[0].HasTags == nil || !*articles[0].HasTags || articles[0].MaxTagName == nil || *articles[0].MaxTagName != "rust" || articles[1].HasTags == nil || *articles[1].HasTags || articles[1].MaxTagName != nil {
+			t.Errorf("unexpected belongs_to_many aggregate values: %+v", articles)
+		}
+
+		var aggUsers []AggregateUser
+		sqls, err = capture(func() error {
+			var err error
+			aggUsers, err = model.Query[AggregateUser]().WithExists("article_comments").WithMax("article_comments", "body").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 2 || !strings.Contains(sqls[0], "exists (") || !strings.Contains(sqls[1], "group by") {
+			t.Fatalf("through exists+max should inline exists and group max (%v): %v", err, sqls)
+		}
+		if aggUsers[0].HasArticleComments == nil || !*aggUsers[0].HasArticleComments || *aggUsers[2].HasArticleComments || aggUsers[2].MaxCommentBody != nil {
+			t.Errorf("unexpected through aggregate values: %+v", aggUsers)
+		}
+
+		// 5. BelongsTo and of_many stay grouped.
+		sqls, err = capture(func() error {
+			var err error
+			articles, err = model.Query[AggregateArticle]().WithExists("editor").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 2 || !strings.Contains(sqls[1], "group by") {
+			t.Fatalf("belongs_to exists should stay grouped (%v): %v", err, sqls)
+		}
+		if articles[0].HasEditor == nil || !*articles[0].HasEditor || articles[1].HasEditor != nil {
+			t.Errorf("belongs_to exists: Hello=%v (want true), Second=%v (want nil)", articles[0].HasEditor, articles[1].HasEditor)
+		}
+
+		sqls, err = capture(func() error {
+			var err error
+			aggUsers, err = model.Query[AggregateUser]().WithExists("latest_article").WithMax("latest_article", "votes").OrderBy("id").Get(ctx)
+			return err
+		})
+		if err != nil || len(sqls) != 3 || !strings.Contains(sqls[1], "group by") || !strings.Contains(sqls[2], "group by") {
+			t.Fatalf("of_many aggregates should stay grouped (%v): %v", err, sqls)
+		}
+		if aggUsers[0].HasLatest == nil || !*aggUsers[0].HasLatest || aggUsers[0].LatestMaxVotes == nil || *aggUsers[0].LatestMaxVotes != 50 || *aggUsers[2].HasLatest || aggUsers[2].LatestMaxVotes != nil {
+			t.Errorf("unexpected of_many aggregate values: %+v", aggUsers)
+		}
+	})
+}

@@ -516,11 +516,39 @@ func (r *relation) rankByKey(q *db.Query, related *schema, remote string) *db.Qu
 // scoped returns q, a query of r's related rows, with the clauses of the
 // related model's method that r's scope option names.
 func (r *relation) scoped(q *db.Query, related *schema) *db.Query {
+	q, _ = r.scopedQuery(q, related)
+
+	return q
+}
+
+// scopedQuery applies r's scope method to q and reports whether the scope
+// added clauses (such as joins, group by, having, distinct, or union) that
+// make the query unsuitable for single-table min/max correlation.
+func (r *relation) scopedQuery(q *db.Query, related *schema) (*db.Query, bool) {
 	if r.scope == "" {
-		return q
+		return q, false
 	}
 
 	return applyScope(q, r.related, related, r.scope, r.owner+"."+r.fieldName)
+}
+
+// shadowsOuter reports whether r's query reads outerTable (a self-relation or a
+// join/through relation referencing the parent table), in which case a
+// correlated subquery must wrap its inner query in a derived table so outer
+// column references stay bound to the parent query.
+func (r *relation) shadowsOuter(parent, related *schema, outerTable string) bool {
+	if related.table == outerTable {
+		return true
+	}
+	switch r.kind {
+	case belongsToMany, morphToMany, morphedByMany:
+		return r.joinTable(parent, related) == outerTable
+	case hasOneThrough, hasManyThrough:
+		_, intermediate, _ := r.hops(parent, related)
+		return intermediate.table == outerTable
+	}
+
+	return false
 }
 
 // A scopeBuilder is a *Builder[T] of a type that only reflection knows,
@@ -529,6 +557,9 @@ type scopeBuilder interface {
 	// start makes the builder a query of q, and returns its model.
 	start(q *db.Query) reflect.Type
 	built() *db.Query
+	// complex reports whether the scope added joins, grouping, distinct, union,
+	// or locking clauses.
+	complex() bool
 	// rows returns the models whose column is one of keys, as a []T.
 	rows(ctx context.Context, column string, keys []any) (reflect.Value, error)
 }
@@ -543,6 +574,10 @@ func (b *Builder[T]) built() *db.Query {
 	return b.query
 }
 
+func (b *Builder[T]) complex() bool {
+	return b.nonInline
+}
+
 func (b *Builder[T]) rows(ctx context.Context, column string, keys []any) (reflect.Value, error) {
 	models, err := b.WhereIn(column, keys).Get(ctx)
 
@@ -550,9 +585,11 @@ func (b *Builder[T]) rows(ctx context.Context, column string, keys []any) (refle
 }
 
 // applyScope returns q with the clauses of t's method called name, which
-// takes and returns a *Builder of t's model. field names the relationship
-// field whose tag names it. It panics when t has no such method.
-func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) *db.Query {
+// takes and returns a *Builder of t's model, and reports whether the scope
+// added clauses that make single-table min/max correlation unsafe. field names
+// the relationship field whose tag names it. It panics when t has no such
+// method.
+func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) (*db.Query, bool) {
 	scope, ok := scopeOf(t, s, name)
 	if !ok {
 		panic(fmt.Sprintf("model: %s's tag has the option scope=%s, so %s has the method func (%[3]s) %[2]s(q *model.Builder[%[3]s]) *model.Builder[%[3]s]", field, name, t.Name()))
@@ -564,7 +601,7 @@ func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) *db.
 // scopeOf returns the function that adds the clauses of t's method called
 // name to a query, and reports false when t has no method with that name
 // that takes and returns a *Builder of s's model.
-func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) *db.Query, bool) {
+func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) (*db.Query, bool), bool) {
 	method := reflect.New(t).MethodByName(name)
 	var b scopeBuilder
 	if method.IsValid() {
@@ -577,12 +614,16 @@ func scopeOf(t reflect.Type, s *schema, name string) (func(q *db.Query) *db.Quer
 		return nil, false
 	}
 
-	return func(q *db.Query) *db.Query {
-		return q.Scope(func(q *db.Query) *db.Query {
+	return func(q *db.Query) (*db.Query, bool) {
+		var isComplex bool
+		scoped := q.Scope(func(q *db.Query) *db.Query {
 			b := reflect.New(method.Type().In(0).Elem()).Interface().(scopeBuilder)
 			b.start(q)
-			return method.Call([]reflect.Value{reflect.ValueOf(b)})[0].Interface().(scopeBuilder).built()
+			out := method.Call([]reflect.Value{reflect.ValueOf(b)})[0].Interface().(scopeBuilder)
+			isComplex = out.complex()
+			return out.built()
 		})
+		return scoped, isComplex
 	}, true
 }
 

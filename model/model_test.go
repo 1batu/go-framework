@@ -48,6 +48,13 @@ func (Post) TableName() string { return "modeltest_posts" }
 // posts: Hello (12 votes), Popular (99), and Draft (500, unpublished).
 func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 	t.Helper()
+	eachWithListener(t, func(t *testing.T, conn *db.DB, _ func(fn func() error) ([]string, error)) {
+		test(t, conn)
+	})
+}
+
+func eachWithListener(t *testing.T, test func(t *testing.T, conn *db.DB, capture func(fn func() error) ([]string, error))) {
+	t.Helper()
 
 	mysqlURL := os.Getenv("LARAVEL_TEST_MYSQL_URL")
 	urls := []struct{ name, url string }{
@@ -63,7 +70,16 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 				t.Skip("no database URL is set")
 			}
 
-			conn, err := db.Open(db.Config{URL: u.url}, postgres.Driver, mysql.Driver, sqlite.Driver)
+			var recorded []string
+			recording := false
+			conn, err := db.Open(db.Config{
+				URL: u.url,
+				Listener: func(_ context.Context, q db.ExecutedQuery) {
+					if recording {
+						recorded = append(recorded, strings.ToLower(q.SQL))
+					}
+				},
+			}, postgres.Driver, mysql.Driver, sqlite.Driver)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +115,15 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 				}
 			}
 
-			test(t, conn)
+			capture := func(fn func() error) ([]string, error) {
+				recorded = nil
+				recording = true
+				err := fn()
+				recording = false
+				return slices.Clone(recorded), err
+			}
+
+			test(t, conn, capture)
 		})
 	}
 }

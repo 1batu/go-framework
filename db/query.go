@@ -279,6 +279,20 @@ func (q *Query) SelectSub(sub *Query, alias string) *Query {
 	return c
 }
 
+// SelectExists appends a boolean EXISTS subquery to the select list under alias:
+//
+//	posts := db.Table("posts").SelectRaw("1").WhereColumn("posts.user_id", "=", "users.id")
+//	err := db.Table("users").Select("name").SelectExists(posts, "has_posts").GetInto(ctx, &users)
+func (q *Query) SelectExists(sub *Query, alias string) *Query {
+	c := q.clone()
+	c.columns = append(c.columns, unnamed(func(conn *DB) (Expr, error) {
+		sql, args, err := sub.compileSelect(conn)
+		return Expr{SQL: "exists (" + sql + ") as " + conn.dialect.quotePart(alias), Args: args}, err
+	}))
+
+	return c
+}
+
 // TableSub starts a [Query] that selects from the result set of subquery sub
 // under alias, analogous to [Table]:
 //
