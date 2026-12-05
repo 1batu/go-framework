@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -753,6 +754,173 @@ func TestOfManyPicksOneRelatedModel(t *testing.T) {
 		abigail, err := model.Query[User]().With("least_voted").Where("name", "=", "Abigail").First(ctx)
 		if err != nil || title(abigail.LeastVoted) != "Guest" {
 			t.Errorf("Abigail's least voted article is %q (%v), want Guest, which ties with Tie and has the smaller key", title(abigail.LeastVoted), err)
+		}
+	})
+}
+
+type uuidReleaseOwner struct {
+	ID int64
+
+	LatestRelease  *uuidRelease `model:"has_one,foreign_key=owner_id,of_many=latest"`
+	LargestRelease *uuidRelease `model:"has_one,foreign_key=owner_id,of_many=max:size"`
+}
+
+func (uuidReleaseOwner) TableName() string { return "modeltest_uuid_owners" }
+
+type uuidRelease struct {
+	ID      uuid.UUID
+	OwnerID int64
+	Size    *int
+}
+
+func (uuidRelease) TableName() string { return "modeltest_uuid_releases" }
+
+func TestOfManyUsesGroupedMaxMinJoinAndHandlesUUIDAndSelfReferences(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		// Integer PK of_many uses a grouped max/min join without row_number()
+		// across Has, DoesntHave, WhereHas, WhereRelation, and HasCount.
+		picks := map[string]func(User) *Article{
+			"latest_article":   func(u User) *Article { return u.LatestArticle },
+			"least_voted":      func(u User) *Article { return u.LeastVoted },
+			"latest_unpopular": func(u User) *Article { return u.LatestUnpopular },
+			"last_edited":      func(u User) *Article { return u.LastEdited },
+		}
+		for relation, pick := range picks {
+			users, err := model.Query[User]().With(relation).OrderBy("name").Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keep := func(match func(*Article) bool) []string {
+				kept := []string{}
+				for _, user := range users {
+					if match(pick(user)) {
+						kept = append(kept, user.Name)
+					}
+				}
+				return kept
+			}
+
+			has, err := model.Query[User]().Has(relation).OrderBy("name").Get(ctx)
+			if diff := cmp.Diff(keep(func(a *Article) bool { return a != nil }), names(has, userName)); err != nil || diff != "" {
+				t.Errorf("Has(%s) (%v) (-want +got):\n%s", relation, err, diff)
+			}
+			doesntHave, err := model.Query[User]().DoesntHave(relation).OrderBy("name").Get(ctx)
+			if diff := cmp.Diff(keep(func(a *Article) bool { return a == nil }), names(doesntHave, userName)); err != nil || diff != "" {
+				t.Errorf("DoesntHave(%s) (%v) (-want +got):\n%s", relation, err, diff)
+			}
+			for _, title := range []string{"Hello", "Second", "Guest"} {
+				titled := model.Query[User]().WhereHas(relation, func(q *model.Builder[Article]) *model.Builder[Article] {
+					return q.Where("title", "=", title)
+				})
+				got, err := titled.OrderBy("name").Get(ctx)
+				if diff := cmp.Diff(keep(func(a *Article) bool { return a != nil && a.Title == title }), names(got, userName)); err != nil || diff != "" {
+					t.Errorf("WhereHas(%s, title %s) (%v) (-want +got):\n%s", relation, title, err, diff)
+				}
+				sql, _, err := titled.ToSQL(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(sql, "row_number()") || !strings.Contains(sql, "group by") {
+					t.Errorf("WhereHas(%s) should use grouped max/min join without row_number(): %s", relation, sql)
+				}
+			}
+		}
+
+		withComment, err := model.Query[User]().Has("latest_comment").OrderBy("name").Get(ctx)
+		if diff := cmp.Diff([]string{"Abigail", "Taylor"}, names(withComment, userName)); err != nil || diff != "" {
+			t.Errorf("Has(latest_comment) (%v) (-want +got):\n%s", err, diff)
+		}
+
+		// Self-referencing of_many works in Has, DoesntHave, and WhereHas.
+		for _, statement := range []string{
+			"drop table if exists modeltest_sections",
+			"create table modeltest_sections (id bigint primary key, parent_id bigint null, name varchar(255) not null)",
+		} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		books, music := int64(1), int64(2)
+		for _, c := range []Section{
+			{ID: books, Name: "Books"},
+			{ID: music, Name: "Music"},
+			{ID: 3, ParentID: &music, Name: "Jazz"},
+			{ID: 4, ParentID: &music, Name: "Rock"},
+			{ID: 5, ParentID: &books, Name: "Poetry"},
+		} {
+			if err := model.Create(ctx, &c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		latestRock, err := model.Query[Section]().WhereHas("latest_child", func(q *model.Builder[Section]) *model.Builder[Section] {
+			return q.WhereEq("name", "Rock")
+		}).OrderBy("name").Get(ctx)
+		if diff := cmp.Diff([]string{"Music"}, titlesOf(latestRock, func(s Section) string { return s.Name })); err != nil || diff != "" {
+			t.Errorf("self-ref WhereHas(latest_child=Rock) (%v) (-want +got):\n%s", err, diff)
+		}
+		latestJazz, err := model.Query[Section]().WhereHas("latest_child", func(q *model.Builder[Section]) *model.Builder[Section] {
+			return q.WhereEq("name", "Jazz")
+		}).Get(ctx)
+		if err != nil || len(latestJazz) != 0 {
+			t.Errorf("self-ref WhereHas(latest_child=Jazz) = %v (%v), want empty", latestJazz, err)
+		}
+
+		// UUID primary keys fall back to row_number() because PostgreSQL has no max(uuid).
+		_ = conn.Schema().DropIfExists(ctx, "modeltest_uuid_releases")
+		_ = conn.Schema().DropIfExists(ctx, "modeltest_uuid_owners")
+		if err := conn.Schema().Create(ctx, "modeltest_uuid_owners", func(table *db.Blueprint) {
+			table.ID()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Schema().Create(ctx, "modeltest_uuid_releases", func(table *db.Blueprint) {
+			table.UUID("id").Primary()
+			table.BigInteger("owner_id")
+			table.Integer("size").Nullable()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = conn.Schema().DropIfExists(context.Background(), "modeltest_uuid_releases")
+			_ = conn.Schema().DropIfExists(context.Background(), "modeltest_uuid_owners")
+		})
+		for _, id := range []int64{1, 2, 3} {
+			if err := db.Table("modeltest_uuid_owners").On(conn).Insert(ctx, db.Values{"id": id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		u1 := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+		u2 := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+		u3 := uuid.MustParse("00000000-0000-0000-0000-000000000003")
+		u4 := uuid.MustParse("00000000-0000-0000-0000-000000000004")
+		for _, row := range []db.Values{
+			{"id": u1, "owner_id": 1, "size": 20},
+			{"id": u2, "owner_id": 1, "size": 10},
+			{"id": u3, "owner_id": 1, "size": 20}, // ties u1 on size, larger UUID wins
+			{"id": u4, "owner_id": 2, "size": 5},
+		} {
+			if err := db.Table("modeltest_uuid_releases").On(conn).Insert(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		owners, err := model.Query[uuidReleaseOwner]().With("latest_release", "largest_release").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owners[0].LatestRelease == nil || owners[0].LatestRelease.ID != u3 ||
+			owners[0].LargestRelease == nil || owners[0].LargestRelease.ID != u3 ||
+			owners[1].LatestRelease == nil || owners[1].LatestRelease.ID != u4 ||
+			owners[2].LatestRelease != nil {
+			t.Errorf("UUID of_many picks = %+v, want [u3/u3, u4/u4, nil/nil]", owners)
+		}
+		small, err := model.Query[uuidReleaseOwner]().WhereHas("latest_release", func(q *model.Builder[uuidRelease]) *model.Builder[uuidRelease] {
+			return q.WhereLt("size", 10)
+		}).Get(ctx)
+		if err != nil || len(small) != 1 || small[0].ID != 2 {
+			t.Errorf("UUID WhereHas(latest_release, size < 10) = %+v (%v), want owner 2", small, err)
 		}
 	})
 }
@@ -1749,8 +1917,9 @@ type Section struct {
 	ParentID *int64
 	Name     string
 
-	Parent   *Section  `model:"belongs_to,foreign_key=parent_id"`
-	Children []Section `model:"has_many,foreign_key=parent_id"`
+	Parent      *Section  `model:"belongs_to,foreign_key=parent_id"`
+	Children    []Section `model:"has_many,foreign_key=parent_id"`
+	LatestChild *Section  `model:"has_one,foreign_key=parent_id,of_many=latest"`
 }
 
 func (Section) TableName() string { return "modeltest_sections" }

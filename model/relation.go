@@ -458,20 +458,59 @@ func (r *relation) rows(parent, related *schema, keys []any) *db.Query {
 
 	remote := r.keys(parent, related).remote
 	key := related.table + "." + related.key.Column
+	agg := "min"
+	if r.ofMany.desc {
+		agg = "max"
+	}
+	scoped := func() *db.Query {
+		sub := r.scoped(r.base(parent, related), related).Reorder()
+		if keys != nil {
+			sub = sub.WhereIn(remote, keys)
+		}
+
+		return sub
+	}
+	extreme := func(base *db.Query, col string) *db.Query {
+		return base.Reselect(remote+" as laravel_partition", agg+"("+col+") as laravel_extreme").
+			GroupBy(remote)
+	}
+	joinExtreme := func(target, sub *db.Query, alias, col string) *db.Query {
+		return target.JoinSubOn(sub, alias, func(on *db.Query) *db.Query {
+			return on.WhereColumn(alias+".laravel_partition", "=", remote).
+				WhereColumn(alias+".laravel_extreme", "=", col)
+		})
+	}
+
+	byKey := r.ofMany.column == "" || related.column(r.ofMany.column) == key
+	// PostgreSQL has no max or min for uuid columns, so UUID primary keys fall
+	// back to row_number() when picking or breaking ties by key.
+	keyAggregates := related.key.typ != uuidType && related.key.generate != keyUUIDv7
+	if byKey {
+		if keyAggregates {
+			return joinExtreme(q, extreme(scoped(), key), "laravel_of_many", key)
+		}
+
+		return q.WhereIn(key, r.rankByKey(scoped(), related, remote))
+	}
+
+	column := related.column(r.ofMany.column)
+	values := extreme(scoped().WhereNotNull(column), column)
+	tied := joinExtreme(scoped(), values, "laravel_of_many_value", column)
+	if keyAggregates {
+		return joinExtreme(q, extreme(tied, key), "laravel_of_many", key)
+	}
+
+	return q.WhereIn(key, r.rankByKey(tied, related, remote))
+}
+
+func (r *relation) rankByKey(q *db.Query, related *schema, remote string) *db.Query {
+	key := related.table + "." + related.key.Column
 	order := (*db.Query).OrderBy
 	if r.ofMany.desc {
 		order = (*db.Query).OrderByDesc
 	}
-	picked := q.Select(key)
-	if keys != nil {
-		picked = picked.WhereIn(remote, keys)
-	}
-	if r.ofMany.column != "" {
-		column := related.column(r.ofMany.column)
-		picked = order(picked.WhereNotNull(column), column)
-	}
 
-	return q.WhereIn(key, order(picked, key).Limit(1).LimitPer(remote))
+	return order(q.Reselect(key), key).Limit(1).LimitPer(remote)
 }
 
 // scoped returns q, a query of r's related rows, with the clauses of the

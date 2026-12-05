@@ -106,7 +106,7 @@ func fragments(columns []selected) []fragment {
 		} else {
 			col := column.name
 			out[i] = func(conn *DB) (Expr, error) {
-				sql, err := conn.dialect.column(col)
+				sql, err := conn.dialect.selected(col)
 				return Expr{SQL: sql}, err
 			}
 		}
@@ -223,8 +223,9 @@ func (q *Query) fail(err error) *Query {
 }
 
 // Select appends columns to the select list. Column names may include aliases
-// (such as "users.name as author") and JSON paths (such as "options->language
-// as language"). Without Select, the query reads every column (*).
+// (such as "users.name as author"), JSON paths (such as "options->language as
+// language"), and aggregate expressions (such as "max(posts.id) as latest_id").
+// Without Select, the query reads every column (*).
 func (q *Query) Select(columns ...string) *Query {
 	c := q.clone()
 	if len(columns) > 0 {
@@ -361,6 +362,12 @@ func (q *Query) RightJoinOn(table string, on func(q *Query) *Query) *Query {
 //	q := db.Table("users").JoinSub(latest, "latest", "latest.user_id", "=", "users.id")
 func (q *Query) JoinSub(sub *Query, alias, first, operator, second string) *Query {
 	return q.joinOn("inner join", "", subquery(sub, alias), onColumns(first, operator, second))
+}
+
+// JoinSubOn adds an inner join against the result set of subquery sub under
+// alias, using custom join conditions built inside on as in [Query.JoinOn].
+func (q *Query) JoinSubOn(sub *Query, alias string, on func(q *Query) *Query) *Query {
+	return q.joinOn("inner join", "", subquery(sub, alias), on)
 }
 
 // LeftJoinSub adds a left outer join against the result set of subquery sub
@@ -1131,6 +1138,21 @@ func (q *Query) having(boolean, column, operator string, value any) *Query {
 }
 
 var aggregate = regexp.MustCompile(`(?i)^(count|sum|avg|min|max)\(\s*(distinct\s+)?(.+?)\s*\)$`)
+
+// selected returns the SQL for a column in a SELECT list: a column name, JSON
+// path, or aggregate expression such as "max(posts.id) as latest_id".
+func (d Dialect) selected(name string) (string, error) {
+	if strings.Contains(name, "(") {
+		if expr, alias, ok := cutAlias(name); ok {
+			sql, err := d.aggregated(expr)
+			return sql + " as " + d.quotePart(alias), err
+		}
+
+		return d.aggregated(name)
+	}
+
+	return d.column(name)
+}
 
 // aggregated returns the SQL for a column, or for an aggregate of one, as
 // [Query.Having] takes it.

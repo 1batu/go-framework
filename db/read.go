@@ -258,10 +258,10 @@ func (q *Query) writeBody(sb *strings.Builder, args []any, conn *DB) ([]any, err
 				sb.WriteString(", ")
 			}
 			if col.sql == nil {
-				if !strings.Contains(col.name, "->") {
+				if !strings.Contains(col.name, "->") && !strings.Contains(col.name, "(") {
 					d.writeQuoted(sb, col.name)
 				} else {
-					sql, err := d.column(col.name)
+					sql, err := d.selected(col.name)
 					if err != nil {
 						return nil, err
 					}
