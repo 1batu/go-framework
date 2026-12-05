@@ -1703,3 +1703,151 @@ func TestChainAndBatchChainableRoutingAndDelay(t *testing.T) {
 		return b.Name == "Reports" && b.Connection == "reports" && b.Queue == "imports"
 	})
 }
+
+type routedJob struct {
+	Key  string
+	Name string
+	Add  string
+}
+
+func (j routedJob) Handle(ctx context.Context) error {
+	attempt := queue.AttemptOf(ctx)
+	note(j.Key, fmt.Sprintf("%s@%s/%s", j.Name, attempt.Connection(), attempt.Queue()))
+	if j.Add != "" {
+		attempt.AddToBatch(routedJob{Key: j.Key, Name: j.Add})
+	}
+
+	return nil
+}
+
+func TestBatchInChainInheritsConnectionAndQueueOnWorker(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.App.Env = config.Production
+	cfg.Database.URL = "sqlite::memory:"
+	cfg.Queue.Default = "database"
+	secondary := cfg.Queue.Connections["database"]
+	secondary.Table = "secondary_jobs"
+	cfg.Queue.Connections["secondary"] = secondary
+
+	createSecondary := func(ctx context.Context) error {
+		return db.From(ctx).Schema().Create(ctx, "secondary_jobs", func(table *db.Blueprint) {
+			table.ID()
+			table.String("queue").Index()
+			table.LongText("payload")
+			table.Integer("attempts").Default(0)
+			table.Timestamp("reserved_at").Nullable()
+			table.Timestamp("available_at")
+			table.Timestamp("created_at")
+		})
+	}
+
+	client := laraveltest.New(t, laravel.Options{
+		Config:  cfg,
+		Drivers: []db.Driver{sqlite.Driver},
+		Jobs:    []any{routedJob{}},
+		Migrations: []db.Migration{
+			{Name: "2026_11_27_000001_queue", Run: queue.CreateTables},
+			{Name: "2026_11_27_000002_secondary_jobs", Run: createSecondary},
+		},
+	}, laraveltest.RefreshDatabase)
+
+	ctx := client.Context()
+
+	// Leading batch inherits both connection and queue.
+	leadingKey := noteKey(t) + "/leading"
+	if _, err := queue.NewChain(
+		queue.NewBatch(routedJob{Key: leadingKey, Name: "lead"}),
+		routedJob{Key: leadingKey, Name: "after"},
+	).OnConnection("secondary").OnQueue("emails").Dispatch(ctx); err != nil {
+		t.Fatalf("leading chain dispatch: %v", err)
+	}
+	client.Command("queue:work secondary --queue=emails --stop-when-empty").AssertSuccessful()
+	if got, want := noted(leadingKey), []string{"lead@secondary/emails", "after@secondary/emails"}; !slices.Equal(got, want) {
+		t.Fatalf("leading chain ran %q, want %q", got, want)
+	}
+
+	// Non-leading batches inherit connection/queue, propagate to AddToBatch,
+	// respect per-batch overrides without leaking them to later steps.
+	key := noteKey(t) + "/pipeline"
+	if _, err := queue.NewChain(
+		routedJob{Key: key, Name: "first"},
+		queue.NewBatch(routedJob{Key: key, Name: "inherit", Add: "added"}),
+		queue.NewBatch(routedJob{Key: key, Name: "override-q"}).OnQueue("priority"),
+		queue.NewBatch(routedJob{Key: key, Name: "override-conn"}).OnConnection("database"),
+		queue.NewBatch(routedJob{Key: key, Name: "after-overrides"}),
+		routedJob{Key: key, Name: "last"},
+	).OnConnection("secondary").OnQueue("emails").Dispatch(ctx); err != nil {
+		t.Fatalf("pipeline chain dispatch: %v", err)
+	}
+
+	// Drain secondary until override-conn lands on database/emails, then drain database, then finish secondary.
+	client.Command("queue:work secondary --queue=emails,priority --stop-when-empty").AssertSuccessful()
+	client.Command("queue:work database --queue=emails --stop-when-empty").AssertSuccessful()
+	client.Command("queue:work secondary --queue=emails --stop-when-empty").AssertSuccessful()
+
+	want := []string{
+		"first@secondary/emails",
+		"inherit@secondary/emails",
+		"added@secondary/emails",
+		"override-q@secondary/priority",
+		"override-conn@database/emails",
+		"after-overrides@secondary/emails",
+		"last@secondary/emails",
+	}
+	if got := noted(key); !slices.Equal(got, want) {
+		t.Fatalf("pipeline ran %q, want %q", got, want)
+	}
+}
+
+func TestBatchInChainFakeReportsInheritedConnectionAndQueue(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.App.Env = config.Production
+	cfg.Database.URL = "sqlite::memory:"
+	cfg.Queue.Default = "sync"
+	cfg.Queue.Connections["reports"] = cfg.Queue.Connections["sync"]
+
+	client := laraveltest.New(t, laravel.Options{
+		Config:     cfg,
+		Drivers:    []db.Driver{sqlite.Driver},
+		Jobs:       []any{typedSliceJob{}},
+		Migrations: []db.Migration{{Name: "2026_11_27_000001_queue", Run: queue.CreateTables}},
+	}, laraveltest.RefreshDatabase)
+
+	fake := queuetest.New(client)
+	ctx := client.Context()
+
+	if _, err := queue.NewChain(
+		queue.NewBatch(typedSliceJob{Item: 1}).Name("leading-inherits"),
+	).OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
+		t.Fatalf("leading inherits dispatch: %v", err)
+	}
+	if _, err := queue.NewChain(
+		queue.NewBatch(typedSliceJob{Item: 2}).Name("leading-overrides").OnQueue("priority"),
+	).OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
+		t.Fatalf("leading overrides dispatch: %v", err)
+	}
+	if _, err := queue.NewChain(
+		typedSliceJob{Item: 10},
+		queue.NewBatch(typedSliceJob{Item: 11}).Name("later-inherits"),
+		queue.NewBatch(typedSliceJob{Item: 12}).Name("later-overrides").OnQueue("priority"),
+	).OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
+		t.Fatalf("non-leading chain dispatch: %v", err)
+	}
+
+	fake.AssertBatched(func(b queue.Batched) bool {
+		return b.Name == "leading-inherits" && b.Connection == "reports" && b.Queue == "emails"
+	})
+	fake.AssertBatched(func(b queue.Batched) bool {
+		return b.Name == "leading-overrides" && b.Connection == "reports" && b.Queue == "priority"
+	})
+	fake.AssertPushed(func(p queuetest.Job[typedSliceJob]) bool {
+		if p.Job.Item != 10 || p.Connection != "reports" || p.Queue != "emails" || len(p.Chain) != 2 {
+			return false
+		}
+		first, ok1 := p.Chain[0].(queue.Batched)
+		second, ok2 := p.Chain[1].(queue.Batched)
+		return ok1 && ok2 &&
+			first.Name == "later-inherits" && first.Connection == "reports" && first.Queue == "emails" &&
+			second.Name == "later-overrides" && second.Connection == "reports" && second.Queue == "priority"
+	})
+}
