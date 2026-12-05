@@ -135,7 +135,7 @@ func postWebhook(ctx context.Context, url string, message wireMessage) error {
 	if err != nil {
 		return err
 	}
-	res, err := client(config.From(ctx).Slack).Body(body, "application/json; charset=utf-8").Post(ctx, url)
+	res, err := client(config.From(ctx).Slack).RedactURL().Body(body, "application/json; charset=utf-8").Post(ctx, url)
 	if err != nil {
 		return errors.New("slack: couldn't send the message to Slack's webhook: no response arrived")
 	}

@@ -20,14 +20,14 @@ import (
 // startSpan starts the span of one attempt of a request, as a child of
 // ctx's span, so each attempt is a span of its own that sends its own
 // traceparent. It returns a nil span when ctx has no span.
-func startSpan(ctx context.Context, method string, u *url.URL, attempt int) (context.Context, trace.Span) {
+func (c *Client) startSpan(ctx context.Context, method string, u *url.URL, attempt int) (context.Context, trace.Span) {
 	tracer := telemetry.Child(ctx)
 	if tracer == nil {
 		return ctx, nil
 	}
 	_, attrs := telemetry.MethodAttributes(method)
 	attrs = append(attrs,
-		attribute.String("url.full", spanURL(u)),
+		attribute.String("url.full", c.spanURL(u)),
 		attribute.String("server.address", u.Hostname()),
 	)
 	if port, err := strconv.Atoi(u.Port()); err == nil {
@@ -44,8 +44,12 @@ func startSpan(ctx context.Context, method string, u *url.URL, attempt int) (con
 
 // spanURL returns u for a span's url.full: without user info or a
 // fragment, and with each query string value replaced by REDACTED, keeping
-// the parameters' names.
-func spanURL(u *url.URL) string {
+// the parameters' names. When c redacts URLs, spanURL returns only the scheme
+// and host.
+func (c *Client) spanURL(u *url.URL) string {
+	if c.redactURL {
+		return originURL(u)
+	}
 	redacted := *u
 	redacted.User, redacted.Fragment, redacted.RawFragment = nil, "", ""
 	if redacted.RawQuery != "" {

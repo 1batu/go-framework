@@ -1,10 +1,12 @@
 package httpclient_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -658,5 +660,93 @@ func TestQueryParamAndTypedJSONVerbs(t *testing.T) {
 		t.Fatal("GetJSON on invalid JSON returned nil error, want *DecodeError")
 	} else if _, ok := errors.AsType[*httpclient.DecodeError](err); !ok {
 		t.Errorf("GetJSON on invalid JSON returned %v, want *DecodeError", err)
+	}
+}
+
+func TestRedactURLOmitsPathFromDebugLogsAndErrors(t *testing.T) {
+	const secret = "SECRET_TOKEN_9876"
+	var seenPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		switch {
+		case strings.Contains(r.URL.Path, "/fail"):
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, "denied")
+		case strings.Contains(r.URL.Path, "/bad-json"):
+			_, _ = io.WriteString(w, "not json")
+		default:
+			_, _ = io.WriteString(w, "ok")
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	var logs bytes.Buffer
+	base := httpclient.New(httpclient.Options{
+		Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	redacted := base.RedactURL()
+
+	// The actual request still receives the full path.
+	if _, err := redacted.Post(t.Context(), server.URL+"/webhooks/"+secret); err != nil {
+		t.Fatalf("Post failed: %v", err)
+	}
+	if seenPath != "/webhooks/"+secret {
+		t.Fatalf("server saw path %q, want %q", seenPath, "/webhooks/"+secret)
+	}
+
+	// StatusError omits the path.
+	_, err := redacted.EnsureSuccessful().Post(t.Context(), server.URL+"/fail/"+secret)
+	if err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), server.URL+" returned 403") {
+		t.Errorf("StatusError = %v, want origin %s without %s", err, server.URL, secret)
+	}
+
+	// DecodeError omits the path.
+	res, err := redacted.Post(t.Context(), server.URL+"/bad-json/"+secret)
+	if err != nil {
+		t.Fatalf("Post /bad-json failed: %v", err)
+	}
+	_, err = res.JSON[map[string]string]()
+	if err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), server.URL+" (200)") {
+		t.Errorf("DecodeError = %v, want origin %s without %s", err, server.URL, secret)
+	}
+
+	// ConnectionError omits the path.
+	closed := httptest.NewServer(http.NewServeMux())
+	closedURL := closed.URL
+	closed.Close()
+	_, err = redacted.Post(t.Context(), closedURL+"/webhooks/"+secret)
+	var connErr *httpclient.ConnectionError
+	if !errors.As(err, &connErr) {
+		t.Fatalf("Post to closed server returned %v, want *ConnectionError", err)
+	}
+	if connErr.URL != closedURL || strings.Contains(connErr.Error(), secret) {
+		t.Errorf("ConnectionError.URL = %q (%v), want %q without %s", connErr.URL, connErr, closedURL, secret)
+	}
+
+	// Invalid URLs omit the path even when parsing fails.
+	for _, invalid := range []string{
+		"ftp://hooks.example.com/services/" + secret,
+		"hooks.example.com/services/" + secret,
+		"https:///services/" + secret,
+		"https://hooks.example.com/services/" + secret + "\x7f",
+	} {
+		_, err = redacted.Post(t.Context(), invalid)
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("Post(%q) error = %v, want non-nil without %s", invalid, err, secret)
+		}
+	}
+
+	// Debug logs omit the path across all redacted requests.
+	if got := logs.String(); strings.Contains(got, secret) {
+		t.Errorf("debug logs leaked secret path:\n%s", got)
+	}
+
+	// Non-redacted requests on the parent client still keep their path.
+	logs.Reset()
+	if _, err := base.Post(t.Context(), server.URL+"/public/path"); err != nil {
+		t.Fatalf("unredacted Post failed: %v", err)
+	}
+	if got := logs.String(); !strings.Contains(got, server.URL+"/public/path") {
+		t.Errorf("unredacted debug log = %q, want %s/public/path", got, server.URL)
 	}
 }

@@ -147,7 +147,7 @@ func (i *Interaction) post(ctx context.Context, body []byte) error {
 	if i.responseURL == "" {
 		return errors.New("slack: the interaction has no response URL to reply to")
 	}
-	res, err := client(config.From(ctx).Slack).Body(body, "application/json; charset=utf-8").Post(ctx, i.responseURL)
+	res, err := client(config.From(ctx).Slack).RedactURL().Body(body, "application/json; charset=utf-8").Post(ctx, i.responseURL)
 	if err != nil {
 		return errors.New("slack: couldn't send the reply to Slack: no response arrived")
 	}
