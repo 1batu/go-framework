@@ -341,37 +341,14 @@ func (m hostMatch) serve(r *web.Request, handler web.Handler) *web.Response {
 }
 
 func (d *dispatcher) dispatch(r *web.Request) *web.Response {
-	if len(d.hosts) == 0 {
-		matched, methods := find(d.anyHost.mux, r.Request)
-		if matched != nil {
-			return matched.handler(r)
-		}
-		if len(methods) > 0 {
-			return methodNotAllowed(r, methods, answersJSON(d.anyHost.mux, r.Request, methods))
-		}
-		if res := d.file(r); res != nil {
-			return res
-		}
-		if res := d.assets.serve(r); res != nil {
-			return res
-		}
-		if matched, _ := find(d.anyHost.fallbacks, r.Request); matched != nil {
-			return matched.handler(r)
-		}
-		if d.anyHost.fallback != nil {
-			r.SetPathValue("fallback", strings.TrimPrefix(r.URL.Path, "/"))
-
-			return d.anyHost.fallback(r)
-		}
-
-		return web.Abort(http.StatusNotFound)
-	}
-
-	hostname := r.Hostname()
-	hosts := make([]hostMatch, 0, len(d.hosts)+1)
-	for _, host := range d.hosts {
-		if params, ok := host.domain.match(hostname); ok {
-			hosts = append(hosts, hostMatch{host, params})
+	var hostBuf [4]hostMatch
+	hosts := hostBuf[:0]
+	if len(d.hosts) > 0 {
+		hostname := r.Hostname()
+		for _, host := range d.hosts {
+			if params, ok := host.domain.match(hostname); ok {
+				hosts = append(hosts, hostMatch{host, params})
+			}
 		}
 	}
 	hosts = append(hosts, hostMatch{host: d.anyHost})
@@ -384,7 +361,11 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 			return host.serve(r, matched.handler)
 		}
 		if len(methods) > 0 {
-			allowed = append(allowed, methods...)
+			if len(allowed) == 0 {
+				allowed = methods
+			} else {
+				allowed = append(allowed, methods...)
+			}
 			asJSON = asJSON || answersJSON(host.mux, r.Request, methods)
 		}
 	}
@@ -400,9 +381,9 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 	}
 	for _, host := range hosts {
 		matched, _ := find(host.fallbacks, r.Request)
-		if matched == nil && host.fallback != nil {
+		fromRoot := matched == nil && host.fallback != nil
+		if fromRoot {
 			matched = host.fallback
-			r.SetPathValue("fallback", strings.TrimPrefix(r.URL.Path, "/"))
 		}
 		if matched == nil {
 			continue
@@ -413,6 +394,9 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 			r.SetRoute(web.Route{JSON: matched.route.json})
 
 			return web.Abort(http.StatusNotFound)
+		}
+		if fromRoot {
+			r.SetPathValue("fallback", strings.TrimPrefix(r.URL.Path, "/"))
 		}
 
 		return host.serve(r, matched.handler)

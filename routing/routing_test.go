@@ -532,6 +532,56 @@ func TestFallbacksAnswerUnmatchedRequestsUnderTheirPrefix(t *testing.T) {
 	client.Do(request).AssertSee("account fallback account=acme")
 }
 
+func TestFallbacksOnlyHandleGetAndHead(t *testing.T) {
+	t.Run("single host", func(t *testing.T) {
+		client := serve(t, func(route *routing.Router) {
+			route.Get("/users", say("users"))
+			route.Middleware(tag("site")).Fallback(say("site fallback", "fallback"))
+			route.Prefix("/api").JSON().Middleware(tag("api")).Fallback(say("api fallback", "fallback"))
+		})
+
+		client.Get("/missing").AssertOK().AssertSee("site fallback fallback=missing").AssertHeader("X-Ran", "site")
+		client.Head("/missing").AssertOK().AssertHeader("X-Ran", "site")
+		client.Get("/api/missing").AssertOK().AssertSee("api fallback fallback=missing").AssertHeader("X-Ran", "api")
+		client.Head("/api/missing").AssertOK().AssertHeader("X-Ran", "api")
+
+		for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodOptions} {
+			req, _ := http.NewRequest(method, "/missing", nil)
+			client.Do(req).AssertNotFound().AssertHeaderMissing("X-Ran").AssertHeaderMissing("Allow").AssertSee("<!DOCTYPE html>")
+
+			apiReq, _ := http.NewRequest(method, "/api/missing", nil)
+			client.Do(apiReq).AssertNotFound().AssertHeaderMissing("X-Ran").AssertHeaderMissing("Allow").AssertJSON(map[string]any{"message": "Not Found"})
+		}
+
+		client.Post("/users", url.Values{}).AssertStatus(http.StatusMethodNotAllowed).AssertHeader("Allow", "GET, HEAD")
+		opt, _ := http.NewRequest(http.MethodOptions, "/users", nil)
+		client.Do(opt).AssertOK().AssertHeader("Allow", "GET, HEAD")
+	})
+
+	t.Run("multi host", func(t *testing.T) {
+		client := serve(t, func(route *routing.Router) {
+			route.Domain("admin.example.com").Get("/users", say("admin users"))
+			route.Domain("{account}.example.com").JSON().Middleware(tag("account")).Fallback(say("account fallback", "account", "fallback"))
+			route.Middleware(tag("site")).Fallback(say("site fallback", "fallback"))
+		})
+
+		getReq, _ := http.NewRequest(http.MethodGet, "http://acme.example.com/missing", nil)
+		client.Do(getReq).AssertOK().AssertSee("account fallback account=acme fallback=missing").AssertHeader("X-Ran", "account")
+
+		headReq, _ := http.NewRequest(http.MethodHead, "http://acme.example.com/missing", nil)
+		client.Do(headReq).AssertOK().AssertHeader("X-Ran", "account")
+
+		postReq, _ := http.NewRequest(http.MethodPost, "http://acme.example.com/missing", nil)
+		client.Do(postReq).AssertNotFound().AssertHeaderMissing("X-Ran").AssertHeaderMissing("Allow").AssertJSON(map[string]any{"message": "Not Found"})
+
+		otherHead, _ := http.NewRequest(http.MethodHead, "http://other.test/missing", nil)
+		client.Do(otherHead).AssertOK().AssertHeader("X-Ran", "site")
+
+		otherPost, _ := http.NewRequest(http.MethodPost, "http://other.test/missing", nil)
+		client.Do(otherPost).AssertNotFound().AssertHeaderMissing("X-Ran").AssertHeaderMissing("Allow").AssertSee("<!DOCTYPE html>")
+	})
+}
+
 func TestStaticFilesAreServedAfterRoutesAndBeforeTheFallback(t *testing.T) {
 	public := t.TempDir()
 	write := func(name, content string) {

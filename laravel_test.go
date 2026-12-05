@@ -113,6 +113,7 @@ func TestOnlyGetAndHeadRequestsReachFallbacks(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: r}).WithHeader("Sec-Fetch-Site", "cross-site")
 
 	client.Get("/missing").AssertOK().AssertSee("web fallback")
+	client.Head("/missing").AssertOK()
 	client.Post("/missing", url.Values{}).AssertNotFound().AssertHeader("Content-Type", "text/html; charset=utf-8").AssertHeaderMissing("Set-Cookie")
 	client.Post("/api/missing", nil).AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
 	client.Delete("/api").AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
