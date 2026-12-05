@@ -1180,3 +1180,28 @@ func TestValidateIntoAndQueryIntoAcceptInlineRules(t *testing.T) {
 	queryClient.GetJSON("/?status=open&page=0").AssertOK().AssertJSON(map[string]any{"page": 1, "status": "open"})
 	queryClient.GetJSON("/").AssertStatus(http.StatusBadRequest).AssertJSONPath("errors.status.0", "The status field is required.")
 }
+
+func TestValidateSeesNoFieldsInARequestWithoutABody(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form struct {
+			Quantity int    `json:"quantity"`
+			Note     string `json:"note"`
+		}
+		err := r.ValidateInto(&form,
+			rule.Field(&form.Quantity, rule.Min(1)),
+			rule.Field(&form.Note, rule.Filled),
+		)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	}).WithHeader("Accept", "application/json")
+
+	// A DELETE without a body reaches the handler with http.NoBody, as
+	// net/http serves any request that sends no body.
+	c.Delete("/").AssertNoContent()
+	c.PostJSON("/", map[string]any{}).AssertNoContent()
+	c.PostJSON("/", map[string]any{"quantity": 0, "note": ""}).AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalid("quantity", "note")
+}

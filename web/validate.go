@@ -855,7 +855,14 @@ func (r *Request) check(dst any, validate bool, fields []validation.FieldRules) 
 	checkBindSchema(target.Elem().Type())
 
 	in := r.state.input
-	data, mixed := shaped(in.data, in.files)
+	// ParseInput leaves nil for requests without a body to avoid allocating
+	// on GET routes, while validation treats a nil Data map as direct struct
+	// validation without request input.
+	raw := in.data
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	data, mixed := shaped(raw, in.files)
 	b := binder{files: in.files, mixed: mixed, failed: newBindFailures(), numberText: in.numberText}
 	b.decode(target.Elem(), data)
 
@@ -867,7 +874,7 @@ func (r *Request) check(dst any, validate bool, fields []validation.FieldRules) 
 	}
 
 	input := validation.Input{
-		Data:         in.data,
+		Data:         raw,
 		Files:        files,
 		Target:       dst,
 		Invalid:      b.failed.entries,
