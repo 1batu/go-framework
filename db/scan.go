@@ -26,7 +26,9 @@ type Field struct {
 // to published_at) unless a db struct tag specifies another name such as
 // `db:"email_address"`. Fields tagged `db:"-"` and fields with a model tag are
 // skipped. Anonymous embedded structs and pointers to structs contribute their
-// fields, matching encoding/json behavior.
+// fields. A field shadows embedded fields with the same column at a greater
+// embedding depth; if two fields map to the same column at the same depth, the
+// first wins.
 //
 // A struct field tagged `db:",embed"` flattens its fields into prefixed columns
 // using the outer column name followed by an underscore. For example, a Total
@@ -48,9 +50,35 @@ func Fields(t reflect.Type) []Field {
 // typeFields caches [Fields] by struct type.
 var typeFields sync.Map
 
+type rankedField struct {
+	Field
+	depth int
+}
+
 // fieldsOf computes the column mappings that [Fields] returns.
 func fieldsOf(t reflect.Type) []Field {
-	var out []Field
+	ranked := collectFields(t, 0)
+	kept := make([]Field, 0, len(ranked))
+	depths := make([]int, 0, len(ranked))
+	at := make(map[string]int, len(ranked))
+	for _, rf := range ranked {
+		if i, ok := at[rf.Column]; ok {
+			if rf.depth < depths[i] {
+				kept[i] = rf.Field
+				depths[i] = rf.depth
+			}
+			continue
+		}
+		at[rf.Column] = len(kept)
+		kept = append(kept, rf.Field)
+		depths = append(depths, rf.depth)
+	}
+
+	return kept
+}
+
+func collectFields(t reflect.Type, depth int) []rankedField {
+	var out []rankedField
 	for i := range t.NumField() {
 		f := t.Field(i)
 		tag, options, _ := strings.Cut(f.Tag.Get("db"), ",")
@@ -64,8 +92,11 @@ func fieldsOf(t reflect.Type) []Field {
 			// Reflection can't allocate an unexported embedded pointer.
 			allocatable := f.IsExported() || f.Type.Kind() != reflect.Pointer
 			if embedded.Kind() == reflect.Struct && embedded != timeType && allocatable {
-				for _, inner := range Fields(embedded) {
-					out = append(out, Field{Column: inner.Column, Index: append([]int{i}, inner.Index...)})
+				for _, inner := range collectFields(embedded, depth+1) {
+					out = append(out, rankedField{
+						Field: Field{Column: inner.Column, Index: append([]int{i}, inner.Index...)},
+						depth: inner.depth,
+					})
 				}
 				continue
 			}
@@ -83,11 +114,17 @@ func fieldsOf(t reflect.Type) []Field {
 				panic(fmt.Sprintf("db: %s.%s is tagged db:\",embed\", so it's a struct whose fields are columns, but it's a %s", t.Name(), f.Name, f.Type))
 			}
 			for _, inner := range Fields(f.Type) {
-				out = append(out, Field{Column: column + "_" + inner.Column, Index: append([]int{i}, inner.Index...)})
+				out = append(out, rankedField{
+					Field: Field{Column: column + "_" + inner.Column, Index: append([]int{i}, inner.Index...)},
+					depth: depth,
+				})
 			}
 			continue
 		}
-		out = append(out, Field{Column: column, Index: []int{i}})
+		out = append(out, rankedField{
+			Field: Field{Column: column, Index: []int{i}},
+			depth: depth,
+		})
 	}
 
 	return out
