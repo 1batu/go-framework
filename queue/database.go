@@ -120,11 +120,12 @@ func (d *DatabaseDriver) reserveReturning(ctx context.Context, conn *db.DB, queu
 		Limit(1).
 		SkipLocked()
 
-	// Workers look every few seconds, so polling stays out of the debug query log.
+	// Workers look every few seconds, so the debug log shows the query only
+	// when it claims a job, not every empty poll.
 	rows, err := db.Table(d.table).On(conn).
 		Select("id", "queue", "payload", "attempts").
 		Where("id", "=", next).
-		UpdateReturning[[]reservedRow](querylog.Quiet(ctx), db.Values{
+		UpdateReturning[[]reservedRow](querylog.QuietWhenEmpty(ctx), db.Values{
 		"attempts":    db.Raw("attempts + 1"),
 		"reserved_at": now,
 	})

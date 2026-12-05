@@ -736,7 +736,17 @@ type rows struct {
 	sql      string
 	start    time.Time
 	release  func()
+	hasRows  bool
 	finished bool
+}
+
+func (r *rows) Next() bool {
+	if r.Rows.Next() {
+		r.hasRows = true
+		return true
+	}
+
+	return false
 }
 
 func (r *rows) Err() error {
@@ -756,7 +766,11 @@ func (r *rows) closeWith(failed error) error {
 	}
 	if !r.finished {
 		r.finished = true
-		_ = r.db.finish(r.ctx, r.sql, r.start, cmp.Or(rowErr, err))
+		ctx := r.ctx
+		if !r.hasRows && querylog.IsQuietWhenEmpty(ctx) {
+			ctx = querylog.Quiet(ctx)
+		}
+		_ = r.db.finish(ctx, r.sql, r.start, cmp.Or(rowErr, err))
 	}
 
 	return err
