@@ -1090,6 +1090,114 @@ func TestTransformCleansQueryAndBodySeparately(t *testing.T) {
 		AssertJSON(map[string]any{"q": "shoes", "names": []string{"a", "b"}, "password": " secret "})
 }
 
+func TestATransformAddedWithinATimeoutKeepsTheEarlierTransforms(t *testing.T) {
+	type params struct {
+		Email string `json:"email"`
+	}
+	lowercase := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		r.Transform(func(key string, value any) any {
+			if text, ok := value.(string); ok && key == "email" {
+				return strings.ToLower(text)
+			}
+
+			return value
+		})
+
+		return next(r)
+	})
+	route := web.Handler(func(r *web.Request) *web.Response {
+		return web.Text("ok")
+	}).Through(lowercase).Within(time.Second, errors.New("too slow"))
+	readsTheQueryAfterwards := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		res := next(r)
+		query, err := r.Query[params]()
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return res.WithHeader("X-Email", query.Email)
+	})
+
+	client(t, route.Through(middleware.TrimStrings{}, readsTheQueryAfterwards)).
+		Get("/?email=+Taylor@Laravel.com+").
+		AssertOK().
+		AssertHeader("X-Email", "taylor@laravel.com")
+
+	// Zero transforms before Within, one added inside, one added afterwards.
+	addsSuffixAfterwards := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		res := next(r)
+		r.Transform(func(key string, value any) any {
+			if text, ok := value.(string); ok && key == "email" {
+				return text + "!"
+			}
+
+			return value
+		})
+		query, err := r.Query[params]()
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return res.WithHeader("X-Email", query.Email)
+	})
+	client(t, route.Through(addsSuffixAfterwards)).
+		Get("/?email=Taylor@Laravel.com").
+		AssertOK().
+		AssertHeader("X-Email", "taylor@laravel.com!")
+
+	// A timed-out handler adding a transform (both within the inline slots
+	// and past the overflow threshold) cannot race with or leak into the
+	// outer request's transforms.
+	for _, beforeCount := range []int{1, 3} {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan struct{})
+		slow := web.Handler(func(r *web.Request) *web.Response {
+			defer close(done)
+			close(started)
+			<-release
+			r.Transform(func(key string, value any) any {
+				if text, ok := value.(string); ok && key == "email" {
+					return "leaked:" + text
+				}
+
+				return value
+			})
+
+			return web.Text("late")
+		}).Within(10*time.Millisecond, errors.New("too slow"))
+
+		var before []web.Middleware
+		for range beforeCount {
+			before = append(before, middleware.TrimStrings{})
+		}
+		outer := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+			res := next(r)
+			<-started
+			close(release)
+			r.Transform(func(key string, value any) any {
+				if text, ok := value.(string); ok && key == "email" {
+					return strings.ToLower(text)
+				}
+
+				return value
+			})
+			query, err := r.Query[params]()
+			if err != nil {
+				return web.Fail(err)
+			}
+
+			return res.WithHeader("X-Email", query.Email)
+		})
+
+		client(t, slow.Through(append(before, outer)...)).
+			Get("/?email=+Taylor@Laravel.com+").
+			AssertStatus(http.StatusServiceUnavailable).
+			AssertHeader("X-Email", "taylor@laravel.com")
+		<-done
+	}
+}
+
 func TestTheQueryStringIsCleanedAndIgnoresTheBody(t *testing.T) {
 	type params struct {
 		Q      string `json:"q"`

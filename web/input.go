@@ -19,9 +19,13 @@ type input struct {
 	numberText       map[jsontext.Pointer]string
 	files            map[jsontext.Pointer][]*Upload
 	loaded           bool
+	inlineCount      uint8
 	err              error
-	transforms       []func(key string, value any) any
 	inlineTransforms [2]func(key string, value any) any
+	// transforms holds all transforms once more than len(inlineTransforms)
+	// are registered. It is never self-referential and always replaced with
+	// a fresh slice on append so copying state by value is safe.
+	transforms []func(key string, value any) any
 }
 
 // ParseInput reads and parses the request body (JSON, URL-encoded form, or
@@ -224,11 +228,20 @@ func (in *input) transform(data map[string]any) {
 	in.applyTransforms(data, false)
 }
 
+func (in *input) transformList() []func(key string, value any) any {
+	if len(in.transforms) > 0 {
+		return in.transforms
+	}
+
+	return in.inlineTransforms[:in.inlineCount]
+}
+
 func (in *input) applyTransforms(data map[string]any, trackNumbers bool) {
-	if len(data) == 0 || len(in.transforms) == 0 {
+	transforms := in.transformList()
+	if len(data) == 0 || len(transforms) == 0 {
 		return
 	}
-	transformMap(data, "", "", in.transforms, trackNumbers, in.numberText)
+	transformMap(data, "", "", transforms, trackNumbers, in.numberText)
 }
 
 func transformMap(data map[string]any, prefix string, ptr jsontext.Pointer, transforms []func(string, any) any, trackNumbers bool, numberText map[jsontext.Pointer]string) {
@@ -289,10 +302,16 @@ func transformValue(value any, key string, ptr jsontext.Pointer, transforms []fu
 // Transform without reading the body early.
 func (r *Request) Transform(transform func(key string, value any) any) {
 	in := &r.state.input
-	if in.transforms == nil {
-		in.transforms = in.inlineTransforms[:0]
+	if len(in.transforms) == 0 && int(in.inlineCount) < len(in.inlineTransforms) {
+		in.inlineTransforms[in.inlineCount] = transform
+		in.inlineCount++
+	} else {
+		cur := in.transformList()
+		next := make([]func(key string, value any) any, len(cur)+1)
+		copy(next, cur)
+		next[len(cur)] = transform
+		in.transforms = next
 	}
-	in.transforms = append(in.transforms, transform)
 	if len(in.query) > 0 || len(in.data) > 0 {
 		one := [1]func(string, any) any{transform}
 		if len(in.query) > 0 {
