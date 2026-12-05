@@ -750,6 +750,31 @@ func TestAggregatesOfJoinedRowsReadTheNamedTablesColumn(t *testing.T) {
 	})
 }
 
+func TestCountPaginateAndPluckLeaveTheQueryAsItWas(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		both := joinedAuthors(t, conn).Select("dbtest_posts.id", "dbtest_users.id")
+		want, _, err := both.ToSQL(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := both.Distinct().Count(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := both.Distinct().OrderBy("dbtest_posts.id").Paginate[Post](ctx, pagination.Page{Size: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := both.UnionAll(both).Pluck[int64](ctx, "dbtest_users.id"); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, _, err := both.ToSQL(ctx); err != nil || got != want {
+			t.Errorf("after Count, Paginate and Pluck, the query is %s (%v), want %s", got, err, want)
+		}
+	})
+}
+
 func TestReadingAColumnTheRowsLackFails(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
