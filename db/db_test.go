@@ -1366,6 +1366,25 @@ func TestSQLiteResolvesRelativePathsAgainstTheBasePath(t *testing.T) {
 	}
 }
 
+func TestSQLiteInMemoryDatabaseOutlivesMaxLifetime(t *testing.T) {
+	// The bubble's fake clock steps past MaxLifetime without waiting.
+	synctest.Test(t, func(t *testing.T) {
+		conn, err := db.Open(db.Config{URL: "sqlite::memory:", IdleTimeout: time.Minute, MaxLifetime: time.Minute}, sqlite.Driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+
+		if _, err := conn.Exec(t.Context(), "create table notes (body text)"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Minute)
+		if _, err := conn.Exec(t.Context(), "insert into notes (body) values ('kept')"); err != nil {
+			t.Errorf("the database didn't outlive MaxLifetime: %v", err)
+		}
+	})
+}
+
 func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		chicago, err := time.LoadLocation("America/Chicago")
