@@ -25,7 +25,7 @@ func (c *Client) startSpan(ctx context.Context, method string, u *url.URL, attem
 	if tracer == nil {
 		return ctx, nil
 	}
-	_, attrs := telemetry.MethodAttributes(method)
+	attrs := telemetry.MethodAttributes(method)
 	attrs = append(attrs,
 		attribute.String("url.full", c.spanURL(u)),
 		attribute.String("server.address", u.Hostname()),

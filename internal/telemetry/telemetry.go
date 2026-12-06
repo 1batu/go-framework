@@ -132,17 +132,17 @@ func SpanMethod(method string) string {
 	return method
 }
 
-// MethodAttributes returns the method for a span's attributes, and the
-// attributes that name it: http.request.method, and
-// http.request.method_original for a method that isn't standard.
-func MethodAttributes(raw string) (string, []attribute.KeyValue) {
+// MethodAttributes returns the HTTP method attributes for a span:
+// http.request.method, and http.request.method_original for a method that
+// isn't standard.
+func MethodAttributes(raw string) []attribute.KeyValue {
 	method := standardMethod(raw)
 	attrs := []attribute.KeyValue{attribute.String("http.request.method", method)}
 	if method == "_OTHER" && raw != "" {
 		attrs = append(attrs, attribute.String("http.request.method_original", raw))
 	}
 
-	return method, attrs
+	return attrs
 }
 
 // standardMethod returns method when it's one of the standard methods, or
