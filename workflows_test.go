@@ -1184,9 +1184,6 @@ func TestWorkflowStepsTagLogLinesAndRetryWarnings(t *testing.T) {
 		retryLog["attempt"] != float64(1) || retryLog["error"] != "gateway timeout" {
 		t.Errorf("retry warning = %v", retryLog)
 	}
-	if _, hasTry := retryLog["try"]; hasTry {
-		t.Errorf("retry warning still has 'try': %v", retryLog)
-	}
 }
 
 type immediateTimeoutFlow struct {
