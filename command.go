@@ -366,13 +366,9 @@ type flagged interface {
 	Flags(flags *flag.FlagSet)
 }
 
-type withArguments interface {
-	Arguments() []Argument
-}
-
 // arguments returns the arguments the command describes.
 func arguments(c Command) []Argument {
-	if described, ok := c.(withArguments); ok {
+	if described, ok := c.(interface{ Arguments() []Argument }); ok {
 		return described.Arguments()
 	}
 
