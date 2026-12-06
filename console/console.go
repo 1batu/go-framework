@@ -19,9 +19,10 @@
 //	}
 //
 // For interactive commands, ask questions with [Console.Ask],
-// [Console.Confirm], [Console.Choice], and [Select], and track long-running
-// work with [Console.Progress], [Console.Spinner], and [Spin]. Return [Exit]
-// to terminate a command with a specific status code.
+// [Console.Confirm], [Console.Choice], and [Console.Select], and track
+// long-running work with [Console.Progress], [Console.Spinner], and
+// [Console.Spin]. Return [Exit] to terminate a command with a specific status
+// code.
 package console
 
 import (
