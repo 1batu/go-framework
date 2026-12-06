@@ -487,8 +487,6 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	return nil
 }
 
-// transport returns the transport that sends m's email: the fake, or the
-// mailer m names.
 func (m *Mailer) transport() Transport {
 	if fake, ok := m.app.fake.Get(); ok {
 		return fake
@@ -497,7 +495,6 @@ func (m *Mailer) transport() Transport {
 	return m.app.transports[m.name]
 }
 
-// open readies the email's attachments to read.
 func (m *Mailer) open(email *Email) error {
 	for i, attachment := range email.Attachments {
 		bound, err := attachment.bind(m.app.config.App.BasePath, m.app.disks)
