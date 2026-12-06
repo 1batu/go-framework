@@ -14,10 +14,9 @@
 // You can build queries with [Table] or write SQL directly with ? placeholders
 // on every dialect:
 //
-//	var users []User
-//	err := db.Table("users").Where("votes", ">", 100).OrderBy("name").Get(ctx, &users)
+//	users, err := db.Table("users").Where("votes", ">", 100).OrderBy("name").Get[User](ctx)
 //
-//	err = db.Select(ctx, &users, "select * from users where active = ?", true)
+//	users, err = db.Select[User](ctx, "select * from users where active = ?", true)
 //
 // A ? inside quotes is treated as literal text, so 'why?' stays unchanged.
 // Write ?? for a literal question mark outside quotes, such as PostgreSQL's

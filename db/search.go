@@ -12,7 +12,7 @@ import (
 //
 //	search := db.FullText{Columns: []string{"title", "body"}, Terms: "query builder"}
 //
-//	err := db.Table("articles").WhereFullText(search).OrderByRelevance(search).Limit(10).Get(ctx, &articles)
+//	articles, err := db.Table("articles").WhereFullText(search).OrderByRelevance(search).Limit(10).Get[Article](ctx)
 //
 // Full-text search runs on PostgreSQL, MySQL, and MariaDB over columns covered
 // by a full-text index on the exact same columns (see [Blueprint.FullText]).

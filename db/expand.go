@@ -10,7 +10,7 @@ import (
 // In expands a slice or array into comma-separated ? placeholders for a raw
 // query:
 //
-//	err := db.Select(ctx, &users, "select * from users where role in (?)", db.In([]string{"admin", "editor"}))
+//	users, err := db.Select[User](ctx, "select * from users where role in (?)", db.In([]string{"admin", "editor"}))
 //
 // Passing a non-slice or an empty slice produces an [Expr] that fails the query
 // before any SQL runs, because `in ()` is invalid SQL. Check for empty slices

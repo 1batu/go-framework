@@ -195,7 +195,7 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 //			return err
 //		}
 //
-//		// Add comments to the posts...
+//		// Add comments to the posts.
 //	}
 //
 // Each seeder runs at most once per seeding run, even when invoked by both
