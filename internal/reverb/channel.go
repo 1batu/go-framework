@@ -63,7 +63,10 @@ type presenceMember struct {
 
 // A channel and its subscribers. Its lock is held only to change its
 // subscribers and queue its messages, so connections on different channels
-// never wait for each other.
+// never wait for each other. Queueing messages under the lock keeps each
+// change atomic: a new presence member either appears in a subscriber's
+// member list or reaches it as member_added, never both, and the subscribers
+// receive the channel's messages in the order the server handled them.
 type channel struct {
 	mu   sync.Mutex
 	name string

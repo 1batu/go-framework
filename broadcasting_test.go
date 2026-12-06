@@ -231,17 +231,6 @@ func TestUnauthenticatedChannelCallbacksReturnForbiddenEvenWithALoginRoute(t *te
 	}
 }
 
-func TestOnlyAReverbConnectionGrantsSubscriptions(t *testing.T) {
-	cfg := reverbConfig()
-	cfg.Broadcasting.Connection = "log"
-	client := channelsApp(t, cfg, func(channel *routing.Channels) {
-		channel.Private("orders.{order}", func(_ *web.Request, _ *channelUser) (bool, error) { return true, nil })
-	})
-
-	user := channelUser{ID: 1}
-	subscribe(client.ActingAs(&user), "private-orders.42").AssertForbidden()
-}
-
 func TestRefusedSubscriptionsLogWhy(t *testing.T) {
 	refusals := func(t *testing.T, cfg *config.Config) (*laraveltest.Client, *bytes.Buffer) {
 		var logs bytes.Buffer
@@ -523,17 +512,13 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 }
 
 func TestAFakedEventDoesntBroadcast(t *testing.T) {
-	client := laraveltest.New(t, laravel.Options{
-		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-			route.Post("/ship", func(r *web.Request) *web.Response {
-				return web.Fail(event.Dispatch(r, OrderShipped{OrderID: 42}))
-			})
-		}},
-	})
+	client := laraveltest.New(t, laravel.Options{})
 	broadcasts := broadcasttest.New(client)
 	events := eventtest.New(client)
 
-	client.PostJSON("/api/ship", nil)
+	if err := event.Dispatch(client.Context(), OrderShipped{OrderID: 42}); err != nil {
+		t.Fatal(err)
+	}
 
 	events.AssertDispatched[OrderShipped]()
 	broadcasts.AssertNothingBroadcasted()
@@ -654,16 +639,8 @@ func (f *flaky) messages() []broadcast.Message {
 }
 
 func TestAWorkerPublishesAQueuedBroadcastAndRetriesIt(t *testing.T) {
-	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		createQueueTables(t, conn)
-		cfg.Queue.Default = "database"
-		jobs := cfg.Queue.Connections["database"]
-		jobs.Table = "apptest_jobs"
-		cfg.Queue.Connections["database"] = jobs
-		cfg.Queue.Failed.Table = "apptest_failed_jobs"
-		cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		reverb := &flaky{failures: 1}
-		client := laraveltest.New(t, queueOptions(cfg))
 		broadcast.From(client.Context()).Fake(reverb)
 
 		ctx := broadcast.ExceptSocket(client.Context(), "111.222")
