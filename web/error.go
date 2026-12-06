@@ -16,6 +16,7 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/internal/callsite"
+	"go.laravel.com/internal/cloud"
 	"go.laravel.com/internal/dot"
 	"go.laravel.com/internal/reason"
 	"go.laravel.com/internal/telemetry"
@@ -410,7 +411,7 @@ func (k *Kernel) report(ctx context.Context, err error, caller uintptr, attrs ..
 		// its own declaration, which the panic's line replaces.
 		attrs = append(withoutLocation(attrs), "location", at)
 	}
-	attrs = append(attrs, "type", errorType(err))
+	attrs = append(attrs, "type", cloud.ErrorType(err))
 	if isPanic {
 		attrs = append(attrs, "stack", string(panicked.Stack))
 	}
@@ -561,25 +562,12 @@ type errorDetail struct {
 }
 
 func detailOf(err error) *errorDetail {
-	detail := &errorDetail{kind: errorType(err)}
+	detail := &errorDetail{kind: cloud.ErrorType(err)}
 	if panicked, ok := errors.AsType[*PanicError](err); ok {
 		detail.stack = string(panicked.Stack)
 	}
 
 	return detail
-}
-
-// errorType returns err's Go type, looking through context added with
-// fmt.Errorf, which leaves the error what it wraps.
-func errorType(err error) string {
-	for {
-		kind := fmt.Sprintf("%T", err)
-		cause := errors.Unwrap(err)
-		if kind != "*fmt.wrapError" || cause == nil {
-			return kind
-		}
-		err = cause
-	}
 }
 
 func errorJSON(err error, message string, detail *errorDetail) map[string]any {
