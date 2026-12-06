@@ -217,12 +217,12 @@ func (e LogEvents) Add(ctx context.Context, record slog.Record) context.Context 
 		return ctx
 	}
 	source := sourceOf(record.PC)
-	framework := source == framework
-	if source == library || framework && ctx.Value(localOnlyKey{}) != nil {
+	fromFramework := source == framework
+	if source == library || fromFramework && ctx.Value(localOnlyKey{}) != nil {
 		return context.WithValue(ctx, logEventKey{}, true)
 	}
 	message := record.Message
-	if err, ok := ctx.Value(loggedErrorKey{}).(error); ok && framework {
+	if err, ok := ctx.Value(loggedErrorKey{}).(error); ok && fromFramework {
 		_, description := Summary(err)
 		message = strings.ReplaceAll(message, err.Error(), description)
 	}
@@ -230,7 +230,7 @@ func (e LogEvents) Add(ctx context.Context, record slog.Record) context.Context 
 	attrs = append(attrs, attribute.String("level", record.Level.String()))
 	attrs = append(attrs, e.attrs...)
 	record.Attrs(func(attr slog.Attr) bool {
-		if framework {
+		if fromFramework {
 			var ok bool
 			if attr, ok = frameworkField(attr); !ok {
 				return true
@@ -262,9 +262,11 @@ var frameworkFields = map[string]bool{
 func frameworkField(attr slog.Attr) (slog.Attr, bool) {
 	value := attr.Value.Resolve()
 	// An error is always exported, as its summary, so no line drops it.
-	if err, ok := value.Any().(error); ok && value.Kind() == slog.KindAny {
-		_, description := Summary(err)
-		return slog.String(attr.Key, description), true
+	if value.Kind() == slog.KindAny {
+		if err, ok := value.Any().(error); ok {
+			_, description := Summary(err)
+			return slog.String(attr.Key, description), true
+		}
 	}
 	if !frameworkFields[attr.Key] {
 		return attr, false
@@ -307,13 +309,8 @@ var mainModule = sync.OnceValue(func() string {
 	return info.Main.Path
 })
 
-// sourceOf returns the source of the function at pc, which logged a line.
 func sourceOf(pc uintptr) source {
-	if pc == 0 {
-		return app
-	}
-	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
-	pkg := Package(frame.Function)
+	pkg := CallerPackage(pc)
 	inModule := func(module string) bool { return module != "" && (pkg == module || strings.HasPrefix(pkg, module+"/")) }
 	switch {
 	case pkg == "" || strings.HasSuffix(pkg, "_test"):
@@ -327,11 +324,15 @@ func sourceOf(pc uintptr) source {
 	return library
 }
 
-// Package returns the Go import path of the package that defined the
-// function named fn, such as "go.laravel.com/sms".
-func Package(fn string) string {
+// CallerPackage returns the Go import path of the package containing pc, such
+// as "go.laravel.com/sms", or "".
+func CallerPackage(pc uintptr) string {
+	if pc == 0 {
+		return ""
+	}
+	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
 	// A generic function's type arguments may name other packages.
-	fn, _, _ = strings.Cut(fn, "[")
+	fn, _, _ := strings.Cut(frame.Function, "[")
 	slash := strings.LastIndexByte(fn, '/')
 	if dot := strings.IndexByte(fn[slash+1:], '.'); dot >= 0 {
 		fn = fn[:slash+1+dot]
@@ -340,7 +341,6 @@ func Package(fn string) string {
 	return symbol.Unescape(fn)
 }
 
-// joinGroup appends name to a dot-separated group prefix.
 func joinGroup(prefix, name string) string {
 	if prefix == "" {
 		return name
