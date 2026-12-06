@@ -256,9 +256,9 @@ func (r *Registrar) SearchEngine(name string, engine search.Engine) {
 // SocialProvider adds an [social.OAuth2] login provider under name, such as
 // gitlab, that [social.Redirect] and [social.User] accept. A provider with the
 // same name in [Options.SocialProviders] replaces the package's provider.
-// Passing a provider without a User function, an empty name, the name of one of Laravel's providers (google,
-// github, or microsoft), or a name already taken by another package causes
-// [New] to return an error.
+// Passing a provider without a User function, an empty name, the name of one
+// of Laravel's providers (google, github, or microsoft), or a name already
+// taken by another package causes [New] to return an error.
 func (r *Registrar) SocialProvider(name social.Provider, provider social.OAuth2) {
 	switch {
 	case name == "" || (!r.app && (name == social.Google || name == social.GitHub || name == social.Microsoft)):
@@ -457,6 +457,19 @@ func (r *Registrar) Errors(errs web.Errors) {
 	r.errorHandlers = append(r.errorHandlers, errs)
 }
 
+// ViewFuncs registers template functions available in every view alongside
+// [Options.ViewFuncs]. The closure receives a context that carries each
+// render's scope when the returned functions are called; read from ctx inside
+// the returned functions rather than before returning the map, because Laravel
+// also invokes the closure at startup with an empty context to discover
+// function names. Functions with the same name as built-in functions replace
+// them, and functions in [Options.ViewFuncs] override package functions.
+func (r *Registrar) ViewFuncs(funcs func(ctx context.Context) template.FuncMap) {
+	if funcs != nil {
+		r.viewFuncs = append(r.viewFuncs, funcs)
+	}
+}
+
 // errors returns the application's error handling, after the packages'.
 func (r *Registrar) errors(own web.Errors) web.Errors {
 	all := append(slices.Clone(r.errorHandlers), own)
@@ -505,19 +518,6 @@ func (r *Registrar) errors(own web.Errors) web.Errors {
 	}
 
 	return combined
-}
-
-// ViewFuncs registers template functions available in every view alongside
-// [Options.ViewFuncs]. The closure receives a context that carries each
-// render's scope when the returned functions are called; read from ctx inside
-// the returned functions rather than before returning the map, because Laravel
-// also invokes the closure at startup with an empty context to discover
-// function names. Functions with the same name as built-in functions replace
-// them, and functions in [Options.ViewFuncs] override package functions.
-func (r *Registrar) ViewFuncs(funcs func(ctx context.Context) template.FuncMap) {
-	if funcs != nil {
-		r.viewFuncs = append(r.viewFuncs, funcs)
-	}
 }
 
 // logger returns logger, with its handler wrapped by the packages' log
