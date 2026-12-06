@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -361,14 +362,12 @@ func writeEvent(w io.Writer, r *Request, event Event) error {
 }
 
 func (e Event) encode(r *Request) (string, error) {
-	name := e.Name
-	if name == "" {
-		name = "update"
+	name := cmp.Or(e.Name, "update")
+	if strings.ContainsAny(name, "\r\n\x00") {
+		return "", fmt.Errorf("web: an event's name can't contain line breaks: %q", name)
 	}
-	for field, value := range map[string]string{"name": name, "ID": e.ID} {
-		if strings.ContainsAny(value, "\r\n\x00") {
-			return "", fmt.Errorf("web: an event's %s can't contain line breaks: %q", field, value)
-		}
+	if strings.ContainsAny(e.ID, "\r\n\x00") {
+		return "", fmt.Errorf("web: an event's ID can't contain line breaks: %q", e.ID)
 	}
 
 	var data string

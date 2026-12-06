@@ -48,7 +48,15 @@ func (r *Request) Bind[T any]() (T, error) {
 // BindInto decodes the request's body input into the struct pointed to by dst.
 // BindInto panics if dst is not a non-nil pointer.
 func (r *Request) BindInto(dst any) error {
-	return r.check(dst, false, nil)
+	target := reflect.ValueOf(dst)
+	if target.Kind() != reflect.Pointer || target.IsNil() {
+		panic(fmt.Sprintf("web: Bind and Validate need a non-nil pointer, not %T", dst))
+	}
+	elem := target.Elem()
+	dot.CheckSometimes(elem.Type())
+	checkBindSchema(elem.Type())
+
+	return r.check(elem, dst, false, nil)
 }
 
 const maxBindErrorBytes = 256 << 10
@@ -415,31 +423,11 @@ func (b *binder) decode(target reflect.Value, value any) {
 			b.pop()
 		}
 		b.preserveDefaults = prevPreserve
-		if len(items) < target.Len() {
-			used := make(map[string]bool, target.Len())
-			for _, k := range keys {
-				used[k] = true
-			}
-			nextUnused := 0
-			elemType := t.Elem()
-			requireSlot := holdsValue(elemType) && !isPlainStruct(elemType)
-			for i := len(items); i < target.Len(); i++ {
-				target.Index(i).SetZero()
-				key := strconv.Itoa(i)
-				if used[key] {
-					for used[strconv.Itoa(nextUnused)] {
-						nextUnused++
-					}
-					key = strconv.Itoa(nextUnused)
-					nextUnused++
-				}
-				used[key] = true
-				if requireSlot {
-					b.push(key)
-					b.fail("required")
-					b.pop()
-				}
-			}
+		for i := len(items); i < target.Len(); i++ {
+			target.Index(i).SetZero()
+		}
+		if len(items) < target.Len() && holdsValue(t.Elem()) && !isPlainStruct(t.Elem()) {
+			b.failMissingArraySlots(keys, target.Len())
 		}
 	case reflect.Map:
 		fields, ok := value.(map[string]any)
@@ -623,7 +611,6 @@ func (b *binder) decodeStruct(target reflect.Value, fields map[string]any) {
 	if b.preserveDefaults && fields != nil {
 		cloned = map[uintptr]bool{}
 	}
-	hasFiles := len(b.files) > 0
 	prevTransform := b.transform
 	for _, fm := range bindFieldsFor(target.Type()) {
 		var field reflect.Value
@@ -640,32 +627,57 @@ func (b *binder) decodeStruct(target reflect.Value, fields map[string]any) {
 		b.push(fm.name)
 		b.transform = fm.transform
 		if fm.sometimes {
-			var childFiles []*Upload
-			if hasFiles {
-				childFiles = b.files[b.pointer()]
-			}
-			present = present || len(childFiles) > 0
-			if present {
-				if b.preserveDefaults && len(childFiles) == 0 && isBlankString(value) {
-					b.pop()
-					continue
-				}
-				presentField := field.Field(1)
-				if b.preserveDefaults && !presentField.Bool() {
-					field.Field(0).SetZero()
-				}
-				presentField.SetBool(true)
-				b.decodeItem(field.Field(0), value)
-			} else if !b.preserveDefaults {
-				field.SetZero()
-			}
-			b.pop()
-			continue
+			b.decodeSometimes(field, value, present)
+		} else {
+			b.decode(field, value)
 		}
-		b.decode(field, value)
 		b.pop()
 	}
 	b.transform = prevTransform
+}
+
+func (b *binder) decodeSometimes(field reflect.Value, value any, present bool) {
+	var childFiles []*Upload
+	if len(b.files) > 0 {
+		childFiles = b.files[b.pointer()]
+	}
+	if !present && len(childFiles) == 0 {
+		if !b.preserveDefaults {
+			field.SetZero()
+		}
+		return
+	}
+	if b.preserveDefaults && len(childFiles) == 0 && isBlankString(value) {
+		return
+	}
+	presentField := field.Field(1)
+	if b.preserveDefaults && !presentField.Bool() {
+		field.Field(0).SetZero()
+	}
+	presentField.SetBool(true)
+	b.decodeItem(field.Field(0), value)
+}
+
+func (b *binder) failMissingArraySlots(keys []string, length int) {
+	used := make(map[string]bool, length)
+	for _, k := range keys {
+		used[k] = true
+	}
+	nextUnused := 0
+	for i := len(keys); i < length; i++ {
+		key := strconv.Itoa(i)
+		if used[key] {
+			for used[strconv.Itoa(nextUnused)] {
+				nextUnused++
+			}
+			key = strconv.Itoa(nextUnused)
+			nextUnused++
+		}
+		used[key] = true
+		b.push(key)
+		b.fail("required")
+		b.pop()
+	}
 }
 
 // fieldAt returns the field of target at index, making the embedded struct
@@ -732,7 +744,7 @@ func shaped(data map[string]any, files map[jsontext.Pointer][]*Upload) (map[stri
 			current[key] = place(current[key], child, rest)
 			return current
 		case []any:
-			if index, err := strconv.Atoi(key); err == nil && index >= 0 && index < len(current) && strconv.Itoa(index) == key {
+			if index, ok := parseIndex(key); ok && index < len(current) {
 				current[index] = place(current[index], child, rest)
 				return current
 			}
@@ -756,6 +768,14 @@ func shaped(data map[string]any, files map[jsontext.Pointer][]*Upload) (map[stri
 	return data, mixed
 }
 
+// parseIndex parses a canonical non-negative base-10 integer index, rejecting
+// leading zeros, signs, and negative numbers.
+func parseIndex(s string) (int, bool) {
+	n, err := strconv.Atoi(s)
+
+	return n, err == nil && n >= 0 && strconv.Itoa(n) == s
+}
+
 // list returns value as a list, with the key of each item in the input. A
 // form sends items[0], items[1] as a map keyed by index, which is a list in
 // everything but shape, and its keys name the rows the form has.
@@ -769,8 +789,8 @@ func list(value any) (keys []string, items []any, ok bool) {
 	case map[string]any:
 		indexes := map[string]int{}
 		for key := range value {
-			index, err := strconv.Atoi(key)
-			if err != nil || index < 0 || strconv.Itoa(index) != key {
+			index, ok := parseIndex(key)
+			if !ok {
 				return nil, nil, false
 			}
 			keys, indexes[key] = append(keys, key), index

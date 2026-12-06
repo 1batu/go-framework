@@ -168,10 +168,10 @@ func indexed(value any) any {
 	return value
 }
 
-// maxInputNesting is the deepest bracket nesting a form or query key may have,
-// matching PHP's max_input_nesting_level. Without a cap, a single 2 MiB body
-// nests over a million levels deep, growing goroutine stacks by hundreds of
-// megabytes and triggering quadratic allocation in input transforms.
+// maxInputNesting caps the bracket nesting depth of a form or query key.
+// Without a cap, a single 2 MiB body nests over a million levels deep,
+// growing goroutine stacks by hundreds of megabytes and triggering quadratic
+// allocation in input transforms.
 const maxInputNesting = 64
 
 // segments splits a form field's name into its path: user[name] is user and
