@@ -67,7 +67,6 @@ func parseExpression(text string) (expression, error) {
 	return e, nil
 }
 
-// splitFields splits a cron expression into its five fields.
 func splitFields(text string) ([]string, error) {
 	parts := strings.Fields(text)
 	if len(parts) != 5 {

@@ -202,13 +202,19 @@ func (g *group) finish(ctx context.Context) bool {
 // waitForBackground waits for the background work of a command that has
 // returned, up to the shutdown timeout, and warns about work it cut off.
 func (a *App) waitForBackground(ctx context.Context, warn func(format string, args ...any)) {
+	a.finishBackground(ctx, warn, a.background.finish)
+}
+
+// finishBackground runs finish with the shutdown timeout and warns when work
+// was still in progress at the deadline.
+func (a *App) finishBackground(ctx context.Context, warn func(format string, args ...any), finish func(deadline context.Context) bool) {
 	timeout := a.Config().Server.ShutdownTimeout
 	// A signal doesn't cut the wait short: the first one already ended the
 	// command, and a second ends the process.
 	deadline, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 
-	if a.background.finish(deadline) {
+	if finish(deadline) {
 		warn("Stopped background work still in progress after %s.", timeout)
 	}
 }

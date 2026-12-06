@@ -147,7 +147,6 @@ type attributeRow struct {
 	Value string `db:"value"`
 }
 
-// timeOrNull returns t, or nil for the zero time.
 func timeOrNull(t time.Time) any {
 	if t.IsZero() {
 		return nil
@@ -156,7 +155,6 @@ func timeOrNull(t time.Time) any {
 	return t
 }
 
-// nullable returns s, or nil when it's empty.
 func nullable(s string) any {
 	if s == "" {
 		return nil
@@ -165,7 +163,6 @@ func nullable(s string) any {
 	return s
 }
 
-// deref returns *p, or the zero value when p is nil.
 func deref[T any](p *T) T {
 	if p == nil {
 		var zero T
@@ -240,14 +237,12 @@ func (s *DatabaseStore) writeAttributes(ctx context.Context, id RunID, attribute
 	return s.table(attributesTable).Insert(ctx, rows...)
 }
 
-// releaseTokens gives up the runs' tokens.
 func (s *DatabaseStore) releaseTokens(ctx context.Context, ids []string) error {
 	_, err := s.table(waitsTable).WhereIn("run_id", ids).Delete(ctx)
 
 	return err
 }
 
-// forgetValues deletes the values the runs keep.
 func (s *DatabaseStore) forgetValues(ctx context.Context, ids []string) error {
 	_, err := s.table(resumesTable).WhereIn("run_id", ids).Delete(ctx)
 
@@ -684,17 +679,18 @@ func (s *DatabaseStore) Retry(ctx context.Context, id RunID, now time.Time) (boo
 func (s *DatabaseStore) Overdue(ctx context.Context, now time.Time) ([]RunRecord, error) {
 	resumed := db.Table(s.prefix + waitsTable).WhereNotNull("number").WhereNotNull("resumed_at").Select("run_id")
 	system := time.Now()
-	q := s.table(runsTable).WhereGroup(func(q *db.Query) *db.Query {
-		return q.WhereGroup(func(q *db.Query) *db.Query {
+	q := s.table(runsTable).
+		WhereGroup(func(q *db.Query) *db.Query {
 			return q.WhereIn("status", []string{string(Pending), string(Waiting)}).Where("wake_at", "<=", now)
-		}).OrWhereGroup(func(q *db.Query) *db.Query {
+		}).
+		OrWhereGroup(func(q *db.Query) *db.Query {
 			return q.Where("status", "=", string(Running)).WhereGroup(func(q *db.Query) *db.Query {
 				return q.WhereNull("leased_until").OrWhere("leased_until", "<=", system)
 			})
-		}).OrWhereGroup(func(q *db.Query) *db.Query {
+		}).
+		OrWhereGroup(func(q *db.Query) *db.Query {
 			return q.Where("status", "=", string(Waiting)).WhereIn("id", resumed)
 		})
-	})
 
 	return s.selectRuns(ctx, q.OrderBy("id"))
 }
