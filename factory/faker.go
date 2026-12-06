@@ -595,7 +595,6 @@ type Unique struct {
 // draws is how many repeated values Unique draws before it adds a number.
 const draws = 10
 
-// numbered adds n to value after a space, as in "Ayla Hirthe 2".
 func numbered(value string, n int) string {
 	return value + " " + strconv.Itoa(n)
 }

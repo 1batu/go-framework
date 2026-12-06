@@ -211,7 +211,6 @@ func schemaFor(t reflect.Type) *schema {
 	return s.(*schema)
 }
 
-// readSchema reads the fields of the model type t.
 func readSchema(t reflect.Type) *schema {
 	if t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
 		panic(fmt.Sprintf("model: a model is a struct value with an ID field, not a pointer: use %s instead of %s", t.Elem(), t))
@@ -378,7 +377,6 @@ func elementOf(t reflect.Type) (embedded, join reflect.StructField, ok bool) {
 	return embedded, join, true
 }
 
-// holdsJoinRow reports whether the struct t has a field tagged model:"join".
 func holdsJoinRow(t reflect.Type) bool {
 	for i := range t.NumField() {
 		if t.Field(i).Tag.Get("model") == "join" {
@@ -438,8 +436,6 @@ func (s *schema) fromRow(row reflect.Value) reflect.Value {
 	return m
 }
 
-// lookup returns the model's field for column, and false when it has
-// none.
 func (s *schema) lookup(column string) (field, bool) {
 	i, ok := s.fieldByColumn[column]
 	if !ok {
@@ -547,7 +543,6 @@ func parse(t reflect.Type, key string) (any, bool) {
 	return key, true
 }
 
-// keyOf returns the model's ID.
 func (s *schema) keyOf(v reflect.Value) any {
 	return s.key.Value(v).Interface()
 }

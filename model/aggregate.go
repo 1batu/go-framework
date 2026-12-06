@@ -152,7 +152,6 @@ func LoadMax[T any](ctx context.Context, m *T, relation, column string) error {
 	return query[T]().WithMax(relation, column).load(ctx, values(m))
 }
 
-// values returns m as the one model to load into.
 func values[T any](m *T) []reflect.Value {
 	return []reflect.Value{reflect.ValueOf(m).Elem()}
 }
