@@ -2,7 +2,6 @@ package laravel
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"strings"
 
@@ -140,13 +139,25 @@ func rows(n int) string {
 	return "rows"
 }
 
+// searchCommandError drops the "search: " prefix, which repeats the command's
+// name, from the message the console prints, and keeps err for errors.Is and
+// errors.As.
 func searchCommandError(err error) error {
 	if err == nil {
 		return nil
 	}
 	if trimmed, ok := strings.CutPrefix(err.Error(), "search: "); ok {
-		return errors.New(trimmed)
+		return &commandError{message: trimmed, err: err}
 	}
 
 	return err
 }
+
+type commandError struct {
+	message string
+	err     error
+}
+
+func (e *commandError) Error() string { return e.message }
+
+func (e *commandError) Unwrap() error { return e.err }

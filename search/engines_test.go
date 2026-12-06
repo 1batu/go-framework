@@ -758,6 +758,12 @@ func TestAFailedSyncIsReportedAndTheWriteSucceeds(t *testing.T) {
 	if err := search.Sync(ctx, model.Query[post]()); !errors.Is(err, errSearchDown) {
 		t.Errorf("search.Sync returned %v, want the engine's error", err)
 	}
+	// ...and so does search:index, whose message leaves out the "search: "
+	// prefix that repeats the command's name.
+	indexed := client.Command("search:index post").AssertFailed().AssertErrorOutputContains("index searchtest_posts of search_test.post: the search service is down")
+	if !errors.Is(indexed.Err, errSearchDown) || strings.HasPrefix(indexed.Err.Error(), "search: ") {
+		t.Errorf("search:index returned %q, want an error that wraps the engine's and leaves out the search: prefix", indexed.Err)
+	}
 }
 
 var errSearchDown = errors.New("the search service is down")
@@ -768,6 +774,8 @@ type down struct{ search.Discard }
 func (down) Upsert(context.Context, *search.Index, []search.Document) error { return errSearchDown }
 
 func (down) Delete(context.Context, *search.Index, []any) error { return errSearchDown }
+
+func (down) SyncIndex(context.Context, *search.Index) error { return errSearchDown }
 
 // recorder is a custom engine that counts the documents it's given, and
 // otherwise discards them.
