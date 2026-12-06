@@ -288,7 +288,8 @@ func environment(cmd *Command) []string {
 		name, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(cmd.UnsetEnv, name)
 	})
-	// os/exec keeps the last value of a name that appears twice...
+	// os/exec keeps the last value of a name that appears twice, so these
+	// replace inherited values.
 	for _, name := range slices.Sorted(maps.Keys(cmd.Env)) {
 		env = append(env, name+"="+cmd.Env[name])
 	}

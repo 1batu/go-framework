@@ -207,9 +207,7 @@ func (c *Client) request(ctx context.Context, method string, u *url.URL, body *o
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		if c.redactURL {
-			if urlErr, ok := errors.AsType[*url.Error](err); ok {
-				err = urlErr.Err
-			}
+			err = withoutURL(err)
 		}
 		return nil, invalidError{fmt.Errorf("httpclient: the request to %s can't be made: %w", c.displayURL(u), err)}
 	}
@@ -256,10 +254,7 @@ func (invalidError) TraceSummary() (string, string) { return "invalid", "the HTT
 // connectionError returns the error of an attempt that got no response.
 func connectionError(ctx, attemptCtx context.Context, target string, err error) error {
 	// The standard error repeats the URL with its query string.
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		err = urlErr.Err
-	}
+	err = withoutURL(err)
 	if errors.Is(err, ErrNotFaked) {
 		return err
 	}

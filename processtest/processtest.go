@@ -44,7 +44,8 @@ type Fake struct {
 	mu       sync.Mutex
 	patterns []pattern
 	prevent  bool
-	ran      []*process.Command
+
+	ran fake.List[*process.Command]
 }
 
 type pattern struct {
@@ -115,14 +116,12 @@ func (f *Fake) Run(cmd *process.Command) (*process.Result, error) {
 		answer = Result{}
 	}
 
-	// The answer may call back into the fake, so it runs without the lock...
+	// The answer may call back into the fake, so it runs without the lock.
 	res, err := answer.answer(cmd)
 	if errors.Is(err, process.ErrNotFaked) {
 		return nil, err
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ran = append(f.ran, cmd)
+	f.ran.Add(cmd)
 
 	return res, err
 }
@@ -130,10 +129,7 @@ func (f *Fake) Run(cmd *process.Command) (*process.Result, error) {
 // Ran returns a copy of every recorded command, in the order they ran.
 // Commands rejected with [process.ErrNotFaked] are not included.
 func (f *Fake) Ran() []*process.Command {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	return slices.Clone(f.ran)
+	return f.ran.All()
 }
 
 // AssertRan fails the test unless a command with the exact formatted command

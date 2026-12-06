@@ -248,26 +248,16 @@ func (l *local) directoryExists(_ context.Context, name string) (bool, error) {
 	return info.IsDir(), nil
 }
 
-func (l *local) deleteDirectory(_ context.Context, name string) error {
-	root, err := l.dir(false)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+func (l *local) deleteDirectory(ctx context.Context, name string) error {
+	exists, err := l.directoryExists(ctx, name)
+	if !exists || err != nil {
+		return err
 	}
+	root, err := l.dir(false)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-
-	info, err := root.Stat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return nil
-	}
 
 	return root.RemoveAll(name)
 }

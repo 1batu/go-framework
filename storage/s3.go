@@ -47,7 +47,6 @@ type s3 struct {
 	// public URLs.
 	private     bool
 	credentials aws.Provider
-	client      *http.Client
 }
 
 // newS3 returns the disk that cfg describes. A disk without a bucket, such
@@ -84,7 +83,6 @@ func newS3(cfg config.S3Disk) (driver, error) {
 		region:      aws.Region(cfg.Region, cfg.Endpoint),
 		public:      strings.TrimRight(cfg.URL, "/"),
 		credentials: aws.CredentialsFor(cfg.Credentials),
-		client:      s3Client,
 	}, nil
 }
 
@@ -181,7 +179,7 @@ func (s *s3) do(ctx context.Context, method, key string, query url.Values, heade
 		return nil, fmt.Errorf("storage: S3: %w", err)
 	}
 
-	res, err := s.client.Do(req)
+	res, err := s3Client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("storage: S3: %w", err)
 	}

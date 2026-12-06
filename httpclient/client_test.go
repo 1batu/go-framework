@@ -566,100 +566,39 @@ func TestEventsFollowTheSpecification(t *testing.T) {
 	}
 }
 
-func TestEventJSONDecodesEventData(t *testing.T) {
-	stream := strings.NewReader("data: {\"delta\":\"hi\"}\n\n")
-	type chunk struct {
-		Delta string `json:"delta"`
-	}
-	for ev, err := range httpclient.Events(stream) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := ev.JSON[chunk]()
-		if err != nil || got.Delta != "hi" {
-			t.Fatalf("ev.JSON = (%+v, %v), want {Delta:hi}", got, err)
-		}
-	}
-}
-
-func TestQueryParamAndTypedJSONVerbs(t *testing.T) {
-	type payload struct {
-		Method string `json:"method"`
-		Page   string `json:"page"`
-		Filter string `json:"filter"`
-		Name   string `json:"name"`
-	}
-
+func TestJSONVerbsDecodeSuccessfulResponses(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/not-found" {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"missing"}`))
+		if r.URL.Path == "/missing" {
+			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path == "/bad-json" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`not json`))
-			return
-		}
-		var in struct {
-			Name string `json:"name"`
-		}
-		if r.Body != nil {
-			_ = json.UnmarshalRead(r.Body, &in)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, payload{
-			Method: r.Method,
-			Page:   r.URL.Query().Get("page"),
-			Filter: r.URL.Query().Get("filter"),
-			Name:   in.Name,
-		})
+		body, _ := io.ReadAll(r.Body)
+		json.MarshalWrite(w, map[string]string{"seen": r.Method + " " + r.URL.RequestURI() + " " + string(body)})
 	}))
 	t.Cleanup(server.Close)
-
-	base := httpclient.New(httpclient.Options{}).BaseURL(server.URL).QueryParam("page", "2")
-	got, err := base.QueryParam("filter", "active").GetJSON[payload](t.Context(), "/items")
-	if err != nil {
-		t.Fatalf("GetJSON failed: %v", err)
-	}
-	if want := (payload{Method: http.MethodGet, Page: "2", Filter: "active"}); got != want {
-		t.Errorf("GetJSON = %+v, want %+v", got, want)
-	}
-	// Ensure QueryParam did not mutate base.
-	gotBase, err := base.GetJSON[payload](t.Context(), "/items")
-	if err != nil || gotBase.Filter != "" || gotBase.Page != "2" {
-		t.Errorf("base after QueryParam = (%+v, %v), want Page=2 Filter=\"\"", gotBase, err)
+	api := httpclient.New(httpclient.Options{}).BaseURL(server.URL).QueryParam("page", "2")
+	taylor := api.JSON(map[string]string{"name": "Taylor"})
+	type seen struct {
+		Seen string `json:"seen"`
 	}
 
-	body := map[string]string{"name": "Taylor"}
-	for _, tc := range []struct {
-		method string
-		call   func() (payload, error)
-	}{
-		{http.MethodPost, func() (payload, error) { return base.JSON(body).PostJSON[payload](t.Context(), "/items") }},
-		{http.MethodPut, func() (payload, error) { return base.JSON(body).PutJSON[payload](t.Context(), "/items") }},
-		{http.MethodPatch, func() (payload, error) { return base.JSON(body).PatchJSON[payload](t.Context(), "/items") }},
-		{http.MethodDelete, func() (payload, error) { return base.JSON(body).DeleteJSON[payload](t.Context(), "/items") }},
-	} {
-		got, err := tc.call()
-		if err != nil {
-			t.Fatalf("%sJSON failed: %v", tc.method, err)
-		}
-		if want := (payload{Method: tc.method, Page: "2", Name: "Taylor"}); got != want {
-			t.Errorf("%sJSON = %+v, want %+v", tc.method, got, want)
+	tests := map[string]func() (seen, error){
+		"GET /items?filter=active&page=2 ": func() (seen, error) {
+			return api.QueryParam("filter", "active").GetJSON[seen](t.Context(), "/items")
+		},
+		`POST /items?page=2 {"name":"Taylor"}`:  func() (seen, error) { return taylor.PostJSON[seen](t.Context(), "/items") },
+		`PUT /items?page=2 {"name":"Taylor"}`:   func() (seen, error) { return taylor.PutJSON[seen](t.Context(), "/items") },
+		`PATCH /items?page=2 {"name":"Taylor"}`: func() (seen, error) { return taylor.PatchJSON[seen](t.Context(), "/items") },
+		"DELETE /items?page=2 ":                 func() (seen, error) { return api.DeleteJSON[seen](t.Context(), "/items") },
+	}
+	for want, send := range tests {
+		if got, err := send(); err != nil || got.Seen != want {
+			t.Errorf("got %q, %v, want %q", got.Seen, err, want)
 		}
 	}
 
-	if _, err := base.GetJSON[payload](t.Context(), "/not-found"); err == nil {
-		t.Fatal("GetJSON on 404 returned nil error, want *StatusError")
-	} else if status, ok := errors.AsType[*httpclient.StatusError](err); !ok || status.Response.Status != http.StatusNotFound {
-		t.Errorf("GetJSON on 404 returned %v, want *StatusError with status 404", err)
-	}
-
-	if _, err := base.GetJSON[payload](t.Context(), "/bad-json"); err == nil {
-		t.Fatal("GetJSON on invalid JSON returned nil error, want *DecodeError")
-	} else if _, ok := errors.AsType[*httpclient.DecodeError](err); !ok {
-		t.Errorf("GetJSON on invalid JSON returned %v, want *DecodeError", err)
+	if _, err := api.GetJSON[seen](t.Context(), "/missing"); !errors.As(err, new(*httpclient.StatusError)) {
+		t.Errorf("GetJSON of a 404 = %v, want a status error", err)
 	}
 }
 

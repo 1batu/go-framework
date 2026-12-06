@@ -28,9 +28,7 @@ func (c *Client) resolve(rawURL string) (*url.URL, error) {
 	switch {
 	case err != nil:
 		if c.redactURL {
-			if urlErr, ok := errors.AsType[*url.Error](err); ok {
-				err = urlErr.Err
-			}
+			err = withoutURL(err)
 		}
 		return nil, fmt.Errorf("httpclient: the URL %s isn't valid: %w", c.redactRawURL(expanded), err)
 	case u.Scheme == "" && c.baseURL == "":
@@ -133,6 +131,16 @@ func redact(rawURL string) string {
 	}
 
 	return rawURL
+}
+
+// withoutURL returns the error that a [*url.Error] wraps, without the URL
+// it repeats.
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return urlErr.Err
+	}
+
+	return err
 }
 
 // originURL returns u with only its scheme and host, omitting credentials,
