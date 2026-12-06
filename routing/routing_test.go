@@ -235,25 +235,6 @@ func TestWithoutSkipsAStandardMiddlewareByItsFunction(t *testing.T) {
 	client.Get("/sniffable").AssertHeader("X-Powered-By", "Laravel").AssertHeaderMissing("X-Content-Type-Options")
 }
 
-func TestRoutesListTheMiddlewareTheyRun(t *testing.T) {
-	router := routing.New()
-	admin := router.Middleware(audit{}, web.WrapMiddleware(poweredBy))
-	admin.Get("/admin", say("admin")).Middleware(tag("route")).Without(audit{})
-	router.Get("/open", say("open"))
-
-	var got [][]string
-	for _, route := range router.Routes() {
-		got = append(got, route.Middleware)
-	}
-	want := [][]string{
-		{"go.laravel.com/routing_test.poweredBy", "go.laravel.com/routing_test.tag.func1"},
-		nil,
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("middleware (-want +got):\n%s", diff)
-	}
-}
-
 func TestDomainsRouteByHost(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Domain("{account}.example.com").Group(func(route *routing.Router) {
@@ -394,7 +375,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 	router.Inertia("/pricing", "Pricing")
 	router.Fallback(say("fallback"))
 	router.Prefix("/api").Fallback(showUser)
-	audited := router.Middleware(&audit{}, web.MiddlewareFunc(pass))
+	audited := router.Middleware(&audit{}, web.WrapMiddleware(poweredBy), web.MiddlewareFunc(pass))
 	audited.Get("/audited", showUser).Middleware(tag("route")).Without(web.MiddlewareFunc(pass))
 
 	got := router.Routes()
@@ -409,7 +390,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 			URI:        "/audited",
 			Methods:    []string{"GET", "HEAD"},
 			Handler:    "go.laravel.com/routing_test.showUser",
-			Middleware: []string{"go.laravel.com/routing_test.audit", "go.laravel.com/routing_test.tag.func1"},
+			Middleware: []string{"go.laravel.com/routing_test.audit", "go.laravel.com/routing_test.poweredBy", "go.laravel.com/routing_test.tag.func1"},
 		},
 		{URI: "/{fallback...}", Methods: []string{"GET", "HEAD"}, Handler: "go.laravel.com/routing_test.say.func1"},
 		{URI: "/api/{fallback...}", Methods: []string{"GET", "HEAD"}, Handler: "go.laravel.com/routing_test.showUser"},
@@ -676,6 +657,7 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 	router.Get("/files/{path...}/raw", say("f"))
 	router.Get("/users/post-{id}", say("g"))
 	router.Get("/a/{id}/b/{id}", say("h"))
+	router.Get("/files/{path:name...}", say("n"))
 	router.Get("/account", say("i")).Name("users.show")
 	router.Domain("{account}.example.com").Get("/{account}", say("j"))
 	router.Domain("https://example.com").Get("/", say("k"))
@@ -693,7 +675,7 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"routing: 14 of the routes can't be registered",
+		"routing: 15 of the routes can't be registered",
 		`routing_test.go`,
 		`GET /users/{id}: pattern "GET /users/{id}" conflicts with pattern "GET /users/{user}"`,
 		`GET /teams/all/{view}: pattern "GET /teams/all/{view}" conflicts with pattern "GET /teams/{team}/new"`,
@@ -701,6 +683,7 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 		`"{path...}" matches the rest of the path, so it must come last`,
 		`"post-{id}" mixes text and a parameter`,
 		`the parameter "id" appears twice`,
+		`"{path:name...}" isn't a parameter: write {name}, {name?}, {name...}, or {name:field}`,
 		`GET /account: the name "users.show" already belongs to GET /users/{user}`,
 		`the parameter "account" is in both the domain and the path`,
 		`the domain "https://example.com" must be host labels or {parameters}`,
@@ -835,14 +818,5 @@ func TestAParameterMayNameTheFieldItFindsItsModelBy(t *testing.T) {
 	}
 	if want := "http://example.com/posts/hello-world/comments/7?sort=new"; link != want {
 		t.Errorf("Route = %q, want %q", link, want)
-	}
-}
-
-func TestAFieldOnAWildcardIsAnError(t *testing.T) {
-	router := routing.New()
-	router.Get("/files/{path:name...}", say("file"))
-
-	if _, err := router.Handler(); err == nil || !strings.Contains(err.Error(), "{name:field}") {
-		t.Errorf("Handler() = %v, want the parameter syntax explained", err)
 	}
 }
