@@ -35,9 +35,9 @@ func list(values []int) string {
 // month. When both day-of-month and day-of-week are restricted, the task runs
 // on any day matching either field.
 func (t *Task) Cron(expression string) *Task {
-	fields := strings.Fields(expression)
-	if len(fields) != 5 {
-		return t.fail("the cron expression %q needs five fields, such as */5 8-17 * * MON-FRI", expression)
+	fields, err := splitFields(expression)
+	if err != nil {
+		return t.fail("%v", err)
 	}
 	copy(t.fields[:], fields)
 

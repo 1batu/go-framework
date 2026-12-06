@@ -74,6 +74,20 @@ func (s *DatabaseStore) holding(id RunID, lease Lease) *db.Query {
 	return s.run(id).Where("status", "=", string(Running)).Where("lease_token", "=", string(lease))
 }
 
+// updateHolding updates the run while lease holds it, and returns
+// [ErrLeaseLost] when it no longer does.
+func (s *DatabaseStore) updateHolding(ctx context.Context, id RunID, lease Lease, values db.Values) error {
+	updated, err := s.holding(id, lease).Update(ctx, values)
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return ErrLeaseLost
+	}
+
+	return nil
+}
+
 func (s *DatabaseStore) checkLease(ctx context.Context, id RunID, lease Lease) error {
 	held, err := s.holding(id, lease).Exists(ctx)
 	if err != nil {
@@ -551,34 +565,18 @@ func (s *DatabaseStore) SetAttributes(ctx context.Context, id RunID, lease Lease
 
 // Renew implements [Store.Renew].
 func (s *DatabaseStore) Renew(ctx context.Context, id RunID, lease Lease, duration time.Duration) error {
-	renewed, err := s.holding(id, lease).Update(ctx, db.Values{"leased_until": time.Now().Add(duration)})
-	if err != nil {
-		return err
-	}
-	if renewed == 0 {
-		return ErrLeaseLost
-	}
-
-	return nil
+	return s.updateHolding(ctx, id, lease, db.Values{"leased_until": time.Now().Add(duration)})
 }
 
 // Release implements [Store.Release].
 func (s *DatabaseStore) Release(ctx context.Context, id RunID, lease Lease, outcome Outcome, now time.Time) error {
 	if outcome.Status != Completed && outcome.Status != Failed {
-		released, err := s.holding(id, lease).Update(ctx, db.Values{
+		return s.updateHolding(ctx, id, lease, db.Values{
 			"status":       string(Waiting),
 			"wake_at":      timeOrNull(outcome.WakeAt),
 			"leased_until": nil,
 			"lease_token":  nil,
 		})
-		if err != nil {
-			return err
-		}
-		if released == 0 {
-			return ErrLeaseLost
-		}
-
-		return nil
 	}
 
 	record, found, err := s.Find(ctx, id)
