@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -67,15 +66,7 @@ func TestEnginesAnswerSearchesForReal(t *testing.T) {
 			_, _ = rand.Read(random)
 			prefix := "omega_go_test_" + hex.EncodeToString(random) + "_"
 
-			file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-			conn, err := db.Open(db.Config{URL: file}, drivers...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = conn.Close() })
-			createTables(t, conn)
-			cfg := laraveltest.Config()
-			cfg.Database.URL = file
+			cfg := sqliteConfig(t, createTables)
 			cfg.Search.Engine, cfg.Search.Prefix = engine.name, prefix
 			engine.configure(cfg)
 			client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{post{}}})
@@ -260,15 +251,7 @@ func TestEnginesEmbedNativelyForReal(t *testing.T) {
 			_, _ = rand.Read(random)
 			prefix := "omega_go_test_" + hex.EncodeToString(random) + "_"
 
-			file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-			conn, err := db.Open(db.Config{URL: file}, drivers...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = conn.Close() })
-			createTables(t, conn)
-			cfg := laraveltest.Config()
-			cfg.Database.URL = file
+			cfg := sqliteConfig(t, createTables)
 			cfg.Search.Engine, cfg.Search.Prefix = engine.name, prefix
 			engine.configure(cfg)
 			cfg.Search.Meilisearch.Embedder = config.HuggingFaceEmbedder{Model: "BAAI/bge-small-en-v1.5"}

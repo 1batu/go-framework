@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -121,15 +120,7 @@ func TestFiltersKeepTheTasksThatPassEveryOne(t *testing.T) {
 }
 
 func TestFiltersExplainMistakes(t *testing.T) {
-	file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-	conn, err := db.Open(db.Config{URL: file}, drivers...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	createTasks(t, conn)
-	cfg := laraveltest.Config()
-	cfg.Database.URL = file
+	cfg := sqliteConfig(t, createTasks)
 	ctx := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{task{}}}).Context()
 	tasks := search.Query[task]("task")
 
@@ -157,16 +148,7 @@ func TestEnginesFilterForReal(t *testing.T) {
 			random := make([]byte, 4)
 			_, _ = rand.Read(random)
 			prefix := "omega_go_test_" + hex.EncodeToString(random) + "_"
-			file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-			conn, err := db.Open(db.Config{URL: file}, drivers...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = conn.Close() })
-			createTables(t, conn)
-			createTasks(t, conn)
-			cfg := laraveltest.Config()
-			cfg.Database.URL = file
+			cfg := sqliteConfig(t, createTables, createTasks)
 			cfg.Search.Engine, cfg.Search.Prefix = engine.name, prefix
 			engine.configure(cfg)
 			client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{task{}}})
