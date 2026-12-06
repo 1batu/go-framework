@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 
@@ -121,43 +122,38 @@ func SetProviderMessageID(ctx context.Context, attrKey, id string) {
 	}
 }
 
-// Method returns the method for a span's name and attributes: one of the
-// standard methods, or _OTHER, so a client's made-up methods don't each
-// name spans of their own.
-func Method(method string) string {
-	switch method {
-	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
-		return method
-	}
-
-	return "_OTHER"
-}
-
 // SpanMethod returns the method that names a span: one of the standard
 // methods, or HTTP for any other, as the HTTP conventions name it.
 func SpanMethod(method string) string {
-	if method = Method(method); method == "_OTHER" {
+	if method = standardMethod(method); method == "_OTHER" {
 		return "HTTP"
 	}
 
 	return method
 }
 
-// MethodAttributes returns the normalized HTTP method and its semantic
-// convention attributes, including http.request.method_original when the
-// method is non-standard.
+// MethodAttributes returns the method for a span's attributes, and the
+// attributes that name it: http.request.method, and
+// http.request.method_original for a method that isn't standard.
 func MethodAttributes(raw string) (string, []attribute.KeyValue) {
-	normalized := Method(raw)
-	if normalized == "_OTHER" && raw != "" {
-		return normalized, []attribute.KeyValue{
-			attribute.String("http.request.method", normalized),
-			attribute.String("http.request.method_original", raw),
-		}
+	method := standardMethod(raw)
+	attrs := []attribute.KeyValue{attribute.String("http.request.method", method)}
+	if method == "_OTHER" && raw != "" {
+		attrs = append(attrs, attribute.String("http.request.method_original", raw))
 	}
 
-	return normalized, []attribute.KeyValue{
-		attribute.String("http.request.method", normalized),
+	return method, attrs
+}
+
+// standardMethod returns method when it's one of the standard methods, or
+// _OTHER, so a client's made-up methods don't each name spans of their own.
+func standardMethod(method string) string {
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
+		return method
 	}
+
+	return "_OTHER"
 }
 
 // Provider returns the name of the package that defines v's type, such as
@@ -177,9 +173,34 @@ func Provider(v any) string {
 
 type logEventKey struct{}
 
-// AddLogEvent records record (along with any pre-attached attributes and active
-// group prefix) as an event on ctx's active span, and returns a context marking
-// that this record has been recorded so nested handlers do not duplicate it.
+// LogEvents records log lines as events on ctx's active span. It holds what a
+// log handler's WithAttrs and WithGroup calls added: the attributes, and the
+// group that later attributes go in. The zero LogEvents has neither.
+type LogEvents struct {
+	group string
+	attrs []attribute.KeyValue
+}
+
+// WithAttrs returns e with attrs added in its group.
+func (e LogEvents) WithAttrs(attrs []slog.Attr) LogEvents {
+	e.attrs = slices.Clip(e.attrs)
+	for _, attr := range attrs {
+		e.attrs = appendEventAttr(e.attrs, e.group, attr)
+	}
+
+	return e
+}
+
+// WithGroup returns e with later attributes in the group name.
+func (e LogEvents) WithGroup(name string) LogEvents {
+	e.group = joinGroup(e.group, name)
+
+	return e
+}
+
+// Add records record, with e's attributes, as an event on ctx's active span,
+// and returns a context marking that this record has been recorded so nested
+// handlers do not duplicate it.
 //
 // The app's own log lines are events as they are, since the app wrote them.
 // The framework's lines export only the fields that [frameworkFields]
@@ -187,7 +208,7 @@ type logEventKey struct{}
 // sanitized as a span's is, and a line logged with [LocalOnly] isn't an
 // event. A third-party library's lines aren't events, since the framework
 // can't vouch for what they quote.
-func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []attribute.KeyValue) context.Context {
+func (e LogEvents) Add(ctx context.Context, record slog.Record) context.Context {
 	if ctx.Value(logEventKey{}) != nil {
 		return ctx
 	}
@@ -205,9 +226,9 @@ func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []at
 		_, description := Summary(err)
 		message = strings.ReplaceAll(message, err.Error(), description)
 	}
-	attrs := make([]attribute.KeyValue, 0, 1+len(pre)+record.NumAttrs())
+	attrs := make([]attribute.KeyValue, 0, 1+len(e.attrs)+record.NumAttrs())
 	attrs = append(attrs, attribute.String("level", record.Level.String()))
-	attrs = append(attrs, pre...)
+	attrs = append(attrs, e.attrs...)
 	record.Attrs(func(attr slog.Attr) bool {
 		if framework {
 			var ok bool
@@ -215,7 +236,7 @@ func AddLogEvent(ctx context.Context, record slog.Record, group string, pre []at
 				return true
 			}
 		}
-		attrs = appendEventAttr(attrs, group, attr)
+		attrs = appendEventAttr(attrs, e.group, attr)
 		return true
 	})
 	span.AddEvent(message, trace.WithTimestamp(record.Time), trace.WithAttributes(attrs...))
@@ -319,19 +340,8 @@ func Package(fn string) string {
 	return symbol.Unescape(fn)
 }
 
-// EventAttrs converts attrs to span event attributes under prefix, flattening
-// groups using dot-separated keys.
-func EventAttrs(prefix string, attrs ...slog.Attr) []attribute.KeyValue {
-	out := make([]attribute.KeyValue, 0, len(attrs))
-	for _, attr := range attrs {
-		out = appendEventAttr(out, prefix, attr)
-	}
-
-	return out
-}
-
-// JoinGroup appends name to an existing dot-separated group prefix.
-func JoinGroup(prefix, name string) string {
+// joinGroup appends name to a dot-separated group prefix.
+func joinGroup(prefix, name string) string {
 	if prefix == "" {
 		return name
 	}
@@ -348,7 +358,7 @@ func appendEventAttr(attrs []attribute.KeyValue, prefix string, attr slog.Attr) 
 		return attrs
 	}
 	if attr.Value.Kind() == slog.KindGroup {
-		next := JoinGroup(prefix, attr.Key)
+		next := joinGroup(prefix, attr.Key)
 		for _, member := range attr.Value.Group() {
 			attrs = appendEventAttr(attrs, next, member)
 		}

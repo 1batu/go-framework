@@ -314,11 +314,11 @@ func running(name string) func(*testing.T, *laraveltest.Client) {
 	return func(_ *testing.T, client *laraveltest.Client) { client.Command(name) }
 }
 
-// onDatabase points the application at the database the environment
-// variable names.
-func onDatabase(variable string, handler func(r *web.Request) *web.Response) func(*testing.T, *laravel.Options) {
+// onDatabase points the application at url, after expanding the environment
+// variables in it, such as $LARAVEL_TEST_POSTGRES_URL.
+func onDatabase(url string, handler func(r *web.Request) *web.Response) func(*testing.T, *laravel.Options) {
 	return func(t *testing.T, options *laravel.Options) {
-		options.Config.Database.URL = os.Getenv(variable)
+		options.Config.Database.URL = os.ExpandEnv(url)
 		options.Drivers = databaseDrivers
 		onRoute("/query", handler)(t, options)
 	}
@@ -435,7 +435,7 @@ var conformance = []conformanceRow{
 	},
 	{
 		name:  "a failed query on SQLite",
-		setup: func(t *testing.T, options *laravel.Options) { onDatabaseURL(t, options, "sqlite::memory:") },
+		setup: onDatabase("sqlite::memory:", failingQuery),
 		run:   getting("/query"),
 		span:  "SELECT apptest_missing", kind: trace.SpanKindClient,
 		attrs:  map[string]string{"db.system.name": "sqlite", "db.operation.name": "SELECT"},
@@ -444,7 +444,7 @@ var conformance = []conformanceRow{
 	{
 		name:  "a failed query on PostgreSQL",
 		needs: "LARAVEL_TEST_POSTGRES_URL",
-		setup: onDatabase("LARAVEL_TEST_POSTGRES_URL", failingQuery),
+		setup: onDatabase("$LARAVEL_TEST_POSTGRES_URL", failingQuery),
 		run:   getting("/query"),
 		span:  "SELECT apptest_missing", kind: trace.SpanKindClient,
 		attrs:  map[string]string{"db.system.name": "postgresql", "db.response.status_code": "42P01"},
@@ -453,7 +453,7 @@ var conformance = []conformanceRow{
 	{
 		name:  "a failed query on MySQL",
 		needs: "LARAVEL_TEST_MYSQL_URL",
-		setup: onDatabase("LARAVEL_TEST_MYSQL_URL", failingQuery),
+		setup: onDatabase("$LARAVEL_TEST_MYSQL_URL", failingQuery),
 		run:   getting("/query"),
 		span:  "SELECT apptest_missing", kind: trace.SpanKindClient,
 		attrs:  map[string]string{"db.system.name": "mysql", "db.response.status_code": "1146"},
@@ -462,7 +462,7 @@ var conformance = []conformanceRow{
 	{
 		name:  "a server span for an app error wrapping a failed query",
 		needs: "LARAVEL_TEST_POSTGRES_URL",
-		setup: onDatabase("LARAVEL_TEST_POSTGRES_URL", func(r *web.Request) *web.Response {
+		setup: onDatabase("$LARAVEL_TEST_POSTGRES_URL", func(r *web.Request) *web.Response {
 			_, err := db.Exec(r, "select * from apptest_missing")
 			return web.Fail(fmt.Errorf("charge: %w", err))
 		}),
@@ -758,14 +758,6 @@ func TestLogLinesExportByTheirSource(t *testing.T) {
 	if !maps.EqualFunc(events, want, maps.Equal) {
 		t.Errorf("the span's events are %v, want %v", events, want)
 	}
-}
-
-// onDatabaseURL points the application at url, with the route that runs a
-// failing query.
-func onDatabaseURL(t *testing.T, options *laravel.Options, url string) {
-	options.Config.Database.URL = url
-	options.Drivers = databaseDrivers
-	onRoute("/query", failingQuery)(t, options)
 }
 
 func retried(r *web.Request) *web.Response {

@@ -12,13 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"go.opentelemetry.io/otel/attribute"
 
 	"go.laravel.com/config"
 	"go.laravel.com/internal/cloud"
@@ -50,7 +47,7 @@ func newLogger(cfg *config.Config) (*slog.Logger, io.Closer, error) {
 		case listed[channel.Name]:
 			errs = append(errs, fmt.Errorf("log: the %s channel is listed twice", channel.Name))
 		case channel.Name == "laravel-cloud-socket":
-			// The channel writes JSON whatever the configured format...
+			// The channel writes JSON whatever the configured format.
 			outputs.cloud = newCloudWriter(cfg.Cloud.Socket)
 			jsonHandlers = append(jsonHandlers, channelLevels(cfg, channel, newJSONHandler(outputs.cloud, minLevel(cfg, channel))))
 		case format != "text" && format != "json":
@@ -160,21 +157,20 @@ type spanEvents struct {
 
 	base      slog.Leveler
 	overrides map[string]slog.Level
-	group     string
-	attrs     []attribute.KeyValue
+	events    telemetry.LogEvents
 }
 
 func (h spanEvents) Handle(ctx context.Context, record slog.Record) error {
 	if len(h.overrides) == 0 || record.Level >= packageLevel(record.PC, h.base, h.overrides) {
-		ctx = telemetry.AddLogEvent(ctx, record, h.group, h.attrs)
+		ctx = h.events.Add(ctx, record)
 	}
 
 	return h.Handler.Handle(ctx, record)
 }
 
 func (h spanEvents) WithAttrs(attrs []slog.Attr) slog.Handler {
-	h.attrs = append(slices.Clip(h.attrs), telemetry.EventAttrs(h.group, attrs...)...)
 	h.Handler = h.Handler.WithAttrs(attrs)
+	h.events = h.events.WithAttrs(attrs)
 
 	return h
 }
@@ -184,7 +180,7 @@ func (h spanEvents) WithGroup(name string) slog.Handler {
 		return h
 	}
 	h.Handler = h.Handler.WithGroup(name)
-	h.group = telemetry.JoinGroup(h.group, name)
+	h.events = h.events.WithGroup(name)
 
 	return h
 }
@@ -300,7 +296,7 @@ func (w *cloudWriter) run() {
 }
 
 func (w *cloudWriter) Write(p []byte) (int, error) {
-	// slog.JSONHandler reuses p after Write returns, so copy before queuing...
+	// slog.JSONHandler reuses p after Write returns, so the queue holds a copy.
 	line := bytes.Clone(p)
 
 	w.mu.Lock()
