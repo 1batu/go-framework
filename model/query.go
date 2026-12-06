@@ -554,18 +554,22 @@ func (b *Builder[T]) ToSQL(ctx context.Context) (string, []any, error) {
 func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 	ctx = b.context(ctx)
 	q, inlined, remaining := b.prepareAggregates(ctx, b.query)
-	var models []T
-	var err error
-	if len(inlined) > 0 {
-		models, err = b.getInlined(ctx, q, inlined)
-	} else {
-		models, err = b.get(ctx, q)
-	}
-	if err != nil || len(models) == 0 || (len(remaining.loads) == 0 && len(remaining.aggregates) == 0) {
+	models, err := b.read(ctx, q, inlined)
+	if err != nil || len(models) == 0 || remaining.empty() {
 		return models, err
 	}
 
 	return models, b.schema.load(ctx, elems(reflect.ValueOf(models)), remaining)
+}
+
+// read reads q's rows as models, with the aggregates that prepareAggregates
+// inlined into q.
+func (b *Builder[T]) read(ctx context.Context, q *db.Query, inlined []inlinedAggregate) ([]T, error) {
+	if len(inlined) > 0 {
+		return b.getInlined(ctx, q, inlined)
+	}
+
+	return b.get(ctx, q)
 }
 
 // get reads q's rows as models, without loading relationships. The rows of
@@ -628,38 +632,26 @@ func (b *Builder[T]) one(ctx context.Context, limit int) (T, error) {
 	var m T
 	if limit == 1 && b.schema.join == nil && len(inlined) == 0 {
 		var err error
-		m, err = q.First[T](ctx)
-		if err != nil {
+		if m, err = q.First[T](ctx); err != nil {
 			return m, err
 		}
-		if len(remaining.loads) == 0 && len(remaining.aggregates) == 0 {
-			return m, nil
-		}
-
-		return m, b.schema.load(ctx, []reflect.Value{reflect.ValueOf(&m).Elem()}, remaining)
-	}
-
-	var models []T
-	var err error
-	if len(inlined) > 0 {
-		models, err = b.getInlined(ctx, q.Limit(limit), inlined)
 	} else {
-		models, err = b.get(ctx, q.Limit(limit))
+		models, err := b.read(ctx, q.Limit(limit), inlined)
+		switch {
+		case err != nil:
+			return m, err
+		case len(models) == 0:
+			return m, &db.NotFoundError{Table: b.schema.table}
+		case len(models) > 1:
+			return m, &db.MultipleRowsError{Table: b.schema.table}
+		}
+		m = models[0]
 	}
-	switch {
-	case err != nil:
-		return m, err
-	case len(models) == 0:
-		return m, &db.NotFoundError{Table: b.schema.table}
-	case len(models) > 1:
-		return m, &db.MultipleRowsError{Table: b.schema.table}
-	}
-	m = models[0]
-	if len(remaining.loads) == 0 && len(remaining.aggregates) == 0 {
+	if remaining.empty() {
 		return m, nil
 	}
 
-	return m, b.schema.load(ctx, []reflect.Value{reflect.ValueOf(&m).Elem()}, remaining)
+	return m, b.schema.load(ctx, values(&m), remaining)
 }
 
 // Count returns the number of matching models.

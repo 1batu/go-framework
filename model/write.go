@@ -434,11 +434,11 @@ func Delete[T any](ctx context.Context, m *T) error {
 	s := writeSchema[T]("Delete")
 	remove := func(ctx context.Context) error {
 		deleted, err := db.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
-		if err == nil && deleted == 0 {
-			return &db.NotFoundError{Table: s.table}
-		}
 		if err != nil {
 			return err
+		}
+		if deleted == 0 {
+			return &db.NotFoundError{Table: s.table}
 		}
 
 		return dispatcher(ctx).Dispatch(ctx, Deleted[T]{Model: *m})
@@ -823,7 +823,7 @@ func (s *schema) insert(ctx context.Context, v reflect.Value, values db.Values) 
 		return err
 	}
 
-	return db.Table(s.table).Select(s.columns...).On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
+	return s.readBack(ctx, conn, v, key)
 }
 
 // insertDefaults inserts a row whose columns all take their database defaults
@@ -841,7 +841,13 @@ func (s *schema) insertDefaults(ctx context.Context, conn *db.DB, v reflect.Valu
 		return err
 	}
 
-	return db.Table(s.table).Select(s.columns...).On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
+	return s.readBack(ctx, conn, v, key)
+}
+
+// readBack scans the stored row whose ID is key into v, reading from the
+// writer so the row is there on a replica-backed connection.
+func (s *schema) readBack(ctx context.Context, conn *db.DB, v reflect.Value, key any) error {
+	return s.baseQuery.On(conn.Writer()).Where(s.key.Column, "=", key).FirstInto(ctx, v.Addr().Interface())
 }
 
 // update sets values on the model's row and scans the returned columns of

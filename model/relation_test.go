@@ -2120,6 +2120,8 @@ type orderedArticlesUser struct {
 
 func (orderedArticlesUser) TableName() string { return "modeltest_users" }
 
+func orderedUserName(u orderedArticlesUser) string { return u.Name }
+
 func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
@@ -2167,11 +2169,7 @@ func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("WhereHasCount = 0 on ordered relation failed: %v", err)
 			}
-			got := make([]string, len(none))
-			for i, u := range none {
-				got[i] = u.Name
-			}
-			if diff := cmp.Diff([]string{"Nuno"}, got); diff != "" {
+			if diff := cmp.Diff([]string{"Nuno"}, titlesOf(none, orderedUserName)); diff != "" {
 				t.Errorf("WhereHasCount = 0 users differ (-want +got):\n%s", diff)
 			}
 
@@ -2184,11 +2182,7 @@ func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("WhereHasCount >= 1 on ordered relation failed: %v", err)
 			}
-			gotSome := make([]string, len(some))
-			for i, u := range some {
-				gotSome[i] = u.Name
-			}
-			if diff := cmp.Diff([]string{"Abigail", "Taylor"}, gotSome); diff != "" {
+			if diff := cmp.Diff([]string{"Abigail", "Taylor"}, titlesOf(some, orderedUserName)); diff != "" {
 				t.Errorf("WhereHasCount >= 1 users differ (-want +got):\n%s", diff)
 			}
 		})
@@ -2207,11 +2201,7 @@ func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 					t.Errorf("%s on an ordered relation failed: %v", name, err)
 					continue
 				}
-				got := make([]string, len(users))
-				for i, u := range users {
-					got[i] = u.Name
-				}
-				if diff := cmp.Diff(test.want, got); diff != "" {
+				if diff := cmp.Diff(test.want, titlesOf(users, orderedUserName)); diff != "" {
 					t.Errorf("%s users differ (-want +got):\n%s", name, diff)
 				}
 			}
@@ -2225,11 +2215,7 @@ func TestGroupedRelationQueriesIgnoreOrderBy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OrderByCountDesc failed: %v", err)
 			}
-			got := make([]string, len(users))
-			for i, u := range users {
-				got[i] = u.Name
-			}
-			if diff := cmp.Diff([]string{"Taylor", "Abigail", "Nuno"}, got); diff != "" {
+			if diff := cmp.Diff([]string{"Taylor", "Abigail", "Nuno"}, titlesOf(users, orderedUserName)); diff != "" {
 				t.Errorf("OrderByCountDesc order differs (-want +got):\n%s", diff)
 			}
 		})
@@ -2739,7 +2725,7 @@ func TestRelationshipAggregateQueryShapes(t *testing.T) {
 		b := related(t, conn)
 		mysqlLike := conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB
 
-		// 1. Plain Get/First/Sole/CursorPaginate inline exists, min, and max into 1 query.
+		// Plain Get/First/Sole/CursorPaginate inline exists, min, and max into 1 query.
 		var users []User
 		sqls, err := capture(func() error {
 			var err error
@@ -2802,7 +2788,7 @@ func TestRelationshipAggregateQueryShapes(t *testing.T) {
 			t.Fatalf("CursorPaginate = (%+v, %v), queries=%d (%v)", page, err, len(sqls), sqls)
 		}
 
-		// 2. Distinct and Load* fall back to correlated follow-up queries without grouping primary keys.
+		// Distinct and Load* fall back to correlated follow-up queries without grouping primary keys.
 		sqls, err = capture(func() error {
 			var err error
 			users, err = model.Query[User]().Distinct().WithExists("articles").OrderBy("id").Get(ctx)
@@ -2828,7 +2814,7 @@ func TestRelationshipAggregateQueryShapes(t *testing.T) {
 			}
 		}
 
-		// 3. Self-relations inline without outer-table shadowing, and non-PK local_key groups in Load*.
+		// Self-relations inline without outer-table shadowing, and non-PK local_key groups in Load*.
 		idCol := "integer primary key autoincrement"
 		switch conn.Dialect() {
 		case db.Postgres:
@@ -2916,7 +2902,7 @@ func TestRelationshipAggregateQueryShapes(t *testing.T) {
 			t.Fatalf("AliasParent WithExists = (%+v, %v), want (tenant-a, true)", aliased, err)
 		}
 
-		// 4. BelongsToMany and Through: exists inlines, max stays grouped.
+		// BelongsToMany and Through: exists inlines, max stays grouped.
 		var articles []AggregateArticle
 		sqls, err = capture(func() error {
 			var err error
@@ -2946,7 +2932,7 @@ func TestRelationshipAggregateQueryShapes(t *testing.T) {
 			t.Errorf("unexpected through aggregate values: %+v", aggUsers)
 		}
 
-		// 5. BelongsTo and of_many stay grouped.
+		// BelongsTo and of_many stay grouped.
 		sqls, err = capture(func() error {
 			var err error
 			articles, err = model.Query[AggregateArticle]().WithExists("editor").OrderBy("id").Get(ctx)

@@ -16,6 +16,10 @@ type loading struct {
 	aggregates []aggregateLoad
 }
 
+func (l loading) empty() bool {
+	return len(l.loads) == 0 && len(l.aggregates) == 0
+}
+
 // A load is a relationship to load, by a dotted path such as
 // comments.user, and the clauses for the last relationship's models.
 type load struct {
@@ -286,16 +290,15 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 	nRows := rows.Len()
 	found := make([]reflect.Value, nRows)
 	matches := make(map[string][]reflect.Value, min(nRows, len(models)))
-	parentIdx := related.parentFieldIdx
 	for i := range found {
 		row := rows.Index(i)
 		found[i] = related.fromRow(row)
-		parent := keyString(row.Field(parentIdx).Interface())
+		parent := keyString(row.Field(related.extraField).Interface())
 		matches[parent] = append(matches[parent], found[i])
 	}
 	// The related models get their own relationships before they're copied
 	// into their parents, so each relationship is one query.
-	if len(nested.loads) > 0 || len(nested.aggregates) > 0 {
+	if !nested.empty() {
 		if err := related.load(ctx, found, nested); err != nil {
 			return err
 		}
