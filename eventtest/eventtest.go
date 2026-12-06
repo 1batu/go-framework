@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sync"
 	"testing"
 
 	"go.laravel.com/event"
@@ -35,9 +34,7 @@ type Fake struct {
 	t      testing.TB
 	only   []reflect.Type
 	except []reflect.Type
-
-	mu     sync.Mutex
-	events []any
+	events fake.List[any]
 }
 
 // Option configures which event types a [Fake] records.
@@ -91,10 +88,7 @@ func (f *Fake) Records(event any) bool {
 
 // Record stores a dispatched event in the fake.
 func (f *Fake) Record(event any) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.events = append(f.events, event)
+	f.events.Add(event)
 }
 
 // Dispatched returns all recorded events of type E in the order they were
@@ -102,7 +96,7 @@ func (f *Fake) Record(event any) {
 // event that implements E.
 func (f *Fake) Dispatched[E any]() []E {
 	var dispatched []E
-	for _, event := range f.recorded() {
+	for _, event := range f.events.All() {
 		if e, ok := event.(E); ok {
 			dispatched = append(dispatched, e)
 		}
@@ -156,20 +150,13 @@ func (f *Fake) AssertNotDispatched[E any](match ...func(E) bool) {
 func (f *Fake) AssertNothingDispatched() {
 	f.t.Helper()
 
-	if len(f.recorded()) > 0 {
+	if len(f.events.All()) > 0 {
 		f.t.Errorf("eventtest: expected no events to be dispatched. Dispatched: %s", f.names())
 	}
 }
 
-func (f *Fake) recorded() []any {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	return slices.Clone(f.events)
-}
-
 func (f *Fake) names() string {
-	events := f.recorded()
+	events := f.events.All()
 	if len(events) == 0 {
 		return "nothing"
 	}
