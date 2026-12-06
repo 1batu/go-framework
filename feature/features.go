@@ -554,10 +554,6 @@ type memo struct {
 func (m *memo) get[V any](feature, scope string) (V, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.values == nil {
-		var zero V
-		return zero, false
-	}
 	value, ok := m.values[Pair{feature, scope}]
 	typed, _ := value.(V)
 

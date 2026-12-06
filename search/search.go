@@ -118,7 +118,6 @@ type Searcher struct {
 // methods it defines.
 type index struct {
 	Index
-	// table is the model's table.
 	table string
 	// indexed adds the model's SearchIndexed clauses to a query of its
 	// rows, or is nil.
@@ -127,8 +126,7 @@ type index struct {
 	needsReindex bool
 	// doc is the type that the model's SearchDocument method returns, or
 	// nil when the model has none and documents hold its own fields.
-	doc reflect.Type
-	// columns holds the model's columns.
+	doc     reflect.Type
 	columns map[string]bool
 	// embeddingInput reports whether the model defines
 	// SearchEmbeddingInput.
@@ -362,11 +360,11 @@ func (s *Searcher) Import(ctx context.Context, model string, fresh bool) (Result
 		return Result{}, err
 	}
 	imported := Result{Model: ix.name(), Index: ix.Name, Queued: s.cfg.Queue, Engine: s.indexless()}
-	switch {
-	case !s.syncs(ix):
+	if !s.syncs(ix) {
 		imported.Skipped = true
 		return imported, nil
-	case fresh && s.engine != nil:
+	}
+	if fresh && s.engine != nil {
 		if err := s.engine.Flush(ctx, &ix.Index); err != nil {
 			return imported, err
 		}

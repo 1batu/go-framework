@@ -117,6 +117,25 @@ func eachDatabase(t *testing.T, test func(t *testing.T, cfg *config.Config, conn
 	}
 }
 
+// sqliteConfig returns a configuration for an application on a new SQLite
+// database, whose tables each of create makes.
+func sqliteConfig(t *testing.T, create ...func(t *testing.T, conn *db.DB)) *config.Config {
+	t.Helper()
+	file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
+	conn, err := db.Open(db.Config{URL: file}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	for _, create := range create {
+		create(t, conn)
+	}
+	cfg := laraveltest.Config()
+	cfg.Database.URL = file
+
+	return cfg
+}
+
 func createTables(t *testing.T, conn *db.DB) {
 	t.Helper()
 	ctx, schema := t.Context(), conn.Schema()
@@ -1006,15 +1025,7 @@ func TestQueuedSyncsCollapseAndReadTheLatestRow(t *testing.T) {
 }
 
 func TestASyncJobWaitsForTheRowsLock(t *testing.T) {
-	databaseURL := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-	conn, err := db.Open(db.Config{URL: databaseURL}, drivers...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	createTables(t, conn)
-	cfg := laraveltest.Config()
-	cfg.Database.URL = databaseURL
+	cfg := sqliteConfig(t, createTables)
 	client := newClient(t, cfg)
 	newMemory(t, client)
 	ctx := client.Context()

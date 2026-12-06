@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -35,15 +34,7 @@ import (
 // each request with route.
 func engineClient(t *testing.T, configure func(cfg *config.Config), route func(req *httpclienttest.Request) httpclienttest.Answer) (*laraveltest.Client, *httpclienttest.Fake) {
 	t.Helper()
-	file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-	conn, err := db.Open(db.Config{URL: file}, drivers...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	createTables(t, conn)
-	cfg := laraveltest.Config()
-	cfg.Database.URL = file
+	cfg := sqliteConfig(t, createTables)
 	configure(cfg)
 	client := newClient(t, cfg)
 
@@ -715,14 +706,8 @@ func TestSearchEngineIsChosenByName(t *testing.T) {
 	}
 
 	engine := &recorder{}
-	file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-	conn, err := db.Open(db.Config{URL: file}, drivers...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	createTables(t, conn)
-	cfg.Database.URL = file
+	cfg = sqliteConfig(t, createTables)
+	cfg.Search.Engine = "algolia"
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{post{}}, SearchEngines: map[string]search.Engine{"algolia": engine}})
 	seed(t, client.Context())
 	if n := engine.documents.Load(); n != 4 {
@@ -734,15 +719,8 @@ func TestSearchEngineIsChosenByName(t *testing.T) {
 }
 
 func TestAFailedSyncIsReportedAndTheWriteSucceeds(t *testing.T) {
-	file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-	conn, err := db.Open(db.Config{URL: file}, drivers...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	createTables(t, conn)
-	cfg := laraveltest.Config()
-	cfg.Database.URL, cfg.Search.Engine = file, "down"
+	cfg := sqliteConfig(t, createTables)
+	cfg.Search.Engine = "down"
 	var reported []string
 	errs := web.Errors{Report: func(_ context.Context, err error) { reported = append(reported, err.Error()) }}
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Errors: errs, Searchable: []any{post{}}, SearchEngines: map[string]search.Engine{"down": down{}}})
@@ -850,15 +828,7 @@ func (a article) SearchDocument(ctx context.Context) (articleDocument, error) {
 }
 
 func TestDocumentStructsHoldTheFieldsTheyTag(t *testing.T) {
-	file := "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
-	conn, err := db.Open(db.Config{URL: file}, drivers...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	createTables(t, conn)
-	cfg := laraveltest.Config()
-	cfg.Database.URL = file
+	cfg := sqliteConfig(t, createTables)
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: drivers, Searchable: []any{article{}}})
 	ctx := client.Context()
 	taylor := author{Name: "Taylor"}

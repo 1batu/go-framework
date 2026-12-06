@@ -24,10 +24,10 @@
 // the search's weights. Turbopuffer has no similarity threshold, so a search
 // with MinSimilarity returns an error. Every row of a namespace with a
 // vector attribute needs a vector, so a row without text to embed gets a
-// zero vector, which semantic searches rank last. For a model
-// that Laravel doesn't embed, TURBOPUFFER_EMBEDDING_MODEL names a model that
-// Turbopuffer embeds the text fields and the terms with, in an attribute
-// called embedding_input.
+// zero vector, which semantic searches rank last. For a model that Laravel
+// doesn't embed, TURBOPUFFER_EMBEDDING_MODEL names a model that Turbopuffer
+// embeds the text fields and the terms with, in an attribute called
+// embedding_input.
 //
 // Options merge into each query, and into each query of a hybrid search,
 // replacing Laravel's parameters of the same name.

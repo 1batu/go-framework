@@ -9,17 +9,6 @@ import (
 	"go.laravel.com/console"
 )
 
-func searchCommandError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if trimmed, ok := strings.CutPrefix(err.Error(), "search: "); ok {
-		return errors.New(trimmed)
-	}
-
-	return err
-}
-
 type searchImportCommand struct {
 	app   *App
 	fresh bool
@@ -87,18 +76,6 @@ func (cmd *searchFlushCommand) Run(ctx context.Context, c *console.Console) erro
 	return nil
 }
 
-// nothingToDo is what search:import, search:flush, search:index, and
-// search:delete-index print on an engine that keeps no indexes.
-const nothingToDo = "The `%s` engine keeps no indexes, so there's nothing to do."
-
-func rows(n int) string {
-	if n == 1 {
-		return "row"
-	}
-
-	return "rows"
-}
-
 type searchIndexCommand struct{ app *App }
 
 func (*searchIndexCommand) Name() string { return "search:index" }
@@ -149,4 +126,27 @@ func (cmd *searchDeleteIndexCommand) Run(ctx context.Context, c *console.Console
 	}
 
 	return nil
+}
+
+// nothingToDo is what search:import, search:flush, search:index, and
+// search:delete-index print on an engine that keeps no indexes.
+const nothingToDo = "The `%s` engine keeps no indexes, so there's nothing to do."
+
+func rows(n int) string {
+	if n == 1 {
+		return "row"
+	}
+
+	return "rows"
+}
+
+func searchCommandError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if trimmed, ok := strings.CutPrefix(err.Error(), "search: "); ok {
+		return errors.New(trimmed)
+	}
+
+	return err
 }
