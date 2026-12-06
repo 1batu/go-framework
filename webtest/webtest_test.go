@@ -53,9 +53,6 @@ func redirectTo(location string) http.Handler {
 func TestAssertRedirectMatchesThePathOnAnyHost(t *testing.T) {
 	webtest.New(t, redirectTo("http://example.com/dashboard?tab=posts")).Get("/old").AssertRedirect("/dashboard?tab=posts")
 	webtest.New(t, redirectTo("http://example.com/dashboard")).Get("/old").AssertRedirect("http://example.com/dashboard")
-}
-
-func TestAssertRedirectMatchesTheHomePage(t *testing.T) {
 	webtest.New(t, redirectTo("http://example.com")).Get("/old").AssertRedirect("/")
 	webtest.New(t, redirectTo("http://example.com?page=2")).Get("/old").AssertRedirect("/?page=2")
 }
