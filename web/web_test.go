@@ -1778,7 +1778,8 @@ func TestAJSONStreamThatFailsIsReportedAndCutShort(t *testing.T) {
 }
 
 func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
-	c := client(t, func(r *web.Request) *web.Response {
+	var reported []string
+	k, _ := kernel(func(r *web.Request) *web.Response {
 		switch r.URL.Path {
 		case "/json":
 			return web.StreamJSON(func(yield func(map[string]int, error) bool) {
@@ -1793,7 +1794,8 @@ func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 		case "/events":
 			return web.Events(func(yield func(web.Event) bool) {
 				_ = yield(web.Event{Data: "one\ntwo"}) &&
-					yield(web.Event{Name: "bad\nname", Data: "skipped"}) &&
+					yield(web.Event{Name: "bad\nname", ID: "bad\nid", Data: "skipped"}) &&
+					yield(web.Event{Name: "task", ID: "bad\nid", Data: "skipped"}) &&
 					yield(web.Event{Name: "task", Data: map[string]int{"id": 1}, ID: "7"})
 			})
 		case "/ended":
@@ -1806,6 +1808,8 @@ func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 			return err
 		})
 	})
+	k.Errors.Report = func(_ context.Context, err error) { reported = append(reported, err.Error()) }
+	c := webtest.New(t, k)
 
 	c.Get("/").AssertOK().AssertHeader("X-Accel-Buffering", "no").AssertSee("step one\nstep two\n")
 	c.Get("/json").AssertHeader("Content-Type", "application/json").AssertJSON([]map[string]int{{"id": 0}, {"id": 1}, {"id": 2}})
@@ -1817,6 +1821,13 @@ func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 		"event: update\ndata: </stream>\n\n"
 	if diff := cmp.Diff(want, events.Body); diff != "" {
 		t.Errorf("events differ (-want +got):\n%s", diff)
+	}
+	wantReported := []string{
+		`web: an event's name can't contain line breaks: "bad\nname"`,
+		`web: an event's ID can't contain line breaks: "bad\nid"`,
+	}
+	if diff := cmp.Diff(wantReported, reported); diff != "" {
+		t.Errorf("reported event errors differ (-want +got):\n%s", diff)
 	}
 
 	if ended := c.Get("/ended"); ended.Body != "event: done\ndata: bye\n\n" {
