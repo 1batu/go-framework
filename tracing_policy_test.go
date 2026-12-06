@@ -67,7 +67,6 @@ const (
 
 var markers = []string{markerEmail, markerPhone, markerSubject, markerBody, markerBound, markerLiteral, markerRedis, markerResponse, markerQuery, markerJSON}
 
-// leakMail is an email whose recipient, subject, and body are markers.
 type leakMail struct{}
 
 func (leakMail) Build() mail.Message {
@@ -106,9 +105,6 @@ func echoingProvider(t *testing.T) *httptest.Server {
 	return server
 }
 
-// TestExportedSpansHoldNoPlantedValues runs each traced path with planted
-// values, and checks that no exported span, attribute, event, or status
-// holds one, while each path still records its span.
 func TestExportedSpansHoldNoPlantedValues(t *testing.T) {
 	redisURL := os.Getenv("LARAVEL_TEST_REDIS_URL")
 	if redisURL == "" {
@@ -272,24 +268,15 @@ func exportedText(span tracetest.SpanStub) string {
 	return b.String()
 }
 
-// A conformanceRow is one span type: how to make the span, and what it must
-// export.
 type conformanceRow struct {
-	name string
-	// needs names the environment variable the row needs, if any.
-	needs string
-	// setup adds the routes, commands, and settings that make the span.
-	setup func(t *testing.T, options *laravel.Options)
-	// run makes the span.
-	run func(t *testing.T, client *laraveltest.Client)
-	// span names the span, and index picks one of several with its name.
-	span  string
-	index int
-	kind  trace.SpanKind
-	// attrs are attributes the span must export, as they're emitted.
-	attrs map[string]string
-	// failed is set for a span that fails, with its error.type and status
-	// description.
+	name                   string
+	needs                  string // environment variable required to run the row
+	setup                  func(t *testing.T, options *laravel.Options)
+	run                    func(t *testing.T, client *laraveltest.Client)
+	span                   string
+	index                  int // picks one of several spans sharing span's name
+	kind                   trace.SpanKind
+	attrs                  map[string]string
 	failed                 bool
 	errorType, description string
 }
@@ -502,7 +489,7 @@ var conformance = []conformanceRow{
 		setup: onProvider(func(r *web.Request) error {
 			return mail.Use("resend").To(mail.Address{Email: "a@example.com"}).Send(r, tracedMail{})
 		}),
-		run:  func(_ *testing.T, client *laraveltest.Client) { client.Get("/send") },
+		run:  getting("/send"),
 		span: "mail.send", kind: trace.SpanKindClient,
 		attrs:  map[string]string{"mail.transport": "resend"},
 		failed: true, errorType: "422", description: "Resend rejected the email with HTTP 422",
@@ -512,7 +499,7 @@ var conformance = []conformanceRow{
 		setup: onProvider(func(r *web.Request) error {
 			return mail.Use("ses").To(mail.Address{Email: "a@example.com"}).Send(r, tracedMail{})
 		}),
-		run:  func(_ *testing.T, client *laraveltest.Client) { client.Get("/send") },
+		run:  getting("/send"),
 		span: "mail.send", kind: trace.SpanKindClient,
 		attrs:  map[string]string{"mail.transport": "ses"},
 		failed: true, errorType: "422", description: "SES rejected the email with HTTP 422",
@@ -520,7 +507,7 @@ var conformance = []conformanceRow{
 	{
 		name:  "an SMS that Telnyx rejects",
 		setup: onProvider(func(r *web.Request) error { return sms.Use("telnyx").To("+15550000001").Send(r, "hi") }),
-		run:   func(_ *testing.T, client *laraveltest.Client) { client.Get("/send") },
+		run:   getting("/send"),
 		span:  "sms.send", kind: trace.SpanKindClient,
 		attrs:  map[string]string{"sms.driver": "telnyx"},
 		failed: true, errorType: "422", description: "Telnyx rejected the message with HTTP 422",
@@ -706,7 +693,6 @@ type wordCount int
 
 func (c wordCount) MarshalJSON() ([]byte, error) { return json.Marshal(fmt.Sprint(int(c))) }
 
-// abandonedJob fails without an error.
 type abandonedJob struct{}
 
 func (abandonedJob) JobName() string { return "reports.abandon" }
@@ -777,8 +763,6 @@ func retrying(_ *testing.T, client *laraveltest.Client) {
 	client.Get("/retry")
 }
 
-// TestSpansConformToTheExportPolicy checks each span type's kind, attributes,
-// and, for a failure, its error.type and status description.
 func TestSpansConformToTheExportPolicy(t *testing.T) {
 	for _, row := range conformance {
 		t.Run(row.name, func(t *testing.T) {
