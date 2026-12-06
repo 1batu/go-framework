@@ -86,7 +86,7 @@ func fail(err error) *Response {
 	res := newResponse("", nil)
 	res.Status, res.err = StatusOf(err), err
 	if isFault(err) {
-		// Skip runtime.Callers, fail, and the exported function...
+		// Skip runtime.Callers, fail, and the exported function.
 		var pc [1]uintptr
 		if runtime.Callers(3, pc[:]) > 0 {
 			res.caller = pc[0]
@@ -186,21 +186,25 @@ type InputError struct {
 // Error returns the first validation message followed by the count of
 // remaining errors, such as "The title field is required. (and 2 more errors)".
 func (e *InputError) Error() string {
-	var messages []string
+	var first string
+	total := 0
 	for _, field := range e.Fields {
-		messages = append(messages, field.Messages...)
+		if total == 0 && len(field.Messages) > 0 {
+			first = field.Messages[0]
+		}
+		total += len(field.Messages)
 	}
 
-	switch len(messages) {
+	switch total {
 	case 0:
 		return "The given data was invalid."
 	case 1:
-		return messages[0]
+		return first
 	case 2:
-		return messages[0] + " (and 1 more error)"
+		return first + " (and 1 more error)"
 	}
 
-	return fmt.Sprintf("%s (and %d more errors)", messages[0], len(messages)-1)
+	return fmt.Sprintf("%s (and %d more errors)", first, total-1)
 }
 
 // StatusCode returns [http.StatusUnprocessableEntity] (422).
@@ -238,7 +242,7 @@ func recovered(value any) error {
 		panic(value)
 	}
 
-	// Skip runtime.Callers and recovered...
+	// Skip runtime.Callers and recovered.
 	pcs := make([]uintptr, 64)
 	pcs = pcs[:runtime.Callers(2, pcs)]
 

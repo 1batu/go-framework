@@ -19,8 +19,7 @@ import (
 	"go.laravel.com/vite"
 )
 
-// The debug page is a port of Laravel Classic's exception renderer; see
-// renderer/README.md.
+// The debug page assets live in renderer/; see renderer/README.md.
 var (
 	//go:embed renderer/page.html
 	debugHTML string
