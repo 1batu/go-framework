@@ -180,11 +180,9 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool, de
 		return
 	}
 
-	// item starts the next field, element, or entry on a line of its own.
 	item := func() {
 		out.WriteString("\n" + strings.Repeat("  ", depth+1))
 	}
-	// end closes a composite literal that holds n items.
 	end := func(n int) {
 		if n > 0 {
 			out.WriteString(",\n" + strings.Repeat("  ", depth))
@@ -263,15 +261,12 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool, de
 	fmt.Fprintf(out, "%#v", v)
 }
 
-// caseOf returns a function that changes the case of the text a value
-// displays as.
 func caseOf(change func(string) string) func(any) string {
 	return func(value any) string {
 		return change(display(value))
 	}
 }
 
-// toFloat returns a number's value as a float64.
 func toFloat(v reflect.Value) (float64, bool) {
 	switch {
 	case v.CanInt():
@@ -285,8 +280,6 @@ func toFloat(v reflect.Value) (float64, bool) {
 	return 0, false
 }
 
-// indirect follows pointers and interfaces to the value they hold, and
-// returns the zero Value for nil.
 func indirect(v reflect.Value) reflect.Value {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {

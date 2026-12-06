@@ -25,6 +25,7 @@
 package head
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -374,26 +375,17 @@ func ErrorPage(ctx context.Context, status int) {
 	st.status = status
 }
 
-// overlay returns low with high's values over it.
 func overlay(low, high Head) Head {
 	merged := low
-	for _, field := range []struct{ low, high *string }{
-		{&merged.Title, &high.Title},
-		{&merged.TitleTemplate, &high.TitleTemplate},
-		{&merged.Description, &high.Description},
-		{&merged.Robots, &high.Robots},
-		{&merged.Type, &high.Type},
-		{&merged.SiteName, &high.SiteName},
-		{&merged.TwitterCard, &high.TwitterCard},
-		{&merged.Manifest, &high.Manifest},
-	} {
-		if *field.high != "" {
-			*field.low = *field.high
-		}
-	}
-	if high.Canonical != nil {
-		merged.Canonical = high.Canonical
-	}
+	merged.Title = cmp.Or(high.Title, low.Title)
+	merged.TitleTemplate = cmp.Or(high.TitleTemplate, low.TitleTemplate)
+	merged.Description = cmp.Or(high.Description, low.Description)
+	merged.Robots = cmp.Or(high.Robots, low.Robots)
+	merged.Type = cmp.Or(high.Type, low.Type)
+	merged.SiteName = cmp.Or(high.SiteName, low.SiteName)
+	merged.TwitterCard = cmp.Or(high.TwitterCard, low.TwitterCard)
+	merged.Manifest = cmp.Or(high.Manifest, low.Manifest)
+	merged.Canonical = cmp.Or(high.Canonical, low.Canonical)
 	if len(high.Images) > 0 {
 		merged.Images = slices.Clone(high.Images)
 	}
@@ -421,6 +413,10 @@ func overlay(low, high Head) Head {
 // mergeBy returns low with each of high's items replacing the item of low
 // with the same key, or else appended.
 func mergeBy[T any](low, high []T, key func(T) string) []T {
+	if len(high) == 0 {
+		return low
+	}
+
 	merged := slices.Clone(low)
 	for _, item := range high {
 		if at := slices.IndexFunc(merged, func(existing T) bool { return key(existing) == key(item) }); at >= 0 {
