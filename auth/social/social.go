@@ -20,8 +20,8 @@
 //		// sign them in with auth.Login.
 //	})
 //
-// An application adds other providers, such as GitLab or Okta, as an
-// [OAuth2] providers in laravel.Options.SocialProviders.
+// An application adds other providers, such as GitLab or Okta, as [OAuth2]
+// providers in laravel.Options.SocialProviders.
 package social
 
 import (

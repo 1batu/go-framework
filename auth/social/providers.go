@@ -158,9 +158,9 @@ func exchange(ctx context.Context, provider Provider, flow *flow, login pendingL
 		"code":          {code},
 		"redirect_uri":  {login.CallbackURL},
 		"code_verifier": {login.Verifier},
+		"client_id":     {flow.client.ClientID},
+		"client_secret": {flow.client.ClientSecret},
 	}
-	form.Set("client_id", flow.client.ClientID)
-	form.Set("client_secret", flow.client.ClientSecret)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, flow.tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, providerError(provider, "%s's token endpoint is invalid: %v", provider.label(), err)

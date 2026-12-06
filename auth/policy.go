@@ -82,7 +82,7 @@ func Allow(allowed bool) error {
 		return nil
 	}
 
-	return &Denial{Status: http.StatusForbidden, Message: unauthorized}
+	return Deny(unauthorized)
 }
 
 // Deny returns a 403 [*Denial] with a custom message explaining why the action
