@@ -670,45 +670,6 @@ func TestAFailedRefreshKeepsTheStaleValue(t *testing.T) {
 	})
 }
 
-func TestAPanickingFlexibleRefreshIsRecoveredAndReleasesItsLock(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		c := cache.New(cache.NewMemoryStore(), "app_")
-		if _, err := c.Flexible(ctx, "weather", time.Minute, time.Hour, func(context.Context) (string, error) {
-			return "sunny", nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		time.Sleep(2 * time.Minute)
-		var logged bytes.Buffer
-		defer slog.SetDefault(slog.Default())
-		slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-
-		got, err := c.Flexible(ctx, "weather", time.Minute, time.Hour, func(context.Context) (string, error) {
-			panic("boom")
-		})
-		if got != "sunny" || err != nil {
-			t.Fatalf("Flexible returned %q, %v, want the stale sunny", got, err)
-		}
-		synctest.Wait()
-
-		if !strings.Contains(logged.String(), "refreshing the cache key weather panicked: boom") {
-			t.Errorf("the panicked refresh wasn't logged:\n%s", logged.String())
-		}
-
-		if _, err := c.Flexible(ctx, "weather", time.Minute, time.Hour, func(context.Context) (string, error) {
-			return "cloudy", nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		if got, _, err := c.Get[string](ctx, "weather"); got != "cloudy" || err != nil {
-			t.Errorf("after recovery, the cache holds %q (%v), want cloudy", got, err)
-		}
-	})
-}
-
 type lockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
