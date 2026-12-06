@@ -217,13 +217,9 @@ func (a *App) startTick(tick Tick, host Host) <-chan struct{} {
 // timeout, runs shutdown ticks once that work completes, and warns if any work
 // is cut off at the deadline.
 func (a *App) finishTicks(ctx context.Context, ticking <-chan struct{}, host Host, warn func(format string, args ...any)) {
-	timeout := a.Config().Server.ShutdownTimeout
-	deadline, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer cancel()
-
-	if a.awaitTicks(deadline, ticking, host) {
-		warn("Stopped background work still in progress after %s.", timeout)
-	}
+	a.finishBackground(ctx, warn, func(deadline context.Context) bool {
+		return a.awaitTicks(deadline, ticking, host)
+	})
 }
 
 // awaitTicks waits until deadline for the running ticks and background work,
