@@ -420,23 +420,24 @@ func (d *Driver) receive(ctx context.Context, name string) (*job, error) {
 // still the worker's.
 func (d *Driver) hide(ctx context.Context, url, receipt string, secs int64) (bool, error) {
 	err := d.call(ctx, "ChangeMessageVisibility", map[string]any{"QueueUrl": url, "ReceiptHandle": receipt, "VisibilityTimeout": secs}, nil)
-	if lost(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, failure("change a job's visibility on", url, err)
-	}
 
-	return true, nil
+	return settled(err, "change a job's visibility on", url)
 }
 
 func (d *Driver) remove(ctx context.Context, url, receipt string) (bool, error) {
 	err := d.call(ctx, "DeleteMessage", map[string]any{"QueueUrl": url, "ReceiptHandle": receipt}, nil)
-	if lost(err) {
+
+	return settled(err, "delete a job from", url)
+}
+
+// settled reports whether the call that settled a received message found
+// its receipt still the worker's, as it was unless SQS says it was lost.
+func settled(err error, action, url string) (bool, error) {
+	switch {
+	case lost(err):
 		return false, nil
-	}
-	if err != nil {
-		return false, failure("delete a job from", url, err)
+	case err != nil:
+		return false, failure(action, url, err)
 	}
 
 	return true, nil

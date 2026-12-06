@@ -2,11 +2,8 @@ package queue_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +12,7 @@ import (
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/queue"
+	"go.laravel.com/queuetest"
 )
 
 const testJobsTable = "queuetest_jobs"
@@ -60,126 +58,26 @@ func eachDatabase(t *testing.T, test func(t *testing.T, conn *db.DB, driver *que
 	}
 }
 
-func TestDatabaseDriverReservesInOrderHandlesDelaysReleasesAndConcurrency(t *testing.T) {
+func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB, driver *queue.DatabaseDriver) {
-		ctx := t.Context()
+		queuetest.TestDriver(t, driver)
+	})
+}
 
-		if err := driver.Push(ctx, "second", []byte("c"), 0); err != nil {
+func TestADatabaseDriverWithoutAConnectionUsesTheContexts(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB, _ *queue.DatabaseDriver) {
+		ctx := conn.Context(t.Context())
+		driver := queue.NewDatabaseDriver(nil, testJobsTable)
+		if err := driver.Push(ctx, "default", []byte("job"), 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := driver.PushBulk(ctx, "first", [][]byte{[]byte("a"), []byte("b")}); err != nil {
-			t.Fatal(err)
-		}
-		if err := driver.Push(ctx, "first", []byte("later"), time.Hour); err != nil {
-			t.Fatal(err)
-		}
 
-		sizes, err := driver.Sizes(ctx, "first")
-		if err != nil {
-			t.Fatal(err)
+		job, err := driver.Reserve(ctx, []string{"default"})
+		if err != nil || job == nil || string(job.Payload()) != "job" {
+			t.Fatalf("Reserve returned %v, %v, want the job pushed through the context's connection", job, err)
 		}
-		if sizes.Pending != 2 || sizes.Delayed != 1 || sizes.Reserved != 0 {
-			t.Fatalf("Sizes = %+v, want 2 pending, 1 delayed, 0 reserved", sizes)
-		}
-
-		var got []string
-		for _, wantQueue := range []string{"first", "first", "second"} {
-			job, err := driver.Reserve(ctx, []string{"first", "second"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if job == nil || job.Queue() != wantQueue || job.Attempts() != 1 {
-				t.Fatalf("Reserve returned %v, want queue %q attempt 1", job, wantQueue)
-			}
-			got = append(got, string(job.Payload()))
-			if ok, err := job.Delete(ctx); !ok || err != nil {
-				t.Fatalf("Delete returned %t, %v, want true", ok, err)
-			}
-		}
-		if !slices.Equal(got, []string{"a", "b", "c"}) {
-			t.Fatalf("reserved payloads = %q, want [a b c]", got)
-		}
-
-		empty, err := driver.Reserve(ctx, []string{"first", "second"})
-		if err != nil || empty != nil {
-			t.Fatalf("Reserve on empty queues = %v, %v, want nil, nil", empty, err)
-		}
-
-		// Release increments attempts on the next reserve and invalidates the earlier reservation.
-		if err := driver.Push(ctx, "retries", []byte("r"), 0); err != nil {
-			t.Fatal(err)
-		}
-		stale, err := driver.Reserve(ctx, []string{"retries"})
-		if err != nil || stale == nil {
-			t.Fatalf("Reserve returned %v, %v", stale, err)
-		}
-		if ok, err := stale.Release(ctx, 0); !ok || err != nil {
-			t.Fatalf("Release returned %t, %v", ok, err)
-		}
-		current, err := driver.Reserve(ctx, []string{"retries"})
-		if err != nil || current == nil || current.Attempts() != 2 {
-			t.Fatalf("second Reserve = %v, %v, want attempt 2", current, err)
-		}
-		if ok, err := stale.Delete(ctx); ok || err != nil {
-			t.Fatalf("stale Delete = %t, %v, want false, nil", ok, err)
-		}
-		if ok, err := current.Renew(ctx); !ok || err != nil {
-			t.Fatalf("current Renew = %t, %v, want true, nil", ok, err)
-		}
-		if ok, err := current.Delete(ctx); !ok || err != nil {
-			t.Fatalf("current Delete = %t, %v, want true, nil", ok, err)
-		}
-
-		// A driver constructed without a fixed connection resolves the writer from ctx.
-		ctxDriver := queue.NewDatabaseDriver(nil, testJobsTable)
-		if err := ctxDriver.Push(conn.Context(ctx), "ctx", []byte("from-ctx"), 0); err != nil {
-			t.Fatal(err)
-		}
-		ctxJob, err := ctxDriver.Reserve(conn.Context(ctx), []string{"ctx"})
-		if err != nil || ctxJob == nil || string(ctxJob.Payload()) != "from-ctx" {
-			t.Fatalf("Reserve with nil conn = %v, %v, want from-ctx", ctxJob, err)
-		}
-		if ok, err := ctxJob.Delete(conn.Context(ctx)); !ok || err != nil {
-			t.Fatalf("Delete with nil conn = %t, %v", ok, err)
-		}
-
-		// Concurrent workers each claim distinct jobs with no duplicates or lost jobs.
-		const total = 40
-		for i := range total {
-			if err := driver.Push(ctx, "race", []byte(fmt.Sprint(i)), 0); err != nil {
-				t.Fatal(err)
-			}
-		}
-		var (
-			mu      sync.Mutex
-			claimed []string
-			wg      sync.WaitGroup
-		)
-		for range 8 {
-			wg.Go(func() {
-				for {
-					job, err := driver.Reserve(ctx, []string{"race"})
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					if job == nil {
-						return
-					}
-					if ok, err := job.Delete(ctx); !ok || err != nil {
-						t.Errorf("Delete = %t, %v, want true", ok, err)
-					}
-					mu.Lock()
-					claimed = append(claimed, string(job.Payload()))
-					mu.Unlock()
-				}
-			})
-		}
-		wg.Wait()
-
-		slices.Sort(claimed)
-		if len(claimed) != total || len(slices.Compact(claimed)) != total {
-			t.Fatalf("workers claimed %d jobs (%q), want %d unique jobs", len(claimed), claimed, total)
+		if ok, err := job.Delete(ctx); !ok || err != nil {
+			t.Errorf("Delete returned %t, %v, want true", ok, err)
 		}
 	})
 }

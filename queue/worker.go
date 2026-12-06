@@ -300,10 +300,10 @@ func (q *Queue) warnRetry(ctx context.Context, err error, attrs ...any) {
 }
 
 // reportFailure reports err as the failure of the job named job, or of an
-// unreadable job when job is "", to the
-// application that ctx carries, which logs it and passes it to its
-// Errors.Report hook, or logs it with attrs when ctx carries none. Its
-// location is where the job panicked, or else where its Handle is declared.
+// unreadable job when job is "", to the application that ctx carries, which
+// logs it and passes it to its Errors.Report hook, or logs it with attrs
+// when ctx carries none. Its location is where the job panicked, or else
+// where its Handle is declared.
 func (q *Queue) reportFailure(ctx context.Context, job string, err error, attrs ...any) {
 	var at string
 	if panicked, ok := errors.AsType[*PanicError](err); ok {

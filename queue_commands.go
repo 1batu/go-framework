@@ -321,16 +321,17 @@ func (q *queueClearCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (q *queueClearCommand) Run(ctx context.Context, c *console.Console) error {
-	connection := queue.From(ctx).DefaultConnection()
+	jobs := queue.From(ctx)
+	connection := jobs.DefaultConnection()
 	if len(c.Args) > 0 {
 		connection = c.Args[0]
 	}
-	own, ok := queue.From(ctx).QueueOf(connection)
+	own, ok := jobs.QueueOf(connection)
 	if !ok {
 		return fmt.Errorf("queue connection `%s` isn't defined", connection)
 	}
 	name := cmp.Or(q.queue, own)
-	deleted, err := queue.From(ctx).Clear(ctx, connection, name)
+	deleted, err := jobs.Clear(ctx, connection, name)
 	switch {
 	case err != nil:
 		return err

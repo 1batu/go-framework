@@ -113,18 +113,6 @@ func (j triedJob) Handle(ctx context.Context) error {
 	return errors.New("the service timed out")
 }
 
-// waitingJob fails, then waits an hour before its second try.
-type waitingJob struct{ Key string }
-
-func (waitingJob) JobOptions() queue.Options {
-	return queue.Options{Tries: 2, Backoff: []time.Duration{time.Hour}}
-}
-
-func (j waitingJob) Handle(ctx context.Context) error {
-	note(j.Key, "ran")
-	return errors.New("not yet")
-}
-
 // optionsJob carries its options in a field, so they travel in its payload.
 type optionsJob struct {
 	Key     string
@@ -298,7 +286,7 @@ type briefLimitedJob struct{ limitedJob }
 
 func (briefLimitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: 30 * time.Second} }
 
-var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, optionsJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, chainNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
+var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, optionsJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, chainNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -320,12 +308,30 @@ func eachQueueDatabase(t *testing.T, test func(t *testing.T, client *laraveltest
 func useQueueTables(t *testing.T, cfg *config.Config, conn *db.DB) {
 	t.Helper()
 	createQueueTables(t, conn)
+	pointAtQueueTables(cfg)
+}
+
+// pointAtQueueTables makes the database connection cfg's default queue
+// connection, keeping its jobs, failed jobs, and batches in the tables
+// that createQueueTables creates.
+func pointAtQueueTables(cfg *config.Config) {
 	cfg.Queue.Default = "database"
 	jobs := cfg.Queue.Connections["database"]
 	jobs.Table = "apptest_jobs"
 	cfg.Queue.Connections["database"] = jobs
 	cfg.Queue.Failed.Table = "apptest_failed_jobs"
 	cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
+}
+
+// assertFailedForGood checks that the worker failed the only queued job
+// for good, or left it waiting for another try.
+func assertFailedForGood(client *laraveltest.Client, forGood bool) {
+	failed, waiting := 0, 1
+	if forGood {
+		failed, waiting = 1, 0
+	}
+	client.AssertDatabaseCount("apptest_failed_jobs", failed)
+	client.AssertDatabaseCount("apptest_jobs", waiting)
 }
 
 func createQueueTables(t *testing.T, conn *db.DB) {
@@ -803,13 +809,6 @@ func TestAnAttemptOverItsRateLimitIsReleasedAsTheWorkerReleasesIt(t *testing.T) 
 	}
 }
 
-func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
-	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		createQueueTables(t, conn)
-		queuetest.TestDriver(t, queue.NewDatabaseDriver(conn, "apptest_jobs"))
-	})
-}
-
 func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := noteKey(t)
@@ -860,7 +859,7 @@ func TestEachJobRunsWithItsOwnValuesOptions(t *testing.T) {
 	})
 }
 
-func TestAJobCarriesOptionsWithLengthsOfTimeInItsFields(t *testing.T) {
+func TestAFailedJobWaitsOutTheBackoffItsOptionsFieldCarries(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := noteKey(t)
 		q := queue.From(client.Context())
@@ -869,7 +868,7 @@ func TestAJobCarriesOptionsWithLengthsOfTimeInItsFields(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("optionsJob retrying")
 
 		if got := noted(key); len(got) != 1 {
 			t.Errorf("the job ran %d times, want once before its backoff", len(got))
@@ -895,26 +894,6 @@ func TestQueueFlushCountsHoursOnTheApplicationsClock(t *testing.T) {
 		client.Travel(2 * time.Hour)
 		client.Command("queue:flush --hours=24").AssertSuccessful()
 		client.AssertDatabaseCount("apptest_failed_jobs", 0)
-	})
-}
-
-func TestAFailedJobWaitsOutItsBackoff(t *testing.T) {
-	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := noteKey(t)
-		q := queue.From(client.Context())
-		if _, err := q.Dispatch(t.Context(), waitingJob{Key: key}); err != nil {
-			t.Fatal(err)
-		}
-
-		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("waitingJob retrying")
-
-		if got := noted(key); len(got) != 1 {
-			t.Errorf("the job ran %d times, want once before its backoff", len(got))
-		}
-		sizes, ok, err := q.Sizes(t.Context(), "database", "default")
-		if err != nil || !ok || sizes != (queue.Sizes{Delayed: 1}) {
-			t.Errorf("Sizes returned %+v, %t, %v, want one delayed job", sizes, ok, err)
-		}
 	})
 }
 
@@ -1528,12 +1507,7 @@ func TestQueueTablesReadFromTheWriterWhenReplicasLag(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = writerURL
 	cfg.Database.ReadHosts = []string{replicaURL}
-	cfg.Queue.Default = "database"
-	jobs := cfg.Queue.Connections["database"]
-	jobs.Table = "apptest_jobs"
-	cfg.Queue.Connections["database"] = jobs
-	cfg.Queue.Failed.Table = "apptest_failed_jobs"
-	cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
+	pointAtQueueTables(cfg)
 	client := laraveltest.New(t, queueOptions(cfg))
 	ctx := client.Context()
 	q := queue.From(ctx)
@@ -1603,15 +1577,10 @@ func TestAChainForARemovedConnectionFailsInsteadOfPanicking(t *testing.T) {
 		cfg := laraveltest.Config()
 		cfg.App.Env = config.Production
 		cfg.Database.URL = dbURL
-		cfg.Queue.Default = "database"
-		jobs := cfg.Queue.Connections["database"]
-		jobs.Table = "apptest_jobs"
-		cfg.Queue.Connections["database"] = jobs
+		pointAtQueueTables(cfg)
 		if withReports {
-			cfg.Queue.Connections["reports"] = jobs
+			cfg.Queue.Connections["reports"] = cfg.Queue.Connections["database"]
 		}
-		cfg.Queue.Failed.Table = "apptest_failed_jobs"
-		cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
 		return cfg
 	}
 
@@ -1629,78 +1598,85 @@ func TestAChainForARemovedConnectionFailsInsteadOfPanicking(t *testing.T) {
 	}
 }
 
-type typedSliceJob struct {
-	Item int
-}
-
-func (typedSliceJob) Handle(context.Context) error { return nil }
-
-func TestQueueTypedSlices(t *testing.T) {
-	client := laraveltest.New(t, laravel.Options{
-		Drivers:    []db.Driver{sqlite.Driver},
-		Jobs:       []any{typedSliceJob{}},
-		Migrations: []db.Migration{{Name: "2026_11_27_000001_queue", Run: queue.CreateTables}},
-	}, laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:"}), laraveltest.RefreshDatabase)
-
+func TestTypedSlicesOfJobsDispatchEachJob(t *testing.T) {
+	client := syncClient(t)
 	fake := queuetest.New(client)
-	items := []typedSliceJob{{Item: 1}, {Item: 2}, {Item: 3}}
+	ctx := client.Context()
+	jobs := []noteJob{{Note: "1"}, {Note: "2"}, {Note: "3"}}
 
-	if ids, err := queue.Bulk(client.Context(), items); err != nil || len(ids) != 3 {
-		t.Fatalf("queue.Bulk(items) = (%d ids, %v), want 3 ids", len(ids), err)
+	if ids, err := queue.Bulk(ctx, jobs); err != nil || len(ids) != 3 {
+		t.Fatalf("Bulk returned %d IDs, %v, want 3", len(ids), err)
 	}
-	fake.AssertPushedTimes[typedSliceJob](3)
+	fake.AssertPushedTimes[noteJob](3)
 
-	if _, err := queue.NewBatch(items).Name("TypedSlice").Dispatch(client.Context()); err != nil {
-		t.Fatalf("queue.NewBatch(items): %v", err)
+	if _, err := queue.NewBatch(jobs).Name("Typed").Dispatch(ctx); err != nil {
+		t.Fatal(err)
 	}
-	fake.AssertBatched(func(b queue.Batched) bool {
-		return b.Name == "TypedSlice" && len(b.Jobs) == 3
-	})
+	fake.AssertBatched(func(b queue.Batched) bool { return b.Name == "Typed" && len(b.Jobs) == 3 })
 
-	if _, err := queue.NewChain(items).Dispatch(client.Context()); err != nil {
-		t.Fatalf("queue.NewChain(items): %v", err)
+	if _, err := queue.NewChain(jobs).Dispatch(ctx); err != nil {
+		t.Fatal(err)
 	}
+	fake.AssertChained[noteJob](noteJob{}, noteJob{})
 }
 
-func TestChainAndBatchChainableRoutingAndDelay(t *testing.T) {
+func TestTheFakeRecordsWhereAChainOrBatchRoutesItsJobs(t *testing.T) {
 	cfg := laraveltest.Config()
+	// Tests send every job to the default connection, so the routing shows
+	// outside the testing environment.
 	cfg.App.Env = config.Production
-	cfg.Database.URL = "sqlite::memory:"
-	cfg.Queue.Default = "sync"
 	cfg.Queue.Connections["reports"] = cfg.Queue.Connections["sync"]
-
-	client := laraveltest.New(t, laravel.Options{
-		Config:     cfg,
-		Drivers:    []db.Driver{sqlite.Driver},
-		Jobs:       []any{typedSliceJob{}},
-		Migrations: []db.Migration{{Name: "2026_11_27_000001_queue", Run: queue.CreateTables}},
-	}, laraveltest.RefreshDatabase)
-
+	client := laraveltest.New(t, queueOptions(cfg))
 	fake := queuetest.New(client)
-	items := []typedSliceJob{{Item: 1}, {Item: 2}}
+	ctx := client.Context()
 
-	if _, err := queue.NewChain(items).
-		OnConnection("reports").
-		OnQueue("podcasts").
-		Delay(5 * time.Minute).
-		Dispatch(client.Context()); err != nil {
-		t.Fatalf("chain dispatch: %v", err)
+	if _, err := queue.NewChain([]noteJob{{Note: "first"}, {Note: "second"}}).
+		OnConnection("reports").OnQueue("podcasts").Delay(5 * time.Minute).Dispatch(ctx); err != nil {
+		t.Fatal(err)
 	}
-	fake.AssertPushed(func(p queuetest.Job[typedSliceJob]) bool {
-		return p.Job.Item == 1 && p.Connection == "reports" && p.Queue == "podcasts" && p.Delay == 5*time.Minute
+	fake.AssertPushed(func(p queuetest.Job[noteJob]) bool {
+		return p.Job.Note == "first" && p.Connection == "reports" && p.Queue == "podcasts" && p.Delay == 5*time.Minute
 	})
 
-	until := client.Now().Add(2 * time.Hour)
-	if _, err := queue.NewBatch(items).
-		Name("Reports").
-		OnConnection("reports").
-		OnQueue("imports").
-		DelayUntil(until).
-		Dispatch(client.Context()); err != nil {
-		t.Fatalf("batch dispatch: %v", err)
+	if _, err := queue.NewBatch(noteJob{}).Name("Reports").OnConnection("reports").OnQueue("imports").
+		DelayUntil(client.Now().Add(2 * time.Hour)).Dispatch(ctx); err != nil {
+		t.Fatal(err)
 	}
 	fake.AssertBatched(func(b queue.Batched) bool {
 		return b.Name == "Reports" && b.Connection == "reports" && b.Queue == "imports"
+	})
+
+	// A batch in a chain takes the chain's connection and queue, unless it
+	// names its own.
+	chains := []*queue.Chain{
+		queue.NewChain(queue.NewBatch(noteJob{}).Name("leading-inherits")),
+		queue.NewChain(queue.NewBatch(noteJob{}).Name("leading-overrides").OnQueue("priority")),
+		queue.NewChain(
+			noteJob{Note: "leading"},
+			queue.NewBatch(noteJob{}).Name("later-inherits"),
+			queue.NewBatch(noteJob{}).Name("later-overrides").OnQueue("priority"),
+		),
+	}
+	for _, chain := range chains {
+		if _, err := chain.OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake.AssertBatched(func(b queue.Batched) bool {
+		return b.Name == "leading-inherits" && b.Connection == "reports" && b.Queue == "emails"
+	})
+	fake.AssertBatched(func(b queue.Batched) bool {
+		return b.Name == "leading-overrides" && b.Connection == "reports" && b.Queue == "priority"
+	})
+	fake.AssertPushed(func(p queuetest.Job[noteJob]) bool {
+		if p.Job.Note != "leading" || p.Connection != "reports" || p.Queue != "emails" || len(p.Chain) != 2 {
+			return false
+		}
+		first, ok1 := p.Chain[0].(queue.Batched)
+		second, ok2 := p.Chain[1].(queue.Batched)
+		return ok1 && ok2 &&
+			first.Name == "later-inherits" && first.Connection == "reports" && first.Queue == "emails" &&
+			second.Name == "later-overrides" && second.Connection == "reports" && second.Queue == "priority"
 	})
 }
 
@@ -1720,7 +1696,7 @@ func (j routedJob) Handle(ctx context.Context) error {
 	return nil
 }
 
-func TestBatchInChainInheritsConnectionAndQueueOnWorker(t *testing.T) {
+func TestABatchInAChainRunsOnTheChainsConnectionAndQueue(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.App.Env = config.Production
 	cfg.Database.URL = "sqlite::memory:"
@@ -1797,57 +1773,4 @@ func TestBatchInChainInheritsConnectionAndQueueOnWorker(t *testing.T) {
 	if got := noted(key); !slices.Equal(got, want) {
 		t.Fatalf("pipeline ran %q, want %q", got, want)
 	}
-}
-
-func TestBatchInChainFakeReportsInheritedConnectionAndQueue(t *testing.T) {
-	cfg := laraveltest.Config()
-	cfg.App.Env = config.Production
-	cfg.Database.URL = "sqlite::memory:"
-	cfg.Queue.Default = "sync"
-	cfg.Queue.Connections["reports"] = cfg.Queue.Connections["sync"]
-
-	client := laraveltest.New(t, laravel.Options{
-		Config:     cfg,
-		Drivers:    []db.Driver{sqlite.Driver},
-		Jobs:       []any{typedSliceJob{}},
-		Migrations: []db.Migration{{Name: "2026_11_27_000001_queue", Run: queue.CreateTables}},
-	}, laraveltest.RefreshDatabase)
-
-	fake := queuetest.New(client)
-	ctx := client.Context()
-
-	if _, err := queue.NewChain(
-		queue.NewBatch(typedSliceJob{Item: 1}).Name("leading-inherits"),
-	).OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
-		t.Fatalf("leading inherits dispatch: %v", err)
-	}
-	if _, err := queue.NewChain(
-		queue.NewBatch(typedSliceJob{Item: 2}).Name("leading-overrides").OnQueue("priority"),
-	).OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
-		t.Fatalf("leading overrides dispatch: %v", err)
-	}
-	if _, err := queue.NewChain(
-		typedSliceJob{Item: 10},
-		queue.NewBatch(typedSliceJob{Item: 11}).Name("later-inherits"),
-		queue.NewBatch(typedSliceJob{Item: 12}).Name("later-overrides").OnQueue("priority"),
-	).OnConnection("reports").OnQueue("emails").Dispatch(ctx); err != nil {
-		t.Fatalf("non-leading chain dispatch: %v", err)
-	}
-
-	fake.AssertBatched(func(b queue.Batched) bool {
-		return b.Name == "leading-inherits" && b.Connection == "reports" && b.Queue == "emails"
-	})
-	fake.AssertBatched(func(b queue.Batched) bool {
-		return b.Name == "leading-overrides" && b.Connection == "reports" && b.Queue == "priority"
-	})
-	fake.AssertPushed(func(p queuetest.Job[typedSliceJob]) bool {
-		if p.Job.Item != 10 || p.Connection != "reports" || p.Queue != "emails" || len(p.Chain) != 2 {
-			return false
-		}
-		first, ok1 := p.Chain[0].(queue.Batched)
-		second, ok2 := p.Chain[1].(queue.Batched)
-		return ok1 && ok2 &&
-			first.Name == "later-inherits" && first.Connection == "reports" && first.Queue == "emails" &&
-			second.Name == "later-overrides" && second.Connection == "reports" && second.Queue == "priority"
-	})
 }

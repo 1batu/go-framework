@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -247,11 +248,7 @@ func define(job any) (*definition, error) {
 		ft := m.Func.Type()
 		for i, params := range forms {
 			want := append([]reflect.Type{typ, contextType}, params...)
-			matches := ft.NumIn() == len(want) && ft.NumOut() == 1 && ft.Out(0) == errorType
-			for i := 0; matches && i < len(want); i++ {
-				matches = ft.In(i) == want[i]
-			}
-			if matches {
+			if slices.Equal(slices.Collect(ft.Ins()), want) && ft.NumOut() == 1 && ft.Out(0) == errorType {
 				return m.Func, i
 			}
 		}
