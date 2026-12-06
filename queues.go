@@ -29,16 +29,16 @@ func newQueue(b base, app *App, jobs []any, packages map[string]queue.Connection
 
 	var errs []error
 	sqsOptions := func(name string, c config.QueueConnection) sqsqueue.Options {
-		options := sqsqueue.Options{Cache: b.cache, Logger: logger}
+		o := sqsqueue.Options{Cache: b.cache, Logger: logger}
 		if c.SQS.OverflowStore != "" {
 			store, err := b.namedCache(c.SQS.OverflowStore)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("laravel: the %s queue connection's OverflowStore can't be used: %w", name, err))
 			}
-			options.Cache = store
+			o.Cache = store
 		}
 
-		return options
+		return o
 	}
 	queueConnections := map[string]queue.Connection{}
 	for name, c := range cfg.Queue.Connections {
