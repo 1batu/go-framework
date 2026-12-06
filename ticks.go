@@ -213,16 +213,6 @@ func (a *App) startTick(tick Tick, host Host) <-chan struct{} {
 	return finished
 }
 
-// runShutdownTicks starts the ticks that run once more when the host stops,
-// as background work.
-func (a *App) runShutdownTicks(host Host) {
-	for _, tick := range a.ticks {
-		if tick.RunOnShutdown && tick.runsOn(host) {
-			a.startTick(tick, host)
-		}
-	}
-}
-
 // finishTicks waits for running ticks and background work up to the shutdown
 // timeout, runs shutdown ticks once that work completes, and warns if any work
 // is cut off at the deadline.
@@ -231,14 +221,26 @@ func (a *App) finishTicks(ctx context.Context, ticking <-chan struct{}, host Hos
 	deadline, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 
+	if a.awaitTicks(deadline, ticking, host) {
+		warn("Stopped background work still in progress after %s.", timeout)
+	}
+}
+
+// awaitTicks waits until deadline for the running ticks and background work,
+// then starts the ticks that run once more when the host stops, and reports
+// whether it cut off work still in progress at the deadline.
+func (a *App) awaitTicks(deadline context.Context, ticking <-chan struct{}, host Host) bool {
 	select {
 	case <-ticking:
 	case <-deadline.Done():
 	}
 	if a.background.wait(deadline) == nil {
-		a.runShutdownTicks(host)
+		for _, tick := range a.ticks {
+			if tick.RunOnShutdown && tick.runsOn(host) {
+				a.startTick(tick, host)
+			}
+		}
 	}
-	if a.background.finish(deadline) {
-		warn("Stopped background work still in progress after %s.", timeout)
-	}
+
+	return a.background.finish(deadline)
 }
