@@ -20,9 +20,8 @@ import (
 	"time"
 
 	"go.laravel.com/config"
-	"go.laravel.com/queue"
-
 	"go.laravel.com/internal/scope"
+	"go.laravel.com/queue"
 )
 
 // Action defines the behavior of an interactive [Button] or menu in a Slack
@@ -394,6 +393,12 @@ type encoded struct {
 	name string
 	json string
 	err  error
+}
+
+// pickerID is the action ID of a users or conversations menu, which
+// carries the action itself, since a picker has no value of its own.
+func (e encoded) pickerID() string {
+	return e.name + "#" + e.json
 }
 
 func encode(action Action) encoded {
