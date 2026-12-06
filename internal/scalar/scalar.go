@@ -10,14 +10,13 @@ import (
 	"strings"
 )
 
-// maxExponent limits exponents and decimal shifts in [ParseRat] so compact or
-// huge inputs such as "1e1000000000" or millions of fractional digits cannot
-// allocate gigabytes of memory. The bound matches numeric.Parse and covers the
-// full float64 range ([-324, 308]).
+// [ParseRat] bounds exponents, decimal shifts, and significant digits so
+// compact or huge inputs such as "1e1000000000" or millions of fractional
+// digits cannot allocate gigabytes of memory. The exponent bound matches
+// numeric.Parse and covers the full float64 range ([-324, 308]).
 const (
 	maxExponent = 1000
-	// maxDigits limits the total significant digits accepted by [ParseRat].
-	maxDigits = 1000
+	maxDigits   = 1000
 )
 
 var ten = big.NewInt(10)
@@ -116,7 +115,7 @@ func ParseRat(s string) (*big.Rat, bool) {
 	}
 
 	whole, frac, _ := strings.Cut(body, ".")
-	if len(whole)+len(frac) == 0 || !allASCII(whole) || !allASCII(frac) {
+	if len(whole)+len(frac) == 0 || !allDigits(whole) || !allDigits(frac) {
 		return nil, false
 	}
 
@@ -136,9 +135,6 @@ func ParseRat(s string) (*big.Rat, bool) {
 		sig = strings.TrimLeft(frac, "0")
 		shift = exp - len(frac)
 	default:
-		if len(whole)+len(frac) > maxDigits {
-			return nil, false
-		}
 		sig = whole + frac
 		shift = exp - len(frac)
 	}
@@ -192,11 +188,7 @@ func ParseInt(value any, numberText string) (int64, bool) {
 		}
 		return 0, false
 	case float32:
-		f := float64(v)
-		if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < math.MinInt64 || f >= math.MaxInt64 {
-			return 0, false
-		}
-		return int64(f), true
+		return ParseInt(float64(v), "")
 	case float64:
 		if numberText != "" {
 			rat, ok := ParseRat(numberText)
@@ -232,42 +224,17 @@ func ParseUint(value any, numberText string) (val uint64, negative, ok bool) {
 	case uint64:
 		return v, false, true
 	case int:
-		if v < 0 {
-			return 0, true, false
-		}
-		return uint64(v), false, true
+		return signedToUint(v)
 	case int8:
-		if v < 0 {
-			return 0, true, false
-		}
-		return uint64(v), false, true
+		return signedToUint(v)
 	case int16:
-		if v < 0 {
-			return 0, true, false
-		}
-		return uint64(v), false, true
+		return signedToUint(v)
 	case int32:
-		if v < 0 {
-			return 0, true, false
-		}
-		return uint64(v), false, true
+		return signedToUint(v)
 	case int64:
-		if v < 0 {
-			return 0, true, false
-		}
-		return uint64(v), false, true
+		return signedToUint(v)
 	case float32:
-		f := float64(v)
-		if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
-			return 0, false, false
-		}
-		if f < 0 {
-			return 0, true, false
-		}
-		if f >= float64(uint64(1)<<63)*2 {
-			return 0, false, false
-		}
-		return uint64(f), false, true
+		return ParseUint(float64(v), "")
 	case float64:
 		if numberText != "" {
 			rat, parsed := ParseRat(numberText)
@@ -299,7 +266,7 @@ func ParseUint(value any, numberText string) (val uint64, negative, ok bool) {
 		}
 		if trimmed[0] == '-' {
 			rest := trimmed[1:]
-			if len(rest) == 0 || !allASCII(rest) {
+			if len(rest) == 0 || !allDigits(rest) {
 				return 0, false, false
 			}
 			if strings.TrimLeft(rest, "0") == "" {
@@ -320,6 +287,14 @@ func ParseUint(value any, numberText string) (val uint64, negative, ok bool) {
 	return 0, false, false
 }
 
+func signedToUint[T int | int8 | int16 | int32 | int64](v T) (val uint64, negative, ok bool) {
+	if v < 0 {
+		return 0, true, false
+	}
+
+	return uint64(v), false, true
+}
+
 func validDecimalSyntax(s string) bool {
 	if s == "" {
 		return false
@@ -336,7 +311,7 @@ func validDecimalSyntax(s string) bool {
 	}
 	whole, frac, _ := strings.Cut(body, ".")
 
-	return len(whole)+len(frac) > 0 && allASCII(whole) && allASCII(frac)
+	return len(whole)+len(frac) > 0 && allDigits(whole) && allDigits(frac)
 }
 
 func validSignedDigits(s string) bool {
@@ -344,10 +319,10 @@ func validSignedDigits(s string) bool {
 		s = s[1:]
 	}
 
-	return len(s) > 0 && allASCII(s)
+	return len(s) > 0 && allDigits(s)
 }
 
-func allASCII(s string) bool {
+func allDigits(s string) bool {
 	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return false

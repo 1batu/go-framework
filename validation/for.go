@@ -74,18 +74,7 @@ func forTarget(target any, fields ...FieldRules) Rules {
 		}
 		ptr, list, label, invalid := entry.FieldSpec()
 		info := lookup.lookup(ptr)
-		if label != "" {
-			if rs.labels == nil {
-				rs.labels = map[string]string{}
-			}
-			rs.labels[info.path] = label
-		}
-		if invalid != "" {
-			if rs.invalid == nil {
-				rs.invalid = map[string]string{}
-			}
-			rs.invalid[info.path] = invalid
-		}
+		rs.describe(info.path, label, invalid)
 		addFieldRules(&rs, &lookup, info.path, info.typ, list)
 	}
 
@@ -108,18 +97,7 @@ func addFieldRules(rs *Rules, idx *fastFieldLookup, path string, fieldType refle
 			elemType := elementType(idx.tIdx.root, path, fieldType)
 			itemPath := path + ".*"
 			itemRules, label, invalid := each.EachSpec()
-			if label != "" {
-				if rs.labels == nil {
-					rs.labels = map[string]string{}
-				}
-				rs.labels[itemPath] = label
-			}
-			if invalid != "" {
-				if rs.invalid == nil {
-					rs.invalid = map[string]string{}
-				}
-				rs.invalid[itemPath] = invalid
-			}
+			rs.describe(itemPath, label, invalid)
 			addFieldRules(rs, idx, itemPath, elemType, itemRules)
 			dest = nil
 			continue
@@ -133,6 +111,23 @@ func addFieldRules(rs *Rules, idx *fastFieldLookup, path string, fieldType refle
 			dest = rs.fieldRulesPtr(path, len(list))
 		}
 		*dest = append(*dest, r)
+	}
+}
+
+// describe sets the label and type-mismatch message of the field at path,
+// skipping empty ones.
+func (rs *Rules) describe(path, label, invalid string) {
+	if label != "" {
+		if rs.labels == nil {
+			rs.labels = map[string]string{}
+		}
+		rs.labels[path] = label
+	}
+	if invalid != "" {
+		if rs.invalid == nil {
+			rs.invalid = map[string]string{}
+		}
+		rs.invalid[path] = invalid
 	}
 }
 
@@ -404,29 +399,4 @@ func (idx *fieldIndex) lookup(ptr any) fieldInfo {
 	}
 
 	panic(fmt.Sprintf("validation: field pointer of type %T does not point to a field of %s (pass pointers to fields of the struct given to validation.For)", ptr, idx.root))
-}
-
-// matchesScopedPattern reports whether concrete path segments match a rule's
-// concrete base followed by its dot-separated pattern (where "*" matches any
-// single segment).
-func matchesScopedPattern(base []string, pattern string, segments []string) bool {
-	var patSegs []string
-	if pattern != "" {
-		patSegs = strings.Split(pattern, ".")
-	}
-	if len(base)+len(patSegs) != len(segments) {
-		return false
-	}
-	for i, b := range base {
-		if b != segments[i] {
-			return false
-		}
-	}
-	for i, p := range patSegs {
-		if p != "*" && p != segments[len(base)+i] {
-			return false
-		}
-	}
-
-	return true
 }

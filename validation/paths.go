@@ -191,10 +191,8 @@ type match struct {
 // with leftOut set so non-implicit rules evaluate against them without
 // triggering implicit presence rules on omitted containers.
 func (r *run) expand(base []string, pattern string) []match {
-	// Fast path: concrete (no wildcard) path — iterative walk without closure
-	// or per-step slice copies.
 	if !strings.Contains(pattern, "*") {
-		return r.expandConcrete(base, pattern)
+		return []match{r.expandConcrete(base, pattern)}
 	}
 
 	var patSegs []string
@@ -284,13 +282,7 @@ func (r *run) expand(base []string, pattern string) []match {
 		}
 		for i, key := range keys {
 			nextData, dataOK := childOf(dataNode, key)
-			var nextTarget reflect.Value
-			if curTarget.IsValid() && (curTarget.Kind() == reflect.Slice || curTarget.Kind() == reflect.Array) && i < curTarget.Len() && len(keys) == curTarget.Len() {
-				nextTarget = curTarget.Index(i)
-			} else {
-				nextTarget = targetChild(curTarget, dataNode, key)
-			}
-			visit(nextData, nextTarget, present && dataOK, leftOut, depth+1, append(path[:len(path):len(path)], key), append(stars[:len(stars):len(stars)], key))
+			visit(nextData, itemTarget(curTarget, dataNode, keys, i), present && dataOK, leftOut, depth+1, append(path[:len(path):len(path)], key), append(stars[:len(stars):len(stars)], key))
 		}
 	}
 	visit(r.data, r.target, true, false, 0, nil, nil)
@@ -298,12 +290,9 @@ func (r *run) expand(base []string, pattern string) []match {
 	return found
 }
 
-// expandConcrete resolves a wildcard-free base+pattern iteratively in one pass.
-func (r *run) expandConcrete(base []string, pattern string) []match {
-	return []match{r.expandOneConcrete(base, pattern)}
-}
-
-func (r *run) expandOneConcrete(base []string, pattern string) match {
+// expandConcrete resolves a wildcard-free pattern in one pass, without the
+// closure and per-step slice copies that wildcards need.
+func (r *run) expandConcrete(base []string, pattern string) match {
 	var path []string
 	var fullPath string
 	switch {
@@ -603,6 +592,18 @@ func targetChild(cur reflect.Value, dataNode any, seg string) reflect.Value {
 	}
 
 	return reflect.Value{}
+}
+
+// itemTarget returns the target element for the i-th of keys submitted for
+// cur. A slice or array whose length matches the submitted keys lines up by
+// position, so an index map such as {"5": ..., "9": ...} still reaches its
+// bound elements.
+func itemTarget(cur reflect.Value, node any, keys []string, i int) reflect.Value {
+	if cur.IsValid() && (cur.Kind() == reflect.Slice || cur.Kind() == reflect.Array) && i < cur.Len() && len(keys) == cur.Len() {
+		return cur.Index(i)
+	}
+
+	return targetChild(cur, node, keys[i])
 }
 
 func targetKeys(cur reflect.Value) []string {

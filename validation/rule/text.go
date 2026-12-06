@@ -395,39 +395,39 @@ func scalarTargets[T Scalar](values []T) []scalarTarget {
 	return out
 }
 
+// matchesNumber reports whether the number n, spelled text, equals target,
+// comparing exactly when both parse as numbers and by text otherwise.
+func (target scalarTarget) matchesNumber(n *big.Rat, text string) bool {
+	if n != nil {
+		if target.rat != nil {
+			return n.Cmp(target.rat) == 0
+		}
+		if tr, ok := scalar.ParseRat(target.text); ok {
+			return n.Cmp(tr) == 0
+		}
+	}
+
+	return text == target.text
+}
+
+// checkboxText returns how an HTML checkbox submits b.
+func checkboxText(b bool) string {
+	if b {
+		return "1"
+	}
+
+	return ""
+}
+
 func matchesBoundScalar(bound any, f validation.Field, target scalarTarget, allowCheckbox bool) (matched, handled bool) {
 	switch v := bound.(type) {
 	case numeric.Decimal:
-		if fr, ok := scalar.ParseRat(v.String()); ok {
-			if target.rat != nil {
-				return fr.Cmp(target.rat) == 0, true
-			}
-			if tr, ok := scalar.ParseRat(target.text); ok {
-				return fr.Cmp(tr) == 0, true
-			}
-		}
-		return v.String() == target.text, true
+		fr, _ := scalar.ParseRat(v.String())
+		return target.matchesNumber(fr, v.String()), true
 	case big.Int:
-		fr := new(big.Rat).SetInt(&v)
-		if target.rat != nil {
-			return fr.Cmp(target.rat) == 0, true
-		}
-		if tr, ok := scalar.ParseRat(target.text); ok {
-			return fr.Cmp(tr) == 0, true
-		}
-		return v.String() == target.text, true
+		return target.matchesNumber(new(big.Rat).SetInt(&v), v.String()), true
 	case *big.Int:
-		if v == nil {
-			return false, true
-		}
-		fr := new(big.Rat).SetInt(v)
-		if target.rat != nil {
-			return fr.Cmp(target.rat) == 0, true
-		}
-		if tr, ok := scalar.ParseRat(target.text); ok {
-			return fr.Cmp(tr) == 0, true
-		}
-		return v.String() == target.text, true
+		return v != nil && target.matchesNumber(new(big.Rat).SetInt(v), v.String()), true
 	case time.Time:
 		if parsed, ok := datetime.Time(target.text); ok {
 			return v.Equal(parsed), true
@@ -450,19 +450,11 @@ func matchesBoundScalar(bound any, f validation.Field, target scalarTarget, allo
 		if target.text == strconv.FormatBool(b) {
 			return true, true
 		}
-		return allowCheckbox && target.text == map[bool]string{true: "1", false: ""}[b], true
+		return allowCheckbox && target.text == checkboxText(b), true
 	case rv.Kind() == reflect.String:
 		return rv.String() == target.text, true
 	case rv.CanInt(), rv.CanUint(), rv.CanFloat():
-		if br := boundRat(rv); br != nil {
-			if target.rat != nil {
-				return br.Cmp(target.rat) == 0, true
-			}
-			if tr, ok := scalar.ParseRat(target.text); ok {
-				return br.Cmp(tr) == 0, true
-			}
-		}
-		return canonicalNumberString(rv) == target.text, true
+		return target.matchesNumber(boundRat(rv), canonicalNumberString(rv)), true
 	}
 
 	return false, false
@@ -503,14 +495,8 @@ func matchesScalar(f validation.Field, target scalarTarget, allowCheckbox bool) 
 		return f.String() == target.text
 	}
 
-	if b, ok := f.Value.(bool); ok {
-		if target.text == map[bool]string{true: "1", false: ""}[b] {
-			return true
-		}
-	} else if rv := reflect.ValueOf(f.Value); rv.Kind() == reflect.Bool {
-		if target.text == map[bool]string{true: "1", false: ""}[rv.Bool()] {
-			return true
-		}
+	if rv := reflect.ValueOf(f.Value); rv.Kind() == reflect.Bool && target.text == checkboxText(rv.Bool()) {
+		return true
 	}
 
 	return f.String() == target.text
