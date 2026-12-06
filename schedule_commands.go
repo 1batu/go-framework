@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"go.laravel.com/internal/telemetry"
 	"go.laravel.com/internal/terminal"
 	"go.laravel.com/schedule"
+	"go.laravel.com/str"
 )
 
 // buildSchedule builds the application's schedule from the packages' and
@@ -338,19 +338,11 @@ func fromNow(now, next time.Time) string {
 		{seconds / 3600, "hour"}, {seconds / 60, "minute"}, {seconds, "second"},
 	} {
 		if unit.count > 0 {
-			return plural(unit.count, unit.name) + " from now"
+			return fmt.Sprintf("%d %s from now", unit.count, str.Plural(unit.name, unit.count))
 		}
 	}
 
 	return "0 seconds from now"
-}
-
-func plural(n int, unit string) string {
-	if n == 1 {
-		return "1 " + unit
-	}
-
-	return strconv.Itoa(n) + " " + unit + "s"
 }
 
 type scheduleClearCacheCommand struct{ app *App }
