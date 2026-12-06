@@ -357,7 +357,7 @@ func assertGone(t *testing.T, output string) {
 		t.Fatalf("no process ID in %q", output)
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	// A killed program stays a zombie until whoever adopts it reaps it...
+	// A killed program stays a zombie until whoever adopts it reaps it.
 	for syscall.Kill(pid, 0) == nil && !zombie(pid) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the program the process started, %d, is still running", pid)

@@ -149,14 +149,21 @@ func originURL(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
-// displayURL returns u for logs and errors, keeping only its scheme and host
-// when c redacts URLs.
-func (c *Client) displayURL(u *url.URL) string {
-	if c.redactURL {
+// formatURL returns u for logs and errors, keeping only its scheme and host
+// when redactPath is true.
+func formatURL(u *url.URL, redactPath bool) string {
+	if u == nil {
+		return ""
+	}
+	if redactPath {
 		return originURL(u)
 	}
 
 	return redact(u.String())
+}
+
+func (c *Client) displayURL(u *url.URL) string {
+	return formatURL(u, c.redactURL)
 }
 
 // redactRawURL redacts an unvalidated URL string for resolve errors, keeping

@@ -233,7 +233,7 @@ func TestFakeS3Disks(t *testing.T) {
 	disk.AssertContents("exports/orders.csv", "id\n1\n")
 }
 
-// Without names, FakeDisk fakes the default disk, as Storage::fake() does.
+// Without names, FakeDisk fakes the default disk.
 func TestFakeDiskWithoutNamesFakesTheDefaultDisk(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Filesystems.Disks["s3"] = config.S3Disk{Bucket: "acme"}
