@@ -15,7 +15,6 @@ import (
 	"go.laravel.com/laraveltest"
 )
 
-// createUser asks for a user's details, as a command that creates one would.
 type createUser struct {
 	admin bool
 }
@@ -71,7 +70,6 @@ func TestACommandRunsWithScriptedAnswers(t *testing.T) {
 		AssertErrorOutputContains("Cancelled.")
 }
 
-// pickRoles asks which roles to grant, from a menu.
 type pickRoles struct{}
 
 func (pickRoles) Name() string        { return "roles:pick" }
@@ -110,8 +108,6 @@ func TestAMistakeOnTheCommandLineExitsWithStatus2(t *testing.T) {
 	commandClient(t).CommandArgs([]string{"user:create", "--admin=maybe"}).AssertExitCode(2)
 }
 
-// sendDigest fails with an error, as a command whose mail server refuses
-// the digest would.
 type sendDigest struct{}
 
 func (sendDigest) Name() string        { return "digest:send" }
@@ -187,7 +183,6 @@ func TestCommandSplitsTheLineAsAShellWould(t *testing.T) {
 	commandClient(t).Command(`help "user:create"`).AssertSuccessful().AssertOutputContains("Make the user an administrator")
 }
 
-// watchFeeds refreshes feeds until a signal it traps stops it.
 type watchFeeds struct{}
 
 func (watchFeeds) Name() string         { return "feeds:watch" }

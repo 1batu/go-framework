@@ -425,13 +425,11 @@ func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, strings.TrimSpace(fmt.Sprintf(format, args...)))
 }
 
-// Fatal records the failure and stops the goroutine, as t.Fatal does.
 func (r *recorder) Fatal(args ...any) {
 	r.Errorf("%s", fmt.Sprint(args...))
 	runtime.Goexit()
 }
 
-// Fatalf records the failure and stops the goroutine, as t.Fatalf does.
 func (r *recorder) Fatalf(format string, args ...any) {
 	r.Errorf(format, args...)
 	runtime.Goexit()
@@ -521,7 +519,6 @@ func TestHelperClaimsACopyInABubble(t *testing.T) {
 
 func TestRefreshDatabaseClaimsACopyInABubble(t *testing.T) {
 	servers(t, "laraveltest_bubble", func(t *testing.T, databaseURL, name string) {
-
 		helper := exec.Command(os.Args[0], "-test.run=^TestHelperClaimsACopyInABubble$", "-test.count=1")
 		helper.Env = append(os.Environ(), "LARAVELTEST_BUBBLE=1", "DATABASE_URL="+databaseURL)
 		if output, err := helper.CombinedOutput(); err != nil {
@@ -821,7 +818,6 @@ func TestRefreshDatabaseUsesTheConnectionThatDefaultNames(t *testing.T) {
 	client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
 	client.AssertDatabaseCount("laraveltest_flights", 2)
 
-	// A name that isn't a connection fails the test.
 	options.Config.Database.Default = "sqlit"
 	failing := &recorder{TB: t}
 	failing.run(func() { laraveltest.New(failing, options, laraveltest.RefreshDatabase) })
