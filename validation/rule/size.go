@@ -291,79 +291,55 @@ func (c Check) cmpFastNumber(val any) (bool, bool) {
 }
 
 func (c Check) cmpInt64(v int64) (bool, bool) {
-	switch c.sizeOp {
-	case sizeOpMin:
-		d, ok := boundCmpInt64(v, c.boundA, c.boundAKind)
-		return d >= 0, ok
-	case sizeOpMax:
-		d, ok := boundCmpInt64(v, c.boundA, c.boundAKind)
-		return d <= 0, ok
-	case sizeOpEq:
-		d, ok := boundCmpInt64(v, c.boundA, c.boundAKind)
-		return d == 0, ok
-	case sizeOpBetween:
-		lo, ok1 := boundCmpInt64(v, c.boundA, c.boundAKind)
-		hi, ok2 := boundCmpInt64(v, c.boundB, c.boundBKind)
-		return lo >= 0 && hi <= 0, ok1 && ok2
-	}
-
-	return false, false
+	return c.within(func(raw uint64, kind numBoundKind) (int, bool) { return boundCmpInt64(v, raw, kind) })
 }
 
 func (c Check) cmpUint64(v uint64) (bool, bool) {
-	switch c.sizeOp {
-	case sizeOpMin:
-		d, ok := boundCmpUint64(v, c.boundA, c.boundAKind)
-		return d >= 0, ok
-	case sizeOpMax:
-		d, ok := boundCmpUint64(v, c.boundA, c.boundAKind)
-		return d <= 0, ok
-	case sizeOpEq:
-		d, ok := boundCmpUint64(v, c.boundA, c.boundAKind)
-		return d == 0, ok
-	case sizeOpBetween:
-		lo, ok1 := boundCmpUint64(v, c.boundA, c.boundAKind)
-		hi, ok2 := boundCmpUint64(v, c.boundB, c.boundBKind)
-		return lo >= 0 && hi <= 0, ok1 && ok2
-	}
-
-	return false, false
+	return c.within(func(raw uint64, kind numBoundKind) (int, bool) { return boundCmpUint64(v, raw, kind) })
 }
 
 func (c Check) cmpFloat(size float64) bool {
-	a := boundFloat64(c.boundA, c.boundAKind)
-	switch c.sizeOp {
-	case sizeOpMin:
-		return size >= a
-	case sizeOpMax:
-		return size <= a
-	case sizeOpEq:
-		return size == a
-	case sizeOpBetween:
-		return size >= a && size <= boundFloat64(c.boundB, c.boundBKind)
-	}
+	ok, handled := c.within(func(raw uint64, kind numBoundKind) (int, bool) {
+		limit := boundFloat64(raw, kind)
+		if math.IsNaN(limit) {
+			return 0, false
+		}
+		return cmp.Compare(size, limit), true
+	})
 
-	return false
+	return ok && handled
 }
 
 func (c Check) cmpRat(size *big.Rat) bool {
+	ok, handled := c.within(func(raw uint64, kind numBoundKind) (int, bool) {
+		limit := numBoundRat(raw, kind)
+		if limit == nil {
+			return 0, false
+		}
+		return size.Cmp(limit), true
+	})
+
+	return ok && handled
+}
+
+// within reports whether a value lies within c's bounds, given order, which
+// compares the value with one bound. It also reports whether order could
+// compare the value with every bound.
+func (c Check) within(order func(raw uint64, kind numBoundKind) (int, bool)) (bool, bool) {
+	a, ok := order(c.boundA, c.boundAKind)
 	switch c.sizeOp {
 	case sizeOpMin:
-		limit := numBoundRat(c.boundA, c.boundAKind)
-		return limit != nil && size.Cmp(limit) >= 0
+		return a >= 0, ok
 	case sizeOpMax:
-		limit := numBoundRat(c.boundA, c.boundAKind)
-		return limit != nil && size.Cmp(limit) <= 0
+		return a <= 0, ok
 	case sizeOpEq:
-		want := numBoundRat(c.boundA, c.boundAKind)
-		return want != nil && size.Cmp(want) == 0
+		return a == 0, ok
 	case sizeOpBetween:
-		low := numBoundRat(c.boundA, c.boundAKind)
-		high := numBoundRat(c.boundB, c.boundBKind)
-		return low != nil && high != nil && size.Cmp(low) >= 0 && size.Cmp(high) <= 0
+		b, okB := order(c.boundB, c.boundBKind)
+		return a >= 0 && b <= 0, ok && okB
 	}
 
-	return false
+	return false, false
 }
 
 func (c Check) sizeReplace() map[string]string {
