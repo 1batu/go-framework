@@ -81,8 +81,8 @@ type Interaction struct {
 
 // Reply posts an ephemeral message visible only to the user who triggered the
 // interaction. It returns an error if message fails [Message.Validate], if the
-// interaction has no response URL, or if Slack rejects the reply (for example,
-// after the 30-minute window expires).
+// interaction has no response URL, or a [*RejectedError] if Slack rejects the
+// reply (for example, after the 30-minute window expires).
 func (i *Interaction) Reply(ctx context.Context, message Message) error {
 	return i.respond(ctx, Replied, message, "ephemeral", false)
 }
@@ -151,7 +151,7 @@ func (i *Interaction) post(ctx context.Context, body []byte) error {
 		return errors.New("slack: couldn't send the reply to Slack: no response arrived")
 	}
 	if !res.Successful() {
-		return fmt.Errorf("slack: Slack refused the reply with HTTP %d: %s", res.Status, res.Text())
+		return &RejectedError{Status: res.Status, Err: fmt.Errorf("slack: Slack refused the reply with HTTP %d: %s", res.Status, res.Text())}
 	}
 
 	return nil
