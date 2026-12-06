@@ -330,6 +330,9 @@ func (r *Registrar) QueueConnection(name string, connection queue.Connection) {
 	case !r.app && taken:
 		r.problems = append(r.problems, fmt.Errorf("the queue connection %s is already taken by another package", name))
 	default:
+		if r.queueConnections == nil {
+			r.queueConnections = map[string]queue.Connection{}
+		}
 		r.queueConnections[name] = connection
 	}
 }
@@ -363,7 +366,9 @@ func (r *Registrar) Ticks(ticks ...Tick) {
 //		s.Command("reports:generate").DailyAt("06:00")
 //	})
 func (r *Registrar) Schedule(define func(ctx context.Context, s *schedule.Schedule)) {
-	r.schedules = append(r.schedules, define)
+	if define != nil {
+		r.schedules = append(r.schedules, define)
+	}
 }
 
 // CacheStore registers a named [cache.Store] that CACHE_STORE or
@@ -476,22 +481,21 @@ func (r *Registrar) errors(own web.Errors) web.Errors {
 	if len(all) == 1 {
 		return own
 	}
-	// Render asks the application first, so it reads the list backwards.
-	slices.Reverse(all)
 
 	combined := web.Errors{
 		Ignore: func(err error) bool {
 			return slices.ContainsFunc(all, func(e web.Errors) bool { return e.Ignore != nil && e.Ignore(err) })
 		},
 		Report: func(ctx context.Context, err error) {
-			for _, e := range slices.Backward(all) {
+			for _, e := range all {
 				if e.Report != nil {
 					e.Report(ctx, err)
 				}
 			}
 		},
+		// Render asks the application first, then packages in reverse order.
 		Render: func(req *web.Request, err error) *web.Response {
-			for _, e := range all {
+			for _, e := range slices.Backward(all) {
 				if e.Render != nil {
 					if res := e.Render(req, err); res != nil {
 						return res
@@ -502,7 +506,7 @@ func (r *Registrar) errors(own web.Errors) web.Errors {
 			return nil
 		},
 		Respond: func(req *web.Request, res *web.Response, err error) *web.Response {
-			for _, e := range slices.Backward(all) {
+			for _, e := range all {
 				if e.Respond != nil {
 					if adjusted := e.Respond(req, res, err); adjusted != nil {
 						res = adjusted
@@ -555,8 +559,6 @@ func register(packages []Package, appRegister func(*Registrar) error, env *confi
 		cfg:    cfg,
 		assets: map[string]fs.FS{},
 		views:  map[string]fs.FS{},
-
-		queueConnections: map[string]queue.Connection{},
 	}
 
 	var errs []error
