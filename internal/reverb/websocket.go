@@ -130,7 +130,6 @@ type frameReader struct {
 	control [125]byte
 }
 
-// A frameHeader is what precedes a frame's payload.
 type frameHeader struct {
 	fin    bool
 	opcode byte
@@ -323,7 +322,6 @@ func closing(code uint16) frame {
 	return control(opClose, binary.BigEndian.AppendUint16(nil, code))
 }
 
-// payload returns the frame's payload, without its header.
 func (f frame) payload() []byte {
 	switch f[1] & 0x7F {
 	case 126:

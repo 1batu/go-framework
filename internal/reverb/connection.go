@@ -258,11 +258,9 @@ func (c *connection) read() {
 	for {
 		text, err := c.frames.next()
 		if err != nil {
-			var protocol protocolError
-			switch {
-			case errors.Is(err, errPeerClosed):
+			if errors.Is(err, errPeerClosed) {
 				final = closeFrame
-			case errors.As(err, &protocol):
+			} else if protocol, ok := errors.AsType[protocolError](err); ok {
 				final = closing(protocol.code)
 			}
 			break
@@ -321,7 +319,6 @@ func (c *connection) drain(w *bufio.Writer) bool {
 	}
 }
 
-// flush writes frames to the connection.
 func (c *connection) flush(w *bufio.Writer, frames []frame) bool {
 	// Moving the deadline costs as much as a small write, so it moves at most
 	// once a second, which leaves each write nine to ten seconds.
