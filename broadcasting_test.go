@@ -512,17 +512,13 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 }
 
 func TestAFakedEventDoesntBroadcast(t *testing.T) {
-	client := laraveltest.New(t, laravel.Options{
-		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-			route.Post("/ship", func(r *web.Request) *web.Response {
-				return web.Fail(event.Dispatch(r, OrderShipped{OrderID: 42}))
-			})
-		}},
-	})
+	client := laraveltest.New(t, laravel.Options{})
 	broadcasts := broadcasttest.New(client)
 	events := eventtest.New(client)
 
-	client.PostJSON("/api/ship", nil)
+	if err := event.Dispatch(client.Context(), OrderShipped{OrderID: 42}); err != nil {
+		t.Fatal(err)
+	}
 
 	events.AssertDispatched[OrderShipped]()
 	broadcasts.AssertNothingBroadcasted()
