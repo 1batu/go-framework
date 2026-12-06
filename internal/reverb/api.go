@@ -55,7 +55,7 @@ func (s *server) signed(prefix string, maxBody int64, handle func(http.ResponseW
 			return
 		}
 		// A malformed pair doesn't stop the others being read, and the
-		// signature then decides...
+		// signature then decides.
 		query, _ := url.ParseQuery(r.URL.RawQuery)
 		path := strings.TrimPrefix(r.URL.EscapedPath(), prefix)
 		if !verify(a.settings.Secret, r.Method, path, query, body, time.Now().Unix()) {
