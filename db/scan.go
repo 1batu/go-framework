@@ -182,8 +182,6 @@ const (
 	directFloat64
 	directFloat32
 	directBytes
-	directTime
-	directTimePtr
 	directPtrInt64
 	directPtrInt
 	directPtrString
@@ -372,10 +370,6 @@ func classifyDirect(t reflect.Type) directScanKind {
 		return directFloat32
 	case bytesType:
 		return directBytes
-	case timeType:
-		return directTime
-	case timePtrType:
-		return directTimePtr
 	case ptrInt64Type:
 		return directPtrInt64
 	case ptrIntType:
