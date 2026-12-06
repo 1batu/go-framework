@@ -141,20 +141,13 @@ func (r *Request) ValidateInInto(bag string, dst any, fields ...validation.Field
 
 var authorizeType = reflect.TypeFor[interface{ Authorize(r *Request) error }]()
 
-// authorize validates Authorize method placement/signatures across dst's struct
-// schema and runs Authorize on the root form and any anonymous embedded
-// structs or interfaces. Nested non-embedded structs defining Authorize panic
-// so authorization checks are never silently skipped.
+// authorize checks where dst's struct schema declares Authorize methods and
+// runs them on the root form and its anonymous embedded structs and
+// interfaces. A nested struct that isn't embedded panics when it defines
+// Authorize, so an authorization check is never silently skipped. dst is a
+// non-nil pointer to a struct.
 func (r *Request) authorize(dst any) error {
-	rv := reflect.ValueOf(dst)
-	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
-		if form, ok := dst.(interface{ Authorize(r *Request) error }); ok {
-			return form.Authorize(r)
-		}
-		return nil
-	}
-
-	elem := rv.Elem()
+	elem := reflect.ValueOf(dst).Elem()
 	checkAuthorizeSchema(elem.Type(), true, map[authSeenKey]bool{})
 
 	return r.authorizeStruct(elem, map[uintptr]bool{})
@@ -847,9 +840,6 @@ func (r *Request) check(dst any, validate bool, fields []validation.FieldRules) 
 	target := reflect.ValueOf(dst)
 	if target.Kind() != reflect.Pointer || target.IsNil() {
 		panic(fmt.Sprintf("web: Bind and Validate need a non-nil pointer, not %T", dst))
-	}
-	if validate && target.Elem().Kind() != reflect.Struct {
-		panic(fmt.Sprintf("web: Validate needs a non-nil pointer to a struct, not %T", dst))
 	}
 	dot.CheckSometimes(target.Elem().Type())
 	checkBindSchema(target.Elem().Type())
