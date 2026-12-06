@@ -309,7 +309,6 @@ func digits(name string, replace map[string]string, count func(int) bool) Check 
 	}
 }
 
-// stringValue extracts a string from a plain string or defined string type.
 func stringValue(value any) (string, bool) {
 	if value == nil {
 		return "", false
@@ -646,27 +645,20 @@ func equalBoundReflect(av, bv reflect.Value, seen map[seenPair]bool) bool {
 		if _, okB := numericRat(bi); okB {
 			return false
 		}
-		if av.Type() == bv.Type() {
-			if ta, okA := textMarshalerOf(av); okA {
-				if tb, okB := textMarshalerOf(bv); okB {
-					ab, errA := ta.MarshalText()
-					bb, errB := tb.MarshalText()
-					if errA == nil && errB == nil {
-						return string(ab) == string(bb)
-					}
+		switch {
+		case av.Type() == bv.Type():
+			if aText, okA := marshalText(av); okA {
+				if bText, okB := marshalText(bv); okB {
+					return aText == bText
 				}
 			}
-		} else if bv.Type() == plainStringType {
-			if ta, okA := textMarshalerOf(av); okA {
-				if ab, errA := ta.MarshalText(); errA == nil {
-					return string(ab) == bv.String()
-				}
+		case bv.Type() == plainStringType:
+			if aText, okA := marshalText(av); okA {
+				return aText == bv.String()
 			}
-		} else if av.Type() == plainStringType {
-			if tb, okB := textMarshalerOf(bv); okB {
-				if bb, errB := tb.MarshalText(); errB == nil {
-					return av.String() == string(bb)
-				}
+		case av.Type() == plainStringType:
+			if bText, okB := marshalText(bv); okB {
+				return av.String() == bText
 			}
 		}
 	}
@@ -759,6 +751,19 @@ func unexportedOnly(v reflect.Value) any {
 	return cp.Interface()
 }
 
+func marshalText(rv reflect.Value) (string, bool) {
+	tm, ok := textMarshalerOf(rv)
+	if !ok {
+		return "", false
+	}
+	text, err := tm.MarshalText()
+	if err != nil {
+		return "", false
+	}
+
+	return string(text), true
+}
+
 func textMarshalerOf(rv reflect.Value) (encoding.TextMarshaler, bool) {
 	if !rv.IsValid() || !rv.CanInterface() || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
 		return nil, false
@@ -832,7 +837,6 @@ func canonicalNumberString(rv reflect.Value) string {
 	return ""
 }
 
-// chosen reports whether a field's value matches any target in values.
 func chosen(values []scalarTarget, f validation.Field) bool {
 	return slices.ContainsFunc(values, func(target scalarTarget) bool {
 		return matchesScalar(f, target, true)
@@ -847,33 +851,11 @@ func everyItem(f validation.Field, passes func(validation.Field) bool) bool {
 	return passes(f)
 }
 
-// texts returns values as a request sends them: in their MarshalText form,
-// or else as their number, bool, or string, whatever their String methods
-// say.
-func texts[T Scalar](values []T) []string {
-	texts := make([]string, len(values))
-	for i, value := range values {
-		v := reflect.ValueOf(value)
-		if marshaler, ok := textMarshalerOf(v); ok {
-			if text, err := marshaler.MarshalText(); err == nil {
-				texts[i] = string(text)
-				continue
-			}
-		}
-
-		switch {
-		case v.Kind() == reflect.String:
-			texts[i] = v.String()
-		case v.Kind() == reflect.Bool:
-			texts[i] = strconv.FormatBool(v.Bool())
-		case v.CanInt():
-			texts[i] = strconv.FormatInt(v.Int(), 10)
-		case v.CanUint():
-			texts[i] = strconv.FormatUint(v.Uint(), 10)
-		default:
-			texts[i] = strconv.FormatFloat(v.Float(), 'f', -1, v.Type().Bits())
-		}
+func targetTexts(targets []scalarTarget) []string {
+	out := make([]string, len(targets))
+	for i, target := range targets {
+		out[i] = target.text
 	}
 
-	return texts
+	return out
 }

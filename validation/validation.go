@@ -348,7 +348,6 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	return run.ordered(failed), nil
 }
 
-// A planned check runs one rule group on one concrete field.
 type planned struct {
 	found   match
 	group   ruleGroupEntry
@@ -484,7 +483,6 @@ func (in Input) Mismatches() Errors {
 	return run.ordered(failed)
 }
 
-// newRun returns a run over in with no rules yet.
 func newRun(in Input) *run {
 	var target reflect.Value
 	var root reflect.Type
@@ -549,7 +547,6 @@ type omittedCheckState struct {
 	submitted []string
 }
 
-// run is one call to Validate.
 type run struct {
 	groups                   []ruleGroupEntry
 	labels                   []scopedText
@@ -590,7 +587,6 @@ func (r *run) hasDefaultAt(segments []string) bool {
 	return ok
 }
 
-// field returns the field at ptr in the input.
 func (r *run) field(ptr jsontext.Pointer) Field {
 	segments := segmentsOf(ptr)
 	place, _ := walkSegments(r.root, segments, false)

@@ -125,8 +125,6 @@ func (r *run) labelOf(path string, segments []string) string {
 	return defaultLabel(path, segments)
 }
 
-// scopedTextAt returns the text of the first entry whose pattern matches
-// segments.
 func scopedTextAt(entries []scopedText, segments []string) (string, bool) {
 	for _, entry := range entries {
 		if matchesScopedPattern(entry.base, entry.pattern, segments) {
