@@ -74,9 +74,9 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 	g := &guard[U]{accounts: accounts, username: username, session: r.Session()}
 	if sent, err := r.Cookie(rememberCookie); err == nil {
-		var remembered remembered
-		if json.Unmarshal([]byte(sent.Value), &remembered) == nil {
-			g.sent = &remembered
+		var parsed remembered
+		if json.Unmarshal([]byte(sent.Value), &parsed) == nil {
+			g.sent = &parsed
 		}
 	}
 	user, acting := actingAs[U](r.Context())
@@ -208,8 +208,6 @@ func accountsOf[U any](r *web.Request) (accounts[U], error) {
 	return newAccounts[U](r, "email")
 }
 
-// newAccounts returns the application's accounts of type U, whose
-// ModelUsers find users by the username column.
 func newAccounts[U any](r *web.Request, username string) (accounts[U], error) {
 	encrypter, err := crypt.From(r)
 	if err != nil {
@@ -278,7 +276,6 @@ type guard[U any] struct {
 	queued *http.Cookie
 }
 
-// currentUser returns a copy of the logged-in user, or nil for a guest.
 func (g *guard[U]) currentUser() *U {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -333,7 +330,6 @@ func (g *guard[U]) load(ctx context.Context) (*U, error) {
 	return user, nil
 }
 
-// rememberedBy reports whether the remember cookie is the user's.
 func (g *guard[U]) rememberedBy(user *U, sent *remembered) bool {
 	token := fieldsOf(user).rememberToken()
 	matches := token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(sent.Token)) == 1
@@ -354,7 +350,10 @@ func (g *guard[U]) set(user *U) {
 	g.user = user
 }
 
-// userID returns the logged-in user's ID as text, or "" for a guest.
+func (g *guard[U]) userType() string {
+	return typeName[U]()
+}
+
 func (g *guard[U]) userID() string {
 	g.mu.Lock()
 	user := g.user
@@ -568,7 +567,6 @@ func hmacSHA256(key []byte, value string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// newToken returns a random remember token.
 func newToken() string {
 	return rand.Text() + rand.Text()
 }
