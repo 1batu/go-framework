@@ -23,7 +23,7 @@ func TestATableWrapsAllButItsFirstColumnToTheWidth(t *testing.T) {
 
 	// Narrower than the first column, the table keeps the first column
 	// whole and gives each other column the narrowest width. A word longer
-	// than its column fills what the line has left, as Rust's tables do.
+	// than its column fills what the line has left.
 	want = "" +
 		"Task              Schedule  Command\n" +
 		"reports:generate  0 6 * *   app repo\n" +
