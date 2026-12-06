@@ -151,7 +151,6 @@ func (s *s3) signer(region string) aws.Signer {
 	return aws.Signer{Credentials: s.credentials, Region: region, Service: "s3"}
 }
 
-// object returns the URL of key in the bucket.
 func (s *s3) object(region, key string, query url.Values) *url.URL {
 	link := s.base(region)
 	link.Path += "/" + key
