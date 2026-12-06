@@ -42,7 +42,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"io"
 	"strings"
 	"sync"
 
@@ -359,24 +358,14 @@ type payload struct {
 	Tag   string `json:"tag"`
 }
 
-func (e *Encrypter) macInto(keyIdx int, iv, value []byte, dst *[sha256.Size]byte) []byte {
-	h := e.macPools[keyIdx].Get().(hash.Hash)
+// mac writes the HMAC-SHA256 of iv and value under key i into dst.
+func (e *Encrypter) mac(i int, iv, value []byte, dst *[sha256.Size]byte) []byte {
+	h := e.macPools[i].Get().(hash.Hash)
 	h.Reset()
 	h.Write(iv)
 	h.Write(value)
 	sum := h.Sum(dst[:0])
-	e.macPools[keyIdx].Put(h)
-
-	return sum
-}
-
-func (e *Encrypter) macStringInto(keyIdx int, iv, value string, dst *[sha256.Size]byte) []byte {
-	h := e.macPools[keyIdx].Get().(hash.Hash)
-	h.Reset()
-	_, _ = io.WriteString(h, iv)
-	_, _ = io.WriteString(h, value)
-	sum := h.Sum(dst[:0])
-	e.macPools[keyIdx].Put(h)
+	e.macPools[i].Put(h)
 
 	return sum
 }
@@ -400,45 +389,25 @@ func (e *Encrypter) encrypt(plaintext []byte) string {
 	var tagB64 []byte
 
 	if e.cipher.aead() {
-		var dst []byte
-		if len(plaintext)+gcmTagSize <= len(padStack) {
-			dst = padStack[:0]
-		}
-		sealed := e.aeads[0].Seal(dst, iv, plaintext, nil)
+		sealed := e.aeads[0].Seal(buffer(padStack[:], len(plaintext)+gcmTagSize)[:0], iv, plaintext, nil)
 		tagAt := len(sealed) - gcmTagSize
-		need := base64.StdEncoding.EncodedLen(tagAt)
-		if need <= len(valB64Stack) {
-			valB64 = valB64Stack[:need]
-		} else {
-			valB64 = make([]byte, need)
-		}
+		valB64 = buffer(valB64Stack[:], base64.StdEncoding.EncodedLen(tagAt))
 		base64.StdEncoding.Encode(valB64, sealed[:tagAt])
 		tagLen := base64.StdEncoding.EncodedLen(gcmTagSize)
 		base64.StdEncoding.Encode(tagB64Buf[:tagLen], sealed[tagAt:])
 		tagB64 = tagB64Buf[:tagLen]
 	} else {
 		n := aes.BlockSize - len(plaintext)%aes.BlockSize
-		paddedLen := len(plaintext) + n
-		var padded []byte
-		if paddedLen <= len(padStack) {
-			padded = padStack[:paddedLen]
-		} else {
-			padded = make([]byte, paddedLen)
-		}
+		padded := buffer(padStack[:], len(plaintext)+n)
 		copy(padded, plaintext)
-		for i := len(plaintext); i < paddedLen; i++ {
+		for i := len(plaintext); i < len(padded); i++ {
 			padded[i] = byte(n)
 		}
 		cipher.NewCBCEncrypter(e.blocks[0], iv).CryptBlocks(padded, padded)
-		need := base64.StdEncoding.EncodedLen(paddedLen)
-		if need <= len(valB64Stack) {
-			valB64 = valB64Stack[:need]
-		} else {
-			valB64 = make([]byte, need)
-		}
+		valB64 = buffer(valB64Stack[:], base64.StdEncoding.EncodedLen(len(padded)))
 		base64.StdEncoding.Encode(valB64, padded)
 		var sum [sha256.Size]byte
-		hex.Encode(macHexBuf[:], e.macInto(0, ivB64, valB64, &sum))
+		hex.Encode(macHexBuf[:], e.mac(0, ivB64, valB64, &sum))
 		macHex = macHexBuf[:]
 	}
 
@@ -446,12 +415,7 @@ func (e *Encrypter) encrypt(plaintext []byte) string {
 	// {"iv":"...","value":"...","mac":"...","tag":"..."}
 	jsonLen := 35 + len(ivB64) + len(valB64) + len(macHex) + len(tagB64)
 	var jsonStack [512]byte
-	var buf []byte
-	if jsonLen <= len(jsonStack) {
-		buf = jsonStack[:0]
-	} else {
-		buf = make([]byte, 0, jsonLen)
-	}
+	buf := buffer(jsonStack[:], jsonLen)[:0]
 	buf = append(buf, `{"iv":"`...)
 	buf = append(buf, ivB64...)
 	buf = append(buf, `","value":"`...)
@@ -463,6 +427,16 @@ func (e *Encrypter) encrypt(plaintext []byte) string {
 	buf = append(buf, `"}`...)
 
 	return base64.StdEncoding.EncodeToString(buf)
+}
+
+// buffer returns the first n bytes of stack, or a new slice when stack is too
+// small.
+func buffer(stack []byte, n int) []byte {
+	if n <= len(stack) {
+		return stack[:n]
+	}
+
+	return make([]byte, n)
 }
 
 // newBlocks returns the AES cipher of each key, which parseKey checked is an
@@ -516,24 +490,18 @@ func (e *Encrypter) decryptCBC(p payload, iv, ciphertext, tag []byte) ([]byte, b
 		return nil, false, ErrDecrypt
 	}
 
-	var wantBuf [sha256.Size]byte
-	var want []byte
-	if len(p.MAC) == sha256.Size*2 {
-		if _, err := hex.Decode(wantBuf[:], []byte(p.MAC)); err != nil {
-			return nil, false, ErrInvalidMAC
-		}
-		want = wantBuf[:]
-	} else {
-		var err error
-		want, err = hex.DecodeString(p.MAC)
-		if err != nil {
-			return nil, false, ErrInvalidMAC
-		}
+	var want [sha256.Size]byte
+	if len(p.MAC) != hex.EncodedLen(len(want)) {
+		return nil, false, ErrInvalidMAC
+	}
+	if _, err := hex.Decode(want[:], []byte(p.MAC)); err != nil {
+		return nil, false, ErrInvalidMAC
 	}
 
+	iv64, value64 := []byte(p.IV), []byte(p.Value)
 	var sum [sha256.Size]byte
 	for i := range e.keys {
-		if !hmac.Equal(e.macStringInto(i, p.IV, p.Value, &sum), want) {
+		if !hmac.Equal(e.mac(i, iv64, value64, &sum), want[:]) {
 			continue
 		}
 		if len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
