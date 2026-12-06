@@ -192,11 +192,7 @@ func (s *schema) hasMorphOn(conn *db.DB, q *db.Query, r *relation, exists bool, 
 	}
 
 	for _, m := range models {
-		sub := db.TableSub(keys(m), "laravel_exists").
-			SelectRaw("1").
-			Where(typeColumn, "=", m.name).
-			WhereColumn("laravel_exists.laravel_key", "=", keyColumn)
-		q = q.WhereNotExists(sub)
+		q = q.WhereNotExists(existsSubquery(keyColumn, keys(m)).Where(typeColumn, "=", m.name))
 	}
 
 	return q
