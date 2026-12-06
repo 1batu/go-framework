@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -140,16 +139,6 @@ func TestACommandsErrorIsPrintedOnStandardErrorAsItIsWhenItRuns(t *testing.T) {
 	}
 }
 
-// recording is a test that records its failures instead of failing.
-type recording struct {
-	testing.TB
-	failures []string
-}
-
-func (r *recording) Errorf(format string, args ...any) {
-	r.failures = append(r.failures, fmt.Sprintf(format, args...))
-}
-
 func TestAnswersThatDontMatchTheQuestionsFailTheTest(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -177,13 +166,13 @@ func TestAnswersThatDontMatchTheQuestionsFailTheTest(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			recorder := &recording{TB: t}
-			client := laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}})
+			failing := &recorder{TB: t}
+			client := laraveltest.New(failing, laravel.Options{Commands: []laravel.Command{&createUser{}}})
 
 			client.Command("user:create", test.answers...)
 
-			if !strings.Contains(strings.Join(recorder.failures, "\n"), test.want) {
-				t.Errorf("the test recorded %q, want a failure containing %q", recorder.failures, test.want)
+			if !strings.Contains(strings.Join(failing.failures, "\n"), test.want) {
+				t.Errorf("the test recorded %q, want a failure containing %q", failing.failures, test.want)
 			}
 		})
 	}
@@ -223,14 +212,14 @@ func TestASignalReachesACommandThatTrapsIt(t *testing.T) {
 		AssertErrorOutputContains("Stopped on interrupt.").
 		AssertOutputMissing("Stopped")
 
-	recorder := &recording{TB: t}
-	laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
+	failing := &recorder{TB: t}
+	laraveltest.New(failing, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
 		Command("user:create --admin", laraveltest.Signal(syscall.SIGHUP),
 			laraveltest.Answer("What is the user's name?", "Taylor"),
 			laraveltest.Answer("Create the user?", "yes"),
 		)
-	if want := "the command didn't receive the signal hangup"; !strings.Contains(strings.Join(recorder.failures, "\n"), want) {
-		t.Errorf("the test recorded %q, want %q", recorder.failures, want)
+	if want := "the command didn't receive the signal hangup"; !strings.Contains(strings.Join(failing.failures, "\n"), want) {
+		t.Errorf("the test recorded %q, want %q", failing.failures, want)
 	}
 }
 
@@ -252,32 +241,22 @@ func TestOutputMissingAssertions(t *testing.T) {
 		{"anything", "yes", func(r *laraveltest.CommandResult) { r.AssertNoOutput() }, "the command printed output, want none"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			recorder := &recording{TB: t}
-			result := laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
+			failing := &recorder{TB: t}
+			result := laraveltest.New(failing, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
 				Command("user:create",
 					laraveltest.Answer("What is the user's name?", "Taylor"),
 					laraveltest.Answer("Create the user?", test.confirm),
 				)
 			test.assert(result)
-			if !strings.Contains(strings.Join(recorder.failures, "\n"), test.want) {
-				t.Errorf("the test recorded %q, want %q", recorder.failures, test.want)
+			if !strings.Contains(strings.Join(failing.failures, "\n"), test.want) {
+				t.Errorf("the test recorded %q, want %q", failing.failures, test.want)
 			}
 		})
 	}
 }
 
-// failures is a testing.TB that keeps the failures reported to it.
-type failures struct {
-	testing.TB
-	messages []string
-}
-
-func (f *failures) Errorf(format string, args ...any) {
-	f.messages = append(f.messages, fmt.Sprintf(format, args...))
-}
-
 func TestAnOutputAssertionNamesTheStreamThatHasTheText(t *testing.T) {
-	failing := &failures{TB: t}
+	failing := &recorder{TB: t}
 	client := laraveltest.New(failing, laravel.Options{Commands: []laravel.Command{&createUser{}}})
 
 	// "User created." is a message, on standard error, and the user's line
@@ -288,12 +267,12 @@ func TestAnOutputAssertionNamesTheStreamThatHasTheText(t *testing.T) {
 		AssertOutputContains("Not printed")
 
 	want := []string{"check them with AssertErrorOutputContains", "check it with AssertOutputContains", ""}
-	if len(failing.messages) != len(want) {
-		t.Fatalf("%d assertions failed, want %d: %q", len(failing.messages), len(want), failing.messages)
+	if len(failing.failures) != len(want) {
+		t.Fatalf("%d assertions failed, want %d: %q", len(failing.failures), len(want), failing.failures)
 	}
 	for i, hint := range want {
-		if hint == "" && strings.Contains(failing.messages[i], "check") || !strings.Contains(failing.messages[i], hint) {
-			t.Errorf("failure %d is %q, want the hint %q", i, failing.messages[i], hint)
+		if hint == "" && strings.Contains(failing.failures[i], "check") || !strings.Contains(failing.failures[i], hint) {
+			t.Errorf("failure %d is %q, want the hint %q", i, failing.failures[i], hint)
 		}
 	}
 }
