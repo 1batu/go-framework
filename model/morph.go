@@ -59,7 +59,7 @@ func FindMorph[I any](ctx context.Context, name string, key any) (I, error) {
 	}
 
 	found := reflect.New(t)
-	err := db.Table(s.table).Select(s.columns...).Where(s.table+"."+s.key.Column, "=", key).FirstInto(ctx, found.Interface())
+	err := s.baseQuery.Where(s.table+"."+s.key.Column, "=", key).FirstInto(ctx, found.Interface())
 	if err != nil {
 		return zero, err
 	}
@@ -178,7 +178,7 @@ func (s *schema) hasMorphOn(conn *db.DB, q *db.Query, r *relation, exists bool, 
 		return q.WhereGroup(func(g *db.Query) *db.Query {
 			for i, m := range models {
 				refers := func(g *db.Query) *db.Query {
-					return whereExists(g.Where(typeColumn, "=", m.name), keyColumn, keys(m))
+					return g.Where(typeColumn, "=", m.name).WhereExists(existsSubquery(keyColumn, keys(m)))
 				}
 				if i == 0 {
 					g = g.WhereGroup(refers)
@@ -233,7 +233,7 @@ func (s *schema) loadMorph(ctx context.Context, models []reflect.Value, r *relat
 			continue
 		}
 		related := schemaFor(m.typ)
-		q := db.Table(related.table).Select(related.columns...).WhereIn(related.table+"."+related.key.Column, keys[m.name])
+		q := related.baseQuery.WhereIn(related.table+"."+related.key.Column, keys[m.name])
 		var nested loading
 		if query := g.queryFor(m.typ); query != nil {
 			q, nested = query(q)
