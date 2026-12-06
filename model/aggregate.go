@@ -337,38 +337,40 @@ func correlatedAggregate(ctx context.Context, parent *schema, r *relation, relat
 		}
 
 		col := related.column(a.column)
-		dialect := db.From(ctx).Dialect()
-		mysqlLike := dialect == db.MySQL || dialect == db.MariaDB
-
+		keyCol, valCol := k.remote, col
 		if shadows {
 			inner := q.Reselect(k.remote+" as laravel_key", col+" as laravel_value").Reorder()
-			outer := db.TableSub(inner, "laravel_agg")
-			if mysqlLike {
-				outer = outer.Select("laravel_agg.laravel_value").
-					WhereNotNull("laravel_agg.laravel_value").
-					WhereColumn("laravel_agg.laravel_key", "=", outerLocal)
-				if a.fn == "max" {
-					return outer.OrderByDesc("laravel_agg.laravel_key").OrderByDesc("laravel_agg.laravel_value").Limit(1), false, true
-				}
-				return outer.OrderBy("laravel_agg.laravel_key").OrderBy("laravel_agg.laravel_value").Limit(1), false, true
-			}
-			return outer.SelectRaw(a.fn+"("+dialect.Quote("laravel_agg.laravel_value")+")").
-				WhereColumn("laravel_agg.laravel_key", "=", outerLocal), false, true
+			q = db.TableSub(inner, "laravel_agg")
+			keyCol, valCol = "laravel_agg.laravel_key", "laravel_agg.laravel_value"
+		} else {
+			q = q.Reorder()
 		}
 
-		if mysqlLike {
-			sub := q.Reselect(col).WhereNotNull(col).WhereColumn(k.remote, "=", outerLocal).Reorder()
-			if a.fn == "max" {
-				return sub.OrderByDesc(k.remote).OrderByDesc(col).Limit(1), false, true
-			}
-			return sub.OrderBy(k.remote).OrderBy(col).Limit(1), false, true
-		}
-
-		return q.Reselect().SelectRaw(a.fn+"("+dialect.Quote(col)+")").WhereColumn(k.remote, "=", outerLocal).Reorder(), false, true
+		return extremeQuery(q.WhereColumn(keyCol, "=", outerLocal), db.From(ctx).Dialect(), a.fn, keyCol, valCol, ""), false, true
 
 	default:
 		return nil, false, false
 	}
+}
+
+// extremeQuery projects the minimum or maximum value of valCol from q. On
+// MySQL and MariaDB, an ordered LIMIT 1 query lets the optimizer use an index
+// on (keyCol, valCol) rather than scanning every matching row.
+func extremeQuery(q *db.Query, dialect db.Dialect, fn, keyCol, valCol, alias string) *db.Query {
+	suffix := ""
+	if alias != "" {
+		suffix = " as " + alias
+	}
+	if dialect == db.MySQL || dialect == db.MariaDB {
+		q = q.Reselect(valCol + suffix).WhereNotNull(valCol)
+		if fn == "max" {
+			return q.OrderByDesc(keyCol).OrderByDesc(valCol).Limit(1)
+		}
+
+		return q.OrderBy(keyCol).OrderBy(valCol).Limit(1)
+	}
+
+	return q.Reselect().SelectRaw(fn + "(" + dialect.Quote(valCol) + ")" + suffix)
 }
 
 // setAggregateField assigns one loaded aggregate value to target, handling
@@ -434,19 +436,8 @@ func (s *schema) loadAggregate(ctx context.Context, models []reflect.Value, a ag
 				}
 				values[keyString(key)] = reflect.ValueOf(found)
 			} else {
-				col := related.column(a.column)
-				dialect := db.From(ctx).Dialect()
-				single := r.scoped(r.base(s, related), related).Where(k.remote, "=", key).Reorder()
-				if dialect == db.MySQL || dialect == db.MariaDB {
-					single = single.Reselect(col + " as laravel_value").WhereNotNull(col)
-					if a.fn == "max" {
-						single = single.OrderByDesc(k.remote).OrderByDesc(col).Limit(1)
-					} else {
-						single = single.OrderBy(k.remote).OrderBy(col).Limit(1)
-					}
-				} else {
-					single = single.Reselect().SelectRaw(a.fn + "(" + dialect.Quote(col) + ") as laravel_value")
-				}
+				base := r.scoped(r.base(s, related), related).Where(k.remote, "=", key).Reorder()
+				single := extremeQuery(base, db.From(ctx).Dialect(), a.fn, k.remote, related.column(a.column), "laravel_value")
 				rows := reflect.New(reflect.SliceOf(reflect.StructOf([]reflect.StructField{
 					{Name: "LaravelValue", Type: reflect.PointerTo(scanType), Tag: `db:"laravel_value"`},
 				}))).Elem()
