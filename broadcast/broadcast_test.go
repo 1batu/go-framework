@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -59,15 +60,8 @@ func reverb(t *testing.T, status int) (*broadcast.Reverb, func() []published) {
 		}
 		signature := query.Get("auth_signature")
 		query.Del("auth_signature")
-		keys := slices.Sorted(func(yield func(string) bool) {
-			for key := range query {
-				if !yield(key) {
-					return
-				}
-			}
-		})
 		var pairs []string
-		for _, key := range keys {
+		for _, key := range slices.Sorted(maps.Keys(query)) {
 			pairs = append(pairs, key+"="+query.Get(key))
 		}
 		mac := hmac.New(sha256.New, []byte(settings.Secret))

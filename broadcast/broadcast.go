@@ -341,12 +341,10 @@ func (b *Broadcaster) bind(ctx context.Context, function string) *Broadcaster {
 	return &bound
 }
 
-// connectionName is the connection b publishes through.
 func (b *Broadcaster) connectionName() string {
 	return cmp.Or(b.via, b.app.options.Default)
 }
 
-// queued returns message as b queues it.
 func (b *Broadcaster) queued(message Message) QueuedMessage {
 	return QueuedMessage{
 		Message:         message,

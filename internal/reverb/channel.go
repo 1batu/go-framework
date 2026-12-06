@@ -46,7 +46,6 @@ type member struct {
 	info jsontext.Value
 }
 
-// A subscriber is a connection's subscription to a channel.
 type subscriber struct {
 	socket string
 	out    *outbox

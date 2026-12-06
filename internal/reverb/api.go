@@ -383,10 +383,9 @@ func (e *fieldErrors) respond(w http.ResponseWriter) bool {
 	o := newObject(nil)
 	for _, field := range e.fields {
 		o.key(field)
+		o.b = append(o.b, '[')
 		for i, message := range e.messages[field] {
-			if i == 0 {
-				o.b = append(o.b, '[')
-			} else {
+			if i > 0 {
 				o.b = append(o.b, ',')
 			}
 			o.b = quote(o.b, message)
