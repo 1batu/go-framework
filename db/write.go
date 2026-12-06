@@ -229,8 +229,8 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 	}
 	rows = resolveRows(rows)
 	columns := make([]string, 0, len(rows[0]))
-	for k := range rows[0] {
-		columns = append(columns, k)
+	for column := range rows[0] {
+		columns = append(columns, column)
 	}
 	slices.Sort(columns)
 	if len(columns) == 0 {
@@ -242,11 +242,7 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 	sb.Grow(len(verb) + len(q.table) + len(columns)*16 + len(rows)*len(columns)*4 + 32)
 	sb.WriteString(verb)
 	sb.WriteByte(' ')
-	if d == MySQL || d == MariaDB {
-		d.writeQuoted(&sb, q.tableName())
-	} else {
-		d.writeQuoted(&sb, q.table)
-	}
+	d.writeQuoted(&sb, q.into(d))
 	sb.WriteString(" (")
 	for i, col := range columns {
 		if i > 0 {
@@ -286,12 +282,12 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 
 // into returns the table an insert writes to. MySQL and MariaDB refuse an
 // alias there, so they leave out the alias of a table such as "users as u".
-func (q *Query) into(conn *DB) string {
-	if conn.dialect == MySQL || conn.dialect == MariaDB {
-		return conn.quote(q.tableName())
+func (q *Query) into(d Dialect) string {
+	if d == MySQL || d == MariaDB {
+		return q.tableName()
 	}
 
-	return conn.quote(q.table)
+	return q.table
 }
 
 // InsertUsing inserts the rows selected by query into columns (in select order)
@@ -310,7 +306,7 @@ func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query)
 		return 0, err
 	}
 
-	into := q.into(conn)
+	into := conn.quote(q.into(conn.dialect))
 	if len(columns) > 0 {
 		into += " (" + conn.quoteAll(columns) + ")"
 	}
