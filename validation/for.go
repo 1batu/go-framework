@@ -114,8 +114,6 @@ func addFieldRules(rs *Rules, idx *fastFieldLookup, path string, fieldType refle
 	}
 }
 
-// describe sets the label and type-mismatch message of the field at path,
-// skipping empty ones.
 func (rs *Rules) describe(path, label, invalid string) {
 	if label != "" {
 		if rs.labels == nil {
@@ -197,7 +195,7 @@ func (idx *typeFieldIndex) walkType(t reflect.Type, baseOffset uintptr, prefix, 
 		totalOff := baseOffset + off
 		path := join(prefix, f.Name)
 		ambiguousName := ambiguousParent
-		if strings.Contains(f.Name, ".") || f.Name == "*" {
+		if hasPathSyntax(f.Name) {
 			ambiguousName = f.Name
 		}
 		key := offsetKey{offset: totalOff, typ: f.Type}
@@ -213,16 +211,18 @@ func (idx *typeFieldIndex) walkType(t reflect.Type, baseOffset uintptr, prefix, 
 	}
 }
 
+func hasPathSyntax(name string) bool {
+	return strings.Contains(name, ".") || name == "*"
+}
+
 // fieldOffset computes the byte offset of index from struct type t, reporting
 // ptrEmbed=true if any intermediate step crosses an embedded pointer.
 func fieldOffset(t reflect.Type, index []int) (uintptr, bool) {
 	var off uintptr
 	cur := t
 	for i, x := range index {
-		if i > 0 {
-			if cur.Kind() == reflect.Pointer {
-				return 0, true
-			}
+		if i > 0 && cur.Kind() == reflect.Pointer {
+			return 0, true
 		}
 		sf := cur.Field(x)
 		off += sf.Offset
@@ -320,7 +320,7 @@ func (idx *fieldIndex) walk(elem reflect.Value, prefix, ambiguousParent string) 
 		}
 		path := join(prefix, f.Name)
 		ambiguousName := ambiguousParent
-		if strings.Contains(f.Name, ".") || f.Name == "*" {
+		if hasPathSyntax(f.Name) {
 			ambiguousName = f.Name
 		}
 		key := fieldKey{addr: fv.UnsafeAddr(), typ: f.Type}

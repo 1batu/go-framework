@@ -349,7 +349,6 @@ func (r *run) expandConcrete(base []string, pattern string) match {
 	}
 }
 
-// leafValue resolves the field value, presence, and leftOut state at a leaf.
 func (r *run) leafValue(ptr jsontext.Pointer, dataNode any, targetNode reflect.Value, present, leftOut bool) (any, bool, bool) {
 	if !r.hasData {
 		cur, absentSometimes := unwrapTarget(targetNode)
@@ -413,8 +412,6 @@ func directTargetValue(cur reflect.Value) any {
 	return val
 }
 
-// inspectTarget walks r.target directly along segments for direct-struct mode
-// (!r.hasData) and returns the field's value, presence, and leftOut state.
 func (r *run) inspectTarget(segments []string) (any, bool, bool) {
 	v := r.target
 	for _, seg := range segments {
@@ -716,7 +713,6 @@ func arrayKeys(submitted []string, length int) []string {
 	return keys
 }
 
-// lookupSegments returns the value at segments in data and whether it's there.
 func lookupSegments(data any, segments []string) (any, bool) {
 	node := data
 	for _, segment := range segments {
