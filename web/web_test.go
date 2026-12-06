@@ -933,7 +933,7 @@ func TestBindReadsOnlyTheBodyAndNestsFormFields(t *testing.T) {
 	c.Post("/?page=2", url.Values{"user[name]": {"Taylor"}, "tags[]": {"go", "php"}}).
 		AssertJSON(map[string]any{"page": 0, "name": "", "user": map[string]any{"name": "Taylor", "age": 0}, "tags": []string{"go", "php"}})
 
-	// A field without a name has nowhere to go, as in PHP.
+	// A field without a name has nowhere to go.
 	c.PostBody("/?=query&page=2", "application/x-www-form-urlencoded", []byte("=body&name=Taylor")).
 		AssertOK().
 		AssertJSON(map[string]any{"page": 0, "name": "Taylor"})
