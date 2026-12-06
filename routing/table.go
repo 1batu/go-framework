@@ -398,9 +398,9 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 // the other methods answers its errors as JSON, so the 405 can be JSON too.
 func answersJSON(mux *http.ServeMux, r *http.Request, methods []string) bool {
 	return slices.ContainsFunc(methods, func(method string) bool {
-		other := r.WithContext(r.Context())
+		other := *r
 		other.Method = method
-		matched, _ := find(mux, other)
+		matched, _ := find(mux, &other)
 
 		return matched != nil && matched.route.json
 	})

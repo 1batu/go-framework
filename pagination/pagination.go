@@ -126,10 +126,15 @@ func (l links) url(value string) string {
 	var query strings.Builder
 	for _, key := range l.keys {
 		for _, v := range l.query[key] {
-			query.WriteString(url.QueryEscape(key) + "=" + url.QueryEscape(v) + "&")
+			query.WriteString(url.QueryEscape(key))
+			query.WriteByte('=')
+			query.WriteString(url.QueryEscape(v))
+			query.WriteByte('&')
 		}
 	}
-	query.WriteString(url.QueryEscape(l.name) + "=" + url.QueryEscape(value))
+	query.WriteString(url.QueryEscape(l.name))
+	query.WriteByte('=')
+	query.WriteString(url.QueryEscape(value))
 
 	link := path + separator + query.String()
 	if hasFragment {
@@ -512,7 +517,7 @@ func (p *Paginator[T]) MarshalJSON() ([]byte, error) {
 		Total        int     `json:"total"`
 	}{
 		CurrentPage:  p.CurrentPage(),
-		Data:         nonNil(p.items),
+		Data:         p.items,
 		FirstPageURL: p.URL(1),
 		From:         from,
 		LastPage:     p.LastPage(),
@@ -525,16 +530,6 @@ func (p *Paginator[T]) MarshalJSON() ([]byte, error) {
 		To:           to,
 		Total:        p.total,
 	})
-}
-
-// nonNil returns items, or an empty slice for nil, so data encodes as []
-// with encoding/json too.
-func nonNil[T any](items []T) []T {
-	if items == nil {
-		return []T{}
-	}
-
-	return items
 }
 
 // ScrollMetadata returns the page positions used by Inertia infinite scroll.
@@ -665,7 +660,7 @@ func (p *SimplePaginator[T]) MarshalJSON() ([]byte, error) {
 	}{
 		CurrentPage:    p.CurrentPage(),
 		CurrentPageURL: p.URL(p.CurrentPage()),
-		Data:           nonNil(p.items),
+		Data:           p.items,
 		FirstPageURL:   p.URL(1),
 		From:           from,
 		NextPageURL:    p.pages.nextURL(p.hasMore),

@@ -134,7 +134,7 @@ func (res *Response) AssertInertiaMatches(assert func(props *JSON)) *Response {
 	res.t.Helper()
 
 	if page, ok := res.page(); ok {
-		res.matches(map[string]any(page.Props), "the Inertia page's props", assert, true, page.PreserveBigIntegers)
+		res.matches(page.Props, "the Inertia page's props", assert, true, page.PreserveBigIntegers)
 	}
 
 	return res
