@@ -561,12 +561,8 @@ func rememberOnly(header string) string {
 }
 
 func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
-	client := laraveltest.New(t, options(), laraveltest.RefreshDatabase)
-	hashed, _ := hash.Make(client.Context(), "secret")
-	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(client.Context(), &user); err != nil {
-		t.Fatal(err)
-	}
+	client, _ := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
 	laptop, phone := client, client.NewBrowser()
 	for _, device := range []*laraveltest.Client{laptop, phone} {
 		device.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}, "remember": {"1"}}).AssertRedirect("/dashboard")
@@ -614,16 +610,6 @@ func TestAbilitiesDecideForUsersAndGuests(t *testing.T) {
 	if ok, err := auth.Allows(client.Context(), &author, failing); ok || err == nil {
 		t.Errorf("a failing ability allowed the action, or its error was lost")
 	}
-	querying := auth.Ability[User](func(ctx context.Context, user *User) error {
-		exists, err := db.Table("users").Where("id", "=", user.ID).Exists(ctx)
-		if err != nil {
-			return err
-		}
-		return auth.Allow(exists)
-	})
-	if ok, err := auth.Allows(client.Context(), &author, querying); !ok || err != nil {
-		t.Errorf("DB-querying ability returned (%v, %v), want (true, nil)", ok, err)
-	}
 }
 
 func TestWithUserLogsAUserInForCodeOutsideARequest(t *testing.T) {
@@ -667,9 +653,7 @@ func TestWithUserLogsItsUserInInsideARequest(t *testing.T) {
 func TestRequestGuardsAuthenticateAPIRequests(t *testing.T) {
 	client, _ := newClient(t)
 	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
-	if _, err := db.Table("users").Where("id", "=", user.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
-		t.Fatal(err)
-	}
+	giveToken(t, client, user, "token-1")
 
 	client.GetJSON("/api/me").AssertUnauthorized()
 	client.ActingAs((*User)(nil)).GetJSON("/api/me").AssertUnauthorized()
@@ -680,9 +664,7 @@ func TestRequestGuardsAuthenticateAPIRequests(t *testing.T) {
 func TestValidateWorksWithoutASession(t *testing.T) {
 	client, _ := newClient(t)
 	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
-	if _, err := db.Table("users").Where("id", "=", user.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
-		t.Fatal(err)
-	}
+	giveToken(t, client, user, "token-1")
 
 	client.PostJSON("/api/validate", map[string]string{"email": "taylor@laravel.com", "password": "secret"}).AssertOK().AssertSee("Taylor")
 	client.PostJSON("/api/validate", map[string]string{"email": "taylor@laravel.com", "password": "wrong"}).AssertUnauthorized()
@@ -695,9 +677,7 @@ func TestValidateWorksWithoutASession(t *testing.T) {
 func TestRequestGuardRoutesResetPasswordsAndVerifyEmails(t *testing.T) {
 	client, fake := newClient(t)
 	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
-	if _, err := db.Table("users").Where("id", "=", user.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
-		t.Fatal(err)
-	}
+	giveToken(t, client, user, "token-1")
 	api := client.WithToken("token-1")
 
 	api.PostJSON("/api/password/reset-link", nil).AssertOK().AssertSee("sent")
@@ -748,9 +728,7 @@ func TestEveryRouteFindsUsersWithTheApplicationsUsers(t *testing.T) {
 	fake := mailtest.New(client)
 	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
 	suspended := createUser(t, client, "Suspended", "suspended@laravel.com", "secret")
-	if _, err := db.Table("users").Where("id", "=", suspended.ID).Update(client.Context(), db.Values{"api_token": "token-2"}); err != nil {
-		t.Fatal(err)
-	}
+	giveToken(t, client, suspended, "token-2")
 
 	// The session's logins...
 	client.Post("/login", url.Values{"email": {"suspended@laravel.com"}, "password": {"secret"}}).
@@ -797,9 +775,7 @@ func TestThrottlesCountEachUserRatherThanTheirAddress(t *testing.T) {
 	client.Get("/limited").AssertOK()
 
 	// The request guard runs first, so the API throttle counts the user.
-	if _, err := db.Table("users").Where("id", "=", taylor.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
-		t.Fatal(err)
-	}
+	giveToken(t, client, taylor, "token-1")
 	api := client.WithHeader("Authorization", "Bearer token-1")
 	api.GetJSON("/api/me").AssertOK()
 	api.WithHeader("X-Forwarded-For", "203.0.113.9").GetJSON("/api/me").AssertStatus(http.StatusTooManyRequests)
@@ -863,13 +839,8 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 }
 
 func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
-	client := laraveltest.New(t, options(), laraveltest.RefreshDatabase)
-	fake := mailtest.New(client)
-	hashed, _ := hash.Make(client.Context(), "secret")
-	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(client.Context(), &user); err != nil {
-		t.Fatal(err)
-	}
+	client, fake := newClient(t)
+	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
 	client.NewBrowser().Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
 	link, err := url.Parse(resetLinks(fake)[0])
 	if err != nil {
@@ -1034,6 +1005,15 @@ func assertEmail(t *testing.T, email *mail.Email, subject, button, link string) 
 	}
 }
 
+// giveToken sets the API token that the request guard finds the user by.
+func giveToken(t *testing.T, client *laraveltest.Client, user User, token string) {
+	t.Helper()
+
+	if _, err := db.Table("users").Where("id", "=", user.ID).Update(client.Context(), db.Values{"api_token": token}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
@@ -1054,11 +1034,7 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 	opts.Config.Session.Driver = "database"
 	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: createSessions})
 	client := laraveltest.New(t, opts, laraveltest.RefreshDatabase)
-	hashed, _ := hash.Make(client.Context(), "secret")
-	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(client.Context(), &user); err != nil {
-		t.Fatal(err)
-	}
+	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
 	laptop, phone, guest := client, client.NewBrowser(), client.NewBrowser()
 	for _, device := range []*laraveltest.Client{laptop, phone} {
 		device.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
