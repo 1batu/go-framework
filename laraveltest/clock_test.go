@@ -69,16 +69,6 @@ func TestFreezeStopsTheTime(t *testing.T) {
 	}
 }
 
-func TestDateNowNeedsTheApplication(t *testing.T) {
-	defer func() {
-		if recovered := recover(); recovered == nil {
-			t.Error("date.Now didn't panic without the application")
-		}
-	}()
-
-	date.Now(t.Context())
-}
-
 // event is a model with timestamps.
 type event struct {
 	ID        int64

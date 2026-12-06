@@ -206,12 +206,9 @@ func TestEnvAppliesBeforeRefreshDatabaseRegistersPackages(t *testing.T) {
 		Packages: []laravel.Package{envCheckedPackage{}},
 	}
 
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase, laraveltest.Env(map[string]string{
+	laraveltest.New(t, options, laraveltest.RefreshDatabase, laraveltest.Env(map[string]string{
 		"REQUIRED_PACKAGE_TOKEN": "secret",
 	}))
-	if client == nil {
-		t.Fatal("expected test client")
-	}
 }
 
 type customQueuePackage struct{}

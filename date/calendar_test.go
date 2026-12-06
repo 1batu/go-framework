@@ -26,6 +26,16 @@ func chicago(t *testing.T) *time.Location {
 	return location
 }
 
+func TestNowNeedsTheApplication(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("date.Now didn't panic without the application")
+		}
+	}()
+
+	date.Now(t.Context())
+}
+
 func TestChecksAgainstNow(t *testing.T) {
 	now := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	ctx := at(t, now)
