@@ -163,7 +163,7 @@ func (s style) with(tag string) (style, bool) {
 		case "options":
 			options := []int{}
 			for option := range strings.SplitSeq(value, ",") {
-				code, ok := map[string]int{"bold": 1, "underscore": 4, "blink": 5, "reverse": 7, "conceal": 8}[option]
+				code, ok := markupOptions[option]
 				if !ok {
 					return s, false
 				}
@@ -196,6 +196,15 @@ func (s style) paint(text string, colors terminal.Colors) string {
 	}
 
 	return b.String() + text + "\x1b[0m"
+}
+
+// markupOptions maps each markup option name to its SGR code.
+var markupOptions = map[string]int{
+	"bold":       1,
+	"underscore": 4,
+	"blink":      5,
+	"reverse":    7,
+	"conceal":    8,
 }
 
 // ansiNames are the 16 ANSI colors' names, in order.

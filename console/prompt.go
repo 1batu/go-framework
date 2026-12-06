@@ -25,13 +25,13 @@ type Option func(*prompt)
 // Default sets the answer used when the user submits an empty response or when
 // the command runs non-interactively (such as with -n). Pass a value matching
 // the prompt's answer type: string for [Console.Ask] and [Console.Choice], or
-// type T for [Select].
+// type T for [Console.Select].
 func Default(answer any) Option {
 	return func(p *prompt) { p.answer, p.hasAnswer = answer, true }
 }
 
 // Defaults sets the initial selections for [Console.MultiChoice] and
-// [MultiSelect] when the user submits without changes or when running
+// [Console.MultiSelect] when the user submits without changes or when running
 // non-interactively. Calling Defaults() with no arguments selects nothing.
 func Defaults(choices ...any) Option {
 	return func(p *prompt) {
@@ -41,7 +41,7 @@ func Defaults(choices ...any) Option {
 }
 
 // Required rejects an empty text answer or a [Console.MultiChoice] /
-// [MultiSelect] submission with no items selected.
+// [Console.MultiSelect] submission with no items selected.
 func Required() Option {
 	return func(p *prompt) { p.required = true }
 }
@@ -60,8 +60,9 @@ func Hint(text string) Option {
 }
 
 // Searchable enables type-to-filter searching on interactive terminal menus
-// for [Console.Choice], [Console.MultiChoice], [Select], and [MultiSelect]. On
-// non-terminal input, users still answer by label or option number.
+// for [Console.Choice], [Console.MultiChoice], [Console.Select], and
+// [Console.MultiSelect]. On non-terminal input, users still answer by label or
+// option number.
 func Searchable() Option {
 	return func(p *prompt) { p.searchable = true }
 }
@@ -259,7 +260,7 @@ func (c *Console) confirm(ctx context.Context, file *os.File, question string, f
 // Choice prompts the user to pick one string from choices. On an interactive
 // terminal, choices appear as an arrow-key menu; otherwise the user enters a
 // choice name or its 1-based number. To separate display labels from returned
-// values or show per-choice hints, use [Select].
+// values or show per-choice hints, use [Console.Select].
 func (c *Console) Choice(ctx context.Context, question string, choices []string, options ...Option) (string, error) {
 	return c.Select(ctx, question, stringItems(choices), options...)
 }
@@ -278,9 +279,10 @@ func (c *Console) MultiChoice(ctx context.Context, question string, choices []st
 	return c.MultiSelect(ctx, question, stringItems(choices), options...)
 }
 
-// Item describes one option in a [Select] or [MultiSelect] menu. Value is
-// returned when the item is chosen, Label is displayed (defaulting to
-// fmt.Sprint(Value) when empty), and Hint is shown dimmed beside Label.
+// Item describes one option in a [Console.Select] or [Console.MultiSelect]
+// menu. Value is returned when the item is chosen, Label is displayed
+// (defaulting to fmt.Sprint(Value) when empty), and Hint is shown dimmed
+// beside Label.
 type Item[T comparable] struct {
 	Value T
 	Label string
