@@ -21,7 +21,6 @@ import (
 	"go.laravel.com/web"
 )
 
-// clockPage shows the application's time.
 func clockPage() laravel.Options {
 	return laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/now", func(r *web.Request) *web.Response {
@@ -69,7 +68,6 @@ func TestFreezeStopsTheTime(t *testing.T) {
 	}
 }
 
-// event is a model with timestamps.
 type event struct {
 	ID        int64
 	Name      string

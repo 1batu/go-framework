@@ -19,8 +19,6 @@ import (
 	"go.laravel.com/web"
 )
 
-// alerts posts alerts to a webhook with a client that sends with the
-// application's.
 type alerts struct {
 	URL   string
 	Tries int
@@ -37,7 +35,6 @@ type appServices struct {
 	Alerts alerts
 }
 
-// servicesFrom is the application's services.From.
 func servicesFrom(ctx context.Context) *appServices {
 	return laravel.ServicesOf[*appServices](ctx)
 }
@@ -111,7 +108,6 @@ func TestAnInvalidVariableThatTheServicesReadStopsTheApplication(t *testing.T) {
 	}
 }
 
-// alertJob posts an alert through the application's services.
 type alertJob struct {
 	Text string
 }

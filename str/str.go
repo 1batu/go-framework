@@ -55,7 +55,6 @@ func LowerFirst(s string) string {
 	return mapFirst(s, unicode.ToLower)
 }
 
-// mapFirst returns s with its first character changed by change.
 func mapFirst(s string, change func(rune) rune) string {
 	r, size := utf8.DecodeRuneInString(s)
 	if size == 0 {
@@ -136,12 +135,7 @@ func Slug(s string) string {
 // SlugWith converts s into a lowercase URL slug whose words are joined by
 // separator. For example, SlugWith("Hello World", "_") returns "hello_world".
 func SlugWith(s, separator string) string {
-	var words []string
-	for word := range strings.FieldsFuncSeq(s, func(r rune) bool { return !isWordRune(r) }) {
-		words = append(words, strings.ToLower(word))
-	}
-
-	return strings.Join(words, separator)
+	return joinLower(strings.FieldsFunc(s, func(r rune) bool { return !isWordRune(r) }), separator)
 }
 
 // Squish trims leading and trailing whitespace from s and collapses every
@@ -256,7 +250,7 @@ func split(s string) []string {
 			words, word = flush(words, word), nil
 			continue
 		}
-		startsWord := unicode.IsUpper(r) && i > 0 && len(word) > 0 &&
+		startsWord := unicode.IsUpper(r) && len(word) > 0 &&
 			(unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]) || i+1 < len(runes) && unicode.IsLower(runes[i+1]))
 		if startsWord {
 			words, word = flush(words, word), nil
