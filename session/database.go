@@ -91,7 +91,9 @@ func (d *DatabaseStore) DestroyOthers(ctx context.Context, userID, except string
 // CollectGarbage deletes all session rows whose last_activity is older than
 // the store's lifetime.
 func (d *DatabaseStore) CollectGarbage(ctx context.Context) error {
-	_, err := d.query().Where("last_activity", "<", d.idleSince(ctx)).Delete(ctx)
+	// Run garbage collection with its own write tracker so sweeping expired
+	// sessions doesn't pin the current request's reads to the primary.
+	_, err := d.query().Where("last_activity", "<", d.idleSince(ctx)).Delete(db.TrackWrites(ctx))
 
 	return err
 }

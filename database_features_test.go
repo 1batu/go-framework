@@ -727,7 +727,7 @@ func TestPreventStaleDatabaseReadsAcrossRequests(t *testing.T) {
 				return web.Redirect("/posts")
 			})
 		}},
-	}).Freeze()
+	}, laraveltest.Lottery(lottery.AlwaysWin)).Freeze()
 	want := func(title string) map[string][]string {
 		return map[string][]string{"default": {title}, "reporting": {"Original"}}
 	}
