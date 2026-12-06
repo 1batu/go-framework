@@ -171,17 +171,12 @@ func render(r *web.Request, res *web.Response, component string, props Props) er
 		res.Body = encoded
 		res.Header.Set("Content-Type", "application/json")
 		res.Header.Set(headerInertia, "true")
-		inertiadevtools.Page(r, component, encoded)
-
-		return nil
+	} else if res.Body, err = st.rootView(r, p, resolved, encoded); err != nil {
+		return err
 	}
+	inertiadevtools.Page(r, component, encoded)
 
-	res.Body, err = st.rootView(r, p, resolved, encoded)
-	if err == nil {
-		inertiadevtools.Page(r, component, encoded)
-	}
-
-	return err
+	return nil
 }
 
 func (st *state) page(r *web.Request, component string, props Props) (*page, error) {

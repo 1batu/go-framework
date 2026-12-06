@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,35 +47,49 @@ type Recorder struct {
 	entries []stored
 }
 
-// Handle serves recorded entries and captures responses from the Inertia middleware.
+// Handle serves recorded entries and records the visits that the Inertia
+// middleware marks, for local requests only.
 func (rec *Recorder) Handle(r *web.Request, next web.Next) *web.Response {
 	if !local(r) {
 		return next(r)
 	}
 	if id, ok := strings.CutPrefix(r.URL.Path, entriesPath); ok {
-		if r.Method == http.MethodGet && len(id) == 32 {
-			rec.mu.Lock()
-			for _, entry := range rec.entries {
-				if entry.id == id && time.Since(entry.at) < maxAge {
-					rec.mu.Unlock()
-					res := web.NoContent().WithStatus(http.StatusOK).WithHeader("Content-Type", "application/json").WithHeader("Cache-Control", "no-store")
-					res.Body = entry.json
-					return res
-				}
-			}
-			rec.mu.Unlock()
-		}
-		return web.NoContent().WithStatus(http.StatusNotFound).WithHeader("Cache-Control", "no-store")
+		return rec.serve(r, id)
 	}
+
 	var random [16]byte
 	rand.Read(random[:])
 	c := &capture{id: hex.EncodeToString(random[:])}
 	started := time.Now()
 	res := next(r.WithContext(context.WithValue(r.Context(), captureKey{}, c)))
-	if !c.marked {
-		return res
+	if c.marked {
+		rec.record(r, res, c, started)
 	}
 
+	return res
+}
+
+// serve answers with the recorded entry id, or 404 when it's unknown or
+// expired.
+func (rec *Recorder) serve(r *web.Request, id string) *web.Response {
+	if r.Method == http.MethodGet && len(id) == 32 {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for _, entry := range rec.entries {
+			if entry.id == id && time.Since(entry.at) < maxAge {
+				res := web.NoContent().WithStatus(http.StatusOK).WithHeader("Content-Type", "application/json").WithHeader("Cache-Control", "no-store")
+				res.Body = entry.json
+				return res
+			}
+		}
+	}
+
+	return web.NoContent().WithStatus(http.StatusNotFound).WithHeader("Cache-Control", "no-store")
+}
+
+// record tags res with the capture's id and keeps an entry describing the
+// visit, dropping the oldest when the recorder is full.
+func (rec *Recorder) record(r *web.Request, res *web.Response, c *capture, started time.Time) {
 	kind := requestType(r, c.component != "")
 	batch := correlation(r, "X-Inertia-Devtools-Parent")
 	parent := c.id
@@ -116,16 +131,16 @@ func (rec *Recorder) Handle(r *web.Request, next web.Next) *web.Response {
 		"route":        map[string]any{"uri": c.route.URI, "name": nonempty(c.route.Name), "action": nonempty(c.route.Handler)},
 		"renderSource": nil, "componentPath": nil,
 	})
-	if err == nil {
-		rec.mu.Lock()
-		if len(rec.entries) == maxEntries {
-			copy(rec.entries, rec.entries[1:])
-			rec.entries = rec.entries[:maxEntries-1]
-		}
-		rec.entries = append(rec.entries, stored{id: c.id, at: started, json: encoded})
-		rec.mu.Unlock()
+	if err != nil {
+		return
 	}
-	return res
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.entries) == maxEntries {
+		rec.entries = slices.Delete(rec.entries, 0, 1)
+	}
+	rec.entries = append(rec.entries, stored{id: c.id, at: started, json: encoded})
 }
 
 func local(r *web.Request) bool {
@@ -135,16 +150,23 @@ func local(r *web.Request) bool {
 		(strings.EqualFold(host, "localhost") || net.ParseIP(strings.Trim(host, "[]")).IsLoopback())
 }
 
+// captured returns the capture of a request that the recorder handles.
+func captured(r *web.Request) (*capture, bool) {
+	c, ok := r.Context().Value(captureKey{}).(*capture)
+
+	return c, ok
+}
+
 // Mark marks a response as handled by the Inertia middleware.
 func Mark(r *web.Request) {
-	if c, ok := r.Context().Value(captureKey{}).(*capture); ok {
+	if c, ok := captured(r); ok {
 		c.marked, c.route = true, r.Route()
 	}
 }
 
 // Page captures the already resolved page without reading the HTTP body.
 func Page(r *web.Request, component string, encoded []byte) {
-	if c, ok := r.Context().Value(captureKey{}).(*capture); ok {
+	if c, ok := captured(r); ok {
 		c.component = component
 		if len(encoded) <= maxPage && json.Unmarshal(encoded, &c.page) == nil {
 			redact(c.page)
@@ -157,7 +179,7 @@ func Page(r *web.Request, component string, encoded []byte) {
 
 // Discovery returns the extension's initial-page discovery tag.
 func Discovery(r *web.Request) string {
-	if c, ok := r.Context().Value(captureKey{}).(*capture); ok {
+	if c, ok := captured(r); ok {
 		return `<script data-inertia-devtools-id type="application/json">"` + c.id + `"</script>`
 	}
 	return ""
@@ -220,6 +242,11 @@ func safeURL(s string) string {
 	return url
 }
 
+// sensitive are the words that make a prop's name, without separators,
+// hide its value.
+var sensitive = []string{"password", "secret", "token", "cookie", "authorization", "apikey"}
+
+// redact hides the values of sensitive props, and the head, at any depth.
 func redact(value any) {
 	switch v := value.(type) {
 	case map[string]any:
@@ -230,7 +257,7 @@ func redact(value any) {
 				}
 				return c
 			}, strings.ToLower(key))
-			if strings.Contains(normalized, "password") || strings.Contains(normalized, "secret") || strings.Contains(normalized, "token") || strings.Contains(normalized, "cookie") || strings.Contains(normalized, "authorization") || strings.Contains(normalized, "apikey") || normalized == "head" {
+			if normalized == "head" || slices.ContainsFunc(sensitive, func(word string) bool { return strings.Contains(normalized, word) }) {
 				v[key] = "[REDACTED]"
 			} else {
 				redact(child)
