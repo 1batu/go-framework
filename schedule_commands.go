@@ -150,11 +150,11 @@ func (a *App) runSchedule(ctx context.Context, c *console.Console, quietWhenIdle
 		printMu.Lock()
 		defer printMu.Unlock()
 
-		elapsed := terminal.Elapsed(result.Duration)
+		elapsed := terminal.Muted.Paint(terminal.Elapsed(result.Duration), terminal.Detect(c.Stderr()))
 		if result.Succeeded() {
-			c.Successf("%s  %s", result.Task.Name, terminal.Muted.Paint(elapsed, terminal.Detect(c.Stderr())))
+			c.Successf("%s  %s", result.Task.Name, elapsed)
 		} else {
-			c.Errorf("%s failed  %s\n%s", result.Task.Name, terminal.Muted.Paint(elapsed, terminal.Detect(c.Stderr())), result.Err)
+			c.Errorf("%s failed  %s\n%s", result.Task.Name, elapsed, result.Err)
 		}
 	})
 	if due == 0 && !quietWhenIdle {
