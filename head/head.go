@@ -398,21 +398,12 @@ func overlay(low, high Head) Head {
 		merged.Images = slices.Clone(high.Images)
 	}
 
-	merged.ThemeColors = mergeBy(low.ThemeColors, high.ThemeColors, func(a, b ThemeColor) bool {
-		return a.Media == b.Media
-	})
-	merged.Icons = mergeBy(low.Icons, high.Icons, func(a, b Icon) bool {
-		return iconRel(a) == iconRel(b) && a.Href == b.Href && a.Sizes == b.Sizes && a.Media == b.Media
-	})
-	merged.Preconnect = mergeBy(low.Preconnect, high.Preconnect, func(a, b string) bool {
-		return a == b
-	})
-	merged.Preloads = mergeBy(low.Preloads, high.Preloads, func(a, b Preload) bool {
-		return a.Href == b.Href && a.As == b.As
-	})
-	merged.Feeds = mergeBy(low.Feeds, high.Feeds, func(a, b Feed) bool {
-		return a.Href == b.Href && a.Type == b.Type
-	})
+	merged.ThemeColors = mergeBy(low.ThemeColors, high.ThemeColors, ThemeColor.key)
+	merged.Icons = mergeBy(low.Icons, high.Icons, Icon.key)
+	merged.Preconnect = mergeBy(low.Preconnect, high.Preconnect, preconnectKey)
+	merged.Preloads = mergeBy(low.Preloads, high.Preloads, Preload.key)
+	merged.Feeds = mergeBy(low.Feeds, high.Feeds, Feed.key)
+	merged.Links = mergeBy(low.Links, high.Links, Link.key)
 
 	if len(high.Meta) > 0 {
 		merged.Meta = map[string]string{}
@@ -424,34 +415,15 @@ func overlay(low, high Head) Head {
 		merged.Schemas = append(slices.Clone(low.Schemas), high.Schemas...)
 	}
 
-	merged.Links = mergeBy(low.Links, high.Links, sameLink)
-
 	return merged
 }
 
-func iconRel(i Icon) string {
-	if i.Rel != "" {
-		return i.Rel
-	}
-
-	return "icon"
-}
-
-func sameLink(a, b Link) bool {
-	if a.Rel != b.Rel {
-		return false
-	}
-	if a.Hreflang != "" || b.Hreflang != "" || a.Rel == "prev" || a.Rel == "next" || a.Rel == "canonical" || a.Rel == "manifest" {
-		return a.Hreflang == b.Hreflang
-	}
-
-	return a.Href == b.Href && a.Type == b.Type && a.Sizes == b.Sizes && a.Media == b.Media
-}
-
-func mergeBy[T any](low, high []T, same func(a, b T) bool) []T {
+// mergeBy returns low with each of high's items replacing the item of low
+// with the same key, or else appended.
+func mergeBy[T any](low, high []T, key func(T) string) []T {
 	merged := slices.Clone(low)
 	for _, item := range high {
-		if at := slices.IndexFunc(merged, func(existing T) bool { return same(existing, item) }); at >= 0 {
+		if at := slices.IndexFunc(merged, func(existing T) bool { return key(existing) == key(item) }); at >= 0 {
 			merged[at] = item
 		} else {
 			merged = append(merged, item)

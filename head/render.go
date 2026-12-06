@@ -135,7 +135,7 @@ func (st *state) tags(above []Head) ([]tag, error) {
 		if origin == "" {
 			continue
 		}
-		b.add(tag{"preconnect:" + origin, "link", attributes("rel", "preconnect", "href", origin) + ">"})
+		b.add(tag{preconnectKey(origin), "link", attributes("rel", "preconnect", "href", origin) + ">"})
 	}
 	b.preloads(h.Preloads)
 	b.feeds(h.Feeds)
@@ -145,7 +145,7 @@ func (st *state) tags(above []Head) ([]tag, error) {
 		b.meta(name, "")
 	}
 	for _, link := range h.Links {
-		b.link(link, linkKey(link))
+		b.link(link, link.key())
 	}
 	for _, schema := range h.Schemas {
 		document, err := jsonLD(schema)
@@ -283,11 +283,7 @@ func (b *builder) themeColors(colors []ThemeColor) {
 		if tc.Color == "" {
 			continue
 		}
-		b.add(tag{
-			"theme-color:" + tc.Media,
-			"meta",
-			attributes("name", "theme-color", "content", tc.Color, "media", tc.Media) + ">",
-		})
+		b.add(tag{tc.key(), "meta", attributes("name", "theme-color", "content", tc.Color, "media", tc.Media) + ">"})
 	}
 }
 
@@ -296,8 +292,7 @@ func (b *builder) icons(icons []Icon) {
 		if icon.Href == "" {
 			continue
 		}
-		rel := iconRel(icon)
-		attrs := attributes("rel", rel, "href", icon.Href)
+		attrs := attributes("rel", icon.rel(), "href", icon.Href)
 		if icon.Type != "" {
 			attrs += attributes("type", icon.Type)
 		}
@@ -307,8 +302,7 @@ func (b *builder) icons(icons []Icon) {
 		if icon.Media != "" {
 			attrs += attributes("media", icon.Media)
 		}
-		key := "icon:" + rel + ":" + icon.Href + ":" + icon.Sizes + ":" + icon.Media
-		b.add(tag{key, "link", attrs + ">"})
+		b.add(tag{icon.key(), "link", attrs + ">"})
 	}
 }
 
@@ -329,7 +323,7 @@ func (b *builder) preloads(preloads []Preload) {
 		if p.Media != "" {
 			attrs += attributes("media", p.Media)
 		}
-		b.add(tag{"preload:" + p.As + ":" + p.Href, "link", attrs + ">"})
+		b.add(tag{p.key(), "link", attrs + ">"})
 	}
 }
 
@@ -343,7 +337,7 @@ func (b *builder) feeds(feeds []Feed) {
 			attrs += attributes("title", f.Title)
 		}
 		attrs += attributes("href", f.Href)
-		b.add(tag{"feed:" + f.Type + ":" + f.Href, "link", attrs + ">"})
+		b.add(tag{f.key(), "link", attrs + ">"})
 	}
 }
 
@@ -373,12 +367,45 @@ func (b *builder) link(link Link, key string) {
 	b.add(tag{key, "link", attrs + ">"})
 }
 
-func linkKey(link Link) string {
-	if link.Hreflang != "" || link.Rel == "prev" || link.Rel == "next" || link.Rel == "canonical" || link.Rel == "manifest" {
-		return "link:" + link.Rel + ":" + link.Hreflang
+// The keys identify a head's tags, both to Inertia's client and when a
+// higher layer's item replaces a lower one's.
+
+func (tc ThemeColor) key() string {
+	if tc.Media == "" {
+		return "theme-color"
 	}
 
-	return "link:" + link.Rel + ":" + link.Href + ":" + link.Type + ":" + link.Sizes + ":" + link.Media
+	return "theme-color:" + tc.Media
+}
+
+func (i Icon) key() string {
+	return "icon:" + i.rel() + ":" + i.Href + ":" + i.Sizes + ":" + i.Media
+}
+
+func (i Icon) rel() string {
+	return cmp.Or(i.Rel, "icon")
+}
+
+func preconnectKey(origin string) string {
+	return "preconnect:" + origin
+}
+
+func (p Preload) key() string {
+	return "preload:" + p.As + ":" + p.Href
+}
+
+func (f Feed) key() string {
+	return "feed:" + f.Type + ":" + f.Href
+}
+
+// key identifies a link by its language, or for a link of which a page has
+// one, such as rel="next", by its rel alone.
+func (l Link) key() string {
+	if l.Hreflang != "" || l.Rel == "prev" || l.Rel == "next" || l.Rel == "canonical" || l.Rel == "manifest" {
+		return "link:" + l.Rel + ":" + l.Hreflang
+	}
+
+	return "link:" + l.Rel + ":" + l.Href + ":" + l.Type + ":" + l.Sizes + ":" + l.Media
 }
 
 func (b *builder) absolute(path string) string {
