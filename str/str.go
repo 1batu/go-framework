@@ -49,6 +49,12 @@ func UpperFirst(s string) string {
 	return mapFirst(s, unicode.ToTitle)
 }
 
+// LowerFirst converts the first character of s to lowercase. For example,
+// LowerFirst("Taylor") returns "taylor".
+func LowerFirst(s string) string {
+	return mapFirst(s, unicode.ToLower)
+}
+
 // mapFirst returns s with its first character changed by change.
 func mapFirst(s string, change func(rune) rune) string {
 	r, size := utf8.DecodeRuneInString(s)
@@ -100,12 +106,6 @@ func Camel(s string) string {
 	return LowerFirst(Studly(s))
 }
 
-// LowerFirst converts the first character of s to lowercase. For example,
-// LowerFirst("Taylor") returns "taylor".
-func LowerFirst(s string) string {
-	return mapFirst(s, unicode.ToLower)
-}
-
 // SplitUpper splits s before each uppercase letter. For example,
 // SplitUpper("laravelFramework") returns ["laravel", "Framework"], and
 // SplitUpper("LaravelAPI") returns ["Laravel", "A", "P", "I"].
@@ -142,21 +142,6 @@ func SlugWith(s, separator string) string {
 	}
 
 	return strings.Join(words, separator)
-}
-
-// Limit truncates s to at most n characters and appends "..." when characters
-// are removed. For example, Limit("The quick brown fox", 9) returns
-// "The quick...". To use a custom suffix, call [LimitWith].
-func Limit(s string, n int) string {
-	return LimitWith(s, n, "...")
-}
-
-// Words truncates s to at most n whitespace-separated words and appends "..."
-// when words are removed. For example,
-// Words("Perfectly balanced, as all things should be.", 3) returns
-// "Perfectly balanced, as...". To use a custom suffix, call [WordsWith].
-func Words(s string, n int) string {
-	return WordsWith(s, n, "...")
 }
 
 // Squish trims leading and trailing whitespace from s and collapses every

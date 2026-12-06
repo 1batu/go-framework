@@ -222,6 +222,13 @@ func Resembles(s, pattern string) bool {
 	return p == len(wild)
 }
 
+// Limit truncates s to at most n characters and appends "..." when characters
+// are removed. For example, Limit("The quick brown fox", 9) returns
+// "The quick...". To use a custom suffix, call [LimitWith].
+func Limit(s string, n int) string {
+	return LimitWith(s, n, "...")
+}
+
 // LimitWith truncates s to at most n characters like [Limit] and appends end
 // when characters are removed. For example,
 // LimitWith("The quick brown fox", 9, " →") returns "The quick →".
@@ -232,6 +239,14 @@ func LimitWith(s string, n int, end string) string {
 	}
 
 	return strings.TrimRightFunc(string(runes[:max(n, 0)]), unicode.IsSpace) + end
+}
+
+// Words truncates s to at most n whitespace-separated words and appends "..."
+// when words are removed. For example,
+// Words("Perfectly balanced, as all things should be.", 3) returns
+// "Perfectly balanced, as...". To use a custom suffix, call [WordsWith].
+func Words(s string, n int) string {
+	return WordsWith(s, n, "...")
 }
 
 // WordsWith truncates s to at most n words like [Words] and appends end when
@@ -274,9 +289,6 @@ func Excerpt(s, phrase string, radius int) (string, bool) {
 
 	before := []rune(strings.TrimLeftFunc(s[:start], unicode.IsSpace))
 	kept := strings.TrimLeftFunc(string(before[max(len(before)-radius, 0):]), unicode.IsSpace)
-	if radius == 0 {
-		kept = ""
-	}
 	if kept != string(before) {
 		kept = "..." + kept
 	}
