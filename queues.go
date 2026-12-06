@@ -131,10 +131,9 @@ func databases(conn *db.DB, connections map[string]*db.DB) map[string]*db.DB {
 	return all
 }
 
-// checkQueueConnections fails when BROADCAST_QUEUE_CONNECTION or
-// MAIL_QUEUE_CONNECTION names a queue connection that can't take jobs,
-// such as one the queue doesn't have, or a redis connection whose Redis
-// connection isn't configured.
+// checkQueueConnections fails when a subsystem's *_QUEUE_CONNECTION setting
+// names a queue connection that can't take jobs, such as one the queue
+// doesn't have, or a redis connection whose Redis connection isn't configured.
 func checkQueueConnections(cfg *config.Config, q *queue.Queue) error {
 	var errs []error
 	for _, setting := range []struct{ name, connection, what string }{
