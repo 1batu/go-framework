@@ -281,13 +281,12 @@ func (b *Builder[T]) getInlined(ctx context.Context, q *db.Query, inlined []inli
 	}
 
 	models := make([]T, rows.Len())
-	firstExtra := b.schema.parentFieldIdx
 	for i := range rows.Len() {
 		row := rows.Index(i)
 		m := b.schema.fromRow(row)
 		for j, inl := range inlined {
 			_, hasKey := keyValue(inl.local.Value(m))
-			scanned := row.Field(firstExtra + j)
+			scanned := row.Field(b.schema.extraField + j)
 			var val reflect.Value
 			ok := !scanned.IsNil()
 			if ok {
