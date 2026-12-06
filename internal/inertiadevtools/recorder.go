@@ -99,6 +99,7 @@ func (rec *Recorder) record(r *web.Request, res *web.Response, c *capture, start
 	res.Header.Set(idHeader, c.id)
 	res.Header.Set("X-Inertia-Devtools-Parent-Out", parent)
 	res.Header.Set("Cache-Control", "no-store")
+
 	props := map[string]any{}
 	values, _ := c.page["props"].(map[string]any)
 	for name := range values {
@@ -114,22 +115,38 @@ func (rec *Recorder) record(r *web.Request, res *web.Response, c *capture, start
 	if r.ContentLength != 0 {
 		requestBody = map[string]any{"status": "omitted", "reason": "not-captured"}
 	}
+
 	encoded, err := json.Marshal(map[string]any{
 		"__meta": map[string]any{
-			"id": c.id, "tabUuid": correlation(r, "X-Inertia-Devtools-Tab"), "batchId": batch,
-			"timestamp": started.UTC().Format(time.RFC3339Nano), "utime": float64(started.UnixNano()) / 1e9,
-			"method": r.Method, "url": safeURL(r.FullURL()), "component": nonempty(c.component),
-			"requestType": kind, "status": res.Status, "serverTimingMs": float64(time.Since(started)) / float64(time.Millisecond),
+			"id":               c.id,
+			"tabUuid":          correlation(r, "X-Inertia-Devtools-Tab"),
+			"batchId":          batch,
+			"timestamp":        started.UTC().Format(time.RFC3339Nano),
+			"utime":            float64(started.UnixNano()) / 1e9,
+			"method":           r.Method,
+			"url":              safeURL(r.FullURL()),
+			"component":        nonempty(c.component),
+			"requestType":      kind,
+			"status":           res.Status,
+			"serverTimingMs":   float64(time.Since(started)) / float64(time.Millisecond),
 			"redirectLocation": nonempty(safeURL(cmp.Or(res.Header.Get("X-Inertia-Location"), res.Header.Get("X-Inertia-Redirect"), res.Header.Get("Location")))),
 			"visitId":          correlation(r, "X-Inertia-Devtools-Visit"),
 		},
 		"http": map[string]any{
-			"requestHeaders": headers(r.Header), "responseHeaders": headers(res.Header),
-			"requestBody": requestBody, "responseBody": responseBody,
+			"requestHeaders":  headers(r.Header),
+			"responseHeaders": headers(res.Header),
+			"requestBody":     requestBody,
+			"responseBody":    responseBody,
 		},
-		"props": props, "propValues": values,
-		"route":        map[string]any{"uri": c.route.URI, "name": nonempty(c.route.Name), "action": nonempty(c.route.Handler)},
-		"renderSource": nil, "componentPath": nil,
+		"props":      props,
+		"propValues": values,
+		"route": map[string]any{
+			"uri":    c.route.URI,
+			"name":   nonempty(c.route.Name),
+			"action": nonempty(c.route.Handler),
+		},
+		"renderSource":  nil,
+		"componentPath": nil,
 	})
 	if err != nil {
 		return
@@ -150,7 +167,6 @@ func local(r *web.Request) bool {
 		(strings.EqualFold(host, "localhost") || net.ParseIP(strings.Trim(host, "[]")).IsLoopback())
 }
 
-// captured returns the capture of a request that the recorder handles.
 func captured(r *web.Request) (*capture, bool) {
 	c, ok := r.Context().Value(captureKey{}).(*capture)
 
@@ -208,7 +224,16 @@ func requestType(r *web.Request, page bool) string {
 
 func headers(source http.Header) map[string]string {
 	values := map[string]string{}
-	for _, name := range []string{"Accept", "Content-Type", "X-Inertia", "X-Inertia-Version", "X-Inertia-Partial-Component", "X-Inertia-Partial-Data", idHeader, "X-Inertia-Devtools-Parent-Out"} {
+	for _, name := range []string{
+		"Accept",
+		"Content-Type",
+		"X-Inertia",
+		"X-Inertia-Version",
+		"X-Inertia-Partial-Component",
+		"X-Inertia-Partial-Data",
+		idHeader,
+		"X-Inertia-Devtools-Parent-Out",
+	} {
 		if value := source.Get(name); value != "" && len(value) <= 1024 {
 			values[strings.ToLower(name)] = value
 		}
