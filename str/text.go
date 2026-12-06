@@ -376,7 +376,6 @@ func PadBoth(s string, width int, pad rune) string {
 	return strings.Repeat(string(pad), n/2) + s + strings.Repeat(string(pad), n-n/2)
 }
 
-// missing returns how many characters s lacks to reach width.
 func missing(s string, width int) int {
 	return max(width-utf8.RuneCountInString(s), 0)
 }
@@ -396,10 +395,12 @@ func Mask(s string, mask rune, index int, length ...int) string {
 		start = max(len(runes)+start, 0)
 	}
 	end := len(runes)
-	if len(length) > 0 && length[0] >= 0 {
-		end = start + length[0]
-	} else if len(length) > 0 {
-		end = len(runes) + length[0]
+	if len(length) > 0 {
+		if length[0] >= 0 {
+			end = start + length[0]
+		} else {
+			end = len(runes) + length[0]
+		}
 	}
 
 	for i := start; i < min(end, len(runes)); i++ {
