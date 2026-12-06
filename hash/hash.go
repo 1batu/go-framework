@@ -117,8 +117,6 @@ func From(ctx context.Context) Hasher {
 	return hasher(ctx, "hash.From")
 }
 
-// hasher returns the hasher of the application that ctx carries. function
-// names the exported function that needed it, for the panic.
 func hasher(ctx context.Context, function string) Hasher {
 	return scope.Get[interface{ Hasher() Hasher }](ctx, function).Hasher()
 }
@@ -132,7 +130,6 @@ type Hasher struct {
 	Rounds int
 }
 
-// rounds returns the hasher's rounds, or the default.
 func (h Hasher) rounds() int {
 	return cmp.Or(h.Rounds, 12)
 }

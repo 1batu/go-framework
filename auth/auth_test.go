@@ -29,6 +29,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/rate"
 	"go.laravel.com/routing"
+	"go.laravel.com/session"
 	"go.laravel.com/urls"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -133,21 +134,9 @@ func (f *editPost) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Title, rule.Required))
 }
 
-// resetLinks returns the links of the reset emails the application queued.
 func resetLinks(fake *mailtest.Fake) []string {
 	var links []string
 	for _, sent := range fake.Queued[auth.ResetPasswordEmail]() {
-		links = append(links, sent.Mailable.URL)
-	}
-
-	return links
-}
-
-// verificationLinks returns the links of the verification emails the
-// application queued.
-func verificationLinks(fake *mailtest.Fake) []string {
-	var links []string
-	for _, sent := range fake.Queued[auth.VerificationEmail]() {
 		links = append(links, sent.Mailable.URL)
 	}
 
@@ -416,7 +405,6 @@ func apiRoutes(route *routing.Router, cfg *config.Config) {
 	})
 }
 
-// options describes an application with users in SQLite.
 func options() laravel.Options {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = "sqlite::memory:"
@@ -549,7 +537,6 @@ func TestRememberedUsersLogInAgainAfterTheirSessionEnds(t *testing.T) {
 	client.Do(request).AssertSee("guest").AssertCookieExpired("remember_web")
 }
 
-// rememberOnly returns the remember cookie of a Cookie header.
 func rememberOnly(header string) string {
 	for part := range strings.SplitSeq(header, "; ") {
 		if strings.HasPrefix(part, "remember_web=") {
@@ -730,12 +717,10 @@ func TestEveryRouteFindsUsersWithTheApplicationsUsers(t *testing.T) {
 	suspended := createUser(t, client, "Suspended", "suspended@laravel.com", "secret")
 	giveToken(t, client, suspended, "token-2")
 
-	// The session's logins...
 	client.Post("/login", url.Values{"email": {"suspended@laravel.com"}, "password": {"secret"}}).
 		AssertInvalidMessage("email", "These credentials do not match our records.")
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
 
-	// ...and a route that a request guard authenticates.
 	client.WithToken("token-2").PostJSON("/api/password/reset-link", nil).AssertOK().AssertSee("sent")
 	if links := resetLinks(fake); len(links) != 0 {
 		t.Errorf("sent %d reset links to a user the application's Users leave out, want none", len(links))
@@ -906,15 +891,15 @@ func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
 	client.Get("/billing").AssertRedirect("/email/verify")
 	client.GetJSON("/billing").AssertForbidden().AssertJSONPath("message", "Your email address is not verified.")
 	client.Post("/email/verification-notification", nil)
-	links := verificationLinks(fake)
-	if len(links) != 1 {
-		t.Fatalf("sent %d verification links, want one", len(links))
+	sent := fake.Queued[auth.VerificationEmail]()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d verification links, want one", len(sent))
 	}
-	link, _ := url.Parse(links[0])
+	link, _ := url.Parse(sent[0].Mailable.URL)
 	if want := "/email/verify/" + itoa(user.ID) + "/"; !strings.HasPrefix(link.Path, want) {
 		t.Fatalf("the link %s doesn't start with %s", link, want)
 	}
-	assertEmail(t, fake.Queued[auth.VerificationEmail]()[0].Email, "Verify your email address", "Verify email address", links[0])
+	assertEmail(t, sent[0].Email, "Verify your email address", "Verify email address", sent[0].Mailable.URL)
 
 	client.Get(strings.Replace(link.RequestURI(), "signature=", "signature=0", 1)).AssertForbidden()
 	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
@@ -1005,7 +990,6 @@ func assertEmail(t *testing.T, email *mail.Email, subject, button, link string) 
 	}
 }
 
-// giveToken sets the API token that the request guard finds the user by.
 func giveToken(t *testing.T, client *laraveltest.Client, user User, token string) {
 	t.Helper()
 
@@ -1018,21 +1002,10 @@ func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-func createSessions(ctx context.Context) error {
-	return db.From(ctx).Schema().Create(ctx, "sessions", func(table *db.Blueprint) {
-		table.String("id").Primary()
-		table.BigInteger("user_id").Nullable().Index()
-		table.String("ip_address").Length(45).Nullable()
-		table.Text("user_agent").Nullable()
-		table.LongText("payload")
-		table.Timestamp("last_activity").Index()
-	})
-}
-
 func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 	opts := options()
 	opts.Config.Session.Driver = "database"
-	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: createSessions})
+	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: session.CreateTable})
 	client := laraveltest.New(t, opts, laraveltest.RefreshDatabase)
 	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
 	laptop, phone, guest := client, client.NewBrowser(), client.NewBrowser()

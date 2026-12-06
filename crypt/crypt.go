@@ -179,19 +179,29 @@ func New(key string, cipher Cipher, previous ...string) (*Encrypter, error) {
 		keys = append(keys, k)
 	}
 
-	blocks := newBlocks(keys)
-	e := &Encrypter{keys: keys, cipher: cipher, blocks: blocks}
-	if cipher.aead() {
-		e.aeads = newGCMs(blocks)
+	return newEncrypter(keys, cipher), nil
+}
+
+func newEncrypter(keys [][]byte, c Cipher) *Encrypter {
+	e := &Encrypter{keys: keys, cipher: c}
+	if c.aead() {
+		e.aeads = make([]cipher.AEAD, len(keys))
 	} else {
+		e.blocks = make([]cipher.Block, len(keys))
 		e.macPools = make([]sync.Pool, len(keys))
-		for i, k := range keys {
-			key := k
-			e.macPools[i].New = func() any { return hmac.New(sha256.New, key) }
+	}
+	for i, k := range keys {
+		// parseKey already verified that k is a valid AES key size.
+		block, _ := aes.NewCipher(k)
+		if c.aead() {
+			e.aeads[i], _ = cipher.NewGCM(block)
+		} else {
+			e.blocks[i] = block
+			e.macPools[i].New = func() any { return hmac.New(sha256.New, k) }
 		}
 	}
 
-	return e, nil
+	return e
 }
 
 func parseKey(key string, cipher Cipher) ([]byte, error) {
@@ -343,8 +353,6 @@ func From(ctx context.Context) (*Encrypter, error) {
 	return encrypter(ctx, "crypt.From")
 }
 
-// encrypter returns the encrypter of the application that ctx carries.
-// function names the exported function that needed it, for the panic.
 func encrypter(ctx context.Context, function string) (*Encrypter, error) {
 	return scope.Get[interface{ Encrypter() (*Encrypter, error) }](ctx, function).Encrypter()
 }
@@ -437,26 +445,6 @@ func buffer(stack []byte, n int) []byte {
 	}
 
 	return make([]byte, n)
-}
-
-// newBlocks returns the AES cipher of each key, which parseKey checked is an
-// AES key size, so creating them can't fail.
-func newBlocks(keys [][]byte) []cipher.Block {
-	blocks := make([]cipher.Block, len(keys))
-	for i, key := range keys {
-		blocks[i], _ = aes.NewCipher(key)
-	}
-
-	return blocks
-}
-
-func newGCMs(blocks []cipher.Block) []cipher.AEAD {
-	aeads := make([]cipher.AEAD, len(blocks))
-	for i, b := range blocks {
-		aeads[i], _ = cipher.NewGCM(b)
-	}
-
-	return aeads
 }
 
 // decrypt returns the plaintext, and whether a previous key decrypted it.

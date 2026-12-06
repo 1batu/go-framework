@@ -122,7 +122,6 @@ func ValidID(id string) bool {
 	return true
 }
 
-// random returns a random alphanumeric string of idLength characters.
 func random() string {
 	var text, buffer [idLength]byte
 	for n := 0; n < idLength; {
@@ -184,7 +183,12 @@ func decodeValue[T any](value any) (T, bool) {
 
 // Has reports whether key is present and holds a non-nil value.
 func (s *Session) Has(key string) bool {
-	return s.Get(key) != nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	value, _ := dot.Get(s.payload.Data, key)
+
+	return value != nil
 }
 
 // Exists reports whether key is present in the session, even if its value is
@@ -326,7 +330,6 @@ func (s *Session) FlashInput(input map[string]any) {
 	s.flashCopied(oldInputKey, scrubInputMap(copied, true))
 }
 
-// flashCopied flashes value, which shares nothing with the caller.
 func (s *Session) flashCopied(key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -383,15 +386,13 @@ const DefaultBag = "default"
 // to use [DefaultBag]. Other error bags flashed during the same request are
 // preserved.
 func (s *Session) FlashErrors(bag string, fields validation.Errors) {
-	bags := s.ErrorBags()
-	bags[cmp.Or(bag, DefaultBag)] = fields
-
 	// Each bag is stored as a list, since the session keeps objects as maps,
 	// which would lose the order of the fields.
-	stored := make(map[string][]validation.FieldError, len(bags))
-	for name, fields := range bags {
-		stored[name] = fields
+	stored, _ := s.Value[map[string][]validation.FieldError](errorsKey)
+	if stored == nil {
+		stored = map[string][]validation.FieldError{}
 	}
+	stored[cmp.Or(bag, DefaultBag)] = fields
 	s.Flash(errorsKey, stored)
 }
 
@@ -443,8 +444,12 @@ func (s *Session) Regenerate() {
 // Invalidate clears all session data and assigns a new session ID and CSRF
 // token. Call Invalidate when a user signs out.
 func (s *Session) Invalidate() {
-	s.Flush()
-	s.Regenerate()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.payload = payload{Token: random(), Data: map[string]any{}}
+	s.destroyed = append(s.destroyed, s.id)
+	s.id = NewID()
 }
 
 // Destroyed returns the previous session IDs replaced by [Session.Regenerate]
