@@ -93,8 +93,8 @@ func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 func (driver) Code(error) string { return "" }
 
 func (driver) Failure(err error) db.Failure {
-	var sqliteErr *sqlite.Error
-	if !errors.As(err, &sqliteErr) {
+	sqliteErr, ok := errors.AsType[*sqlite.Error](err)
+	if !ok {
 		return db.OtherFailure
 	}
 
