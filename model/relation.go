@@ -238,9 +238,9 @@ func fitsAggregate(fn string, t reflect.Type) bool {
 	}
 	switch fn {
 	case "count":
-		return isInteger(t)
+		return isInteger(t.Kind())
 	case "sum":
-		return isInteger(t) || t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+		return isNumber(t.Kind())
 	case "avg":
 		return t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
 	case "exists":
@@ -296,8 +296,8 @@ func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) refle
 	return related
 }
 
-func isInteger(t reflect.Type) bool {
-	switch t.Kind() {
+func isInteger(kind reflect.Kind) bool {
+	switch kind {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
@@ -947,7 +947,6 @@ func (b *Builder[T]) WhereHasCount[R any](relation, operator string, count int, 
 // the operator that negates each.
 var counts = map[string]string{"=": "<>", "<>": "=", "!=": "=", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
-// checkCount panics unless operator compares a count.
 func checkCount(operator string) string {
 	if _, ok := counts[operator]; !ok {
 		panic(fmt.Sprintf("model: a count compares with =, <>, <, <=, >, or >=, not %q", operator))
@@ -1040,7 +1039,6 @@ func (b *Builder[T]) orderByCount(relation, direction string) *Builder[T] {
 	return b.with(q.OrderByRaw("coalesce(" + alias + ".laravel_count, 0) " + direction))
 }
 
-// compareCount reports whether n compares with count by operator.
 func compareCount(n int, operator string, count int) bool {
 	switch operator {
 	case "=":

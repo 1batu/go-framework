@@ -206,6 +206,7 @@ func (s *schema) loadMorph(ctx context.Context, models []reflect.Value, r *relat
 	known := morphModels(db.From(ctx), r.related, "loading "+s.name+"'s "+r.name)
 	refs := make([]string, len(models))
 	keys := map[string][]any{}
+	seen := make(map[string]struct{}, len(models))
 	for i, m := range models {
 		m.FieldByIndex(r.index).SetZero()
 		name, hasName := keyValue(typ.Value(m))
@@ -217,8 +218,10 @@ func (s *schema) loadMorph(ctx context.Context, models []reflect.Value, r *relat
 		if !slices.ContainsFunc(known, func(m morphModel) bool { return m.name == n }) {
 			return fmt.Errorf("model: a %s's %s is %q, but no model in laravel.Options.Morphs that implements %s has that morph name", s.name, typ.Column, n, r.related)
 		}
-		refs[i] = n + "\x00" + keyString(id)
-		if !slices.ContainsFunc(keys[n], func(k any) bool { return keyString(k) == keyString(id) }) {
+		ref := n + "\x00" + keyString(id)
+		refs[i] = ref
+		if _, dup := seen[ref]; !dup {
+			seen[ref] = struct{}{}
 			keys[n] = append(keys[n], id)
 		}
 	}

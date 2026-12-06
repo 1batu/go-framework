@@ -175,13 +175,7 @@ func related(t *testing.T, conn *db.DB) blog {
 	t.Helper()
 	ctx := conn.Context(t.Context())
 
-	id, timestamp := "integer primary key autoincrement", "datetime"
-	switch conn.Dialect() {
-	case db.Postgres:
-		id, timestamp = "bigserial primary key", "timestamp(6)"
-	case db.MySQL, db.MariaDB:
-		id, timestamp = "bigint unsigned auto_increment primary key", "datetime(6)"
-	}
+	id, timestamp := dialectColumns(conn)
 	tables := map[string]string{
 		"modeltest_users":    "id " + id + ", name varchar(255) not null, email varchar(255) not null",
 		"modeltest_profiles": "id " + id + ", user_id bigint not null, bio varchar(255) not null",
@@ -835,26 +829,14 @@ func TestOfManyUsesGroupedMaxMinJoinAndHandlesUUIDAndSelfReferences(t *testing.T
 		}
 
 		// Self-referencing of_many works in Has, DoesntHave, and WhereHas.
-		for _, statement := range []string{
-			"drop table if exists modeltest_sections",
-			"create table modeltest_sections (id bigint primary key, parent_id bigint null, name varchar(255) not null)",
-		} {
-			if _, err := conn.Exec(ctx, statement); err != nil {
-				t.Fatal(err)
-			}
-		}
 		books, music := int64(1), int64(2)
-		for _, c := range []Section{
-			{ID: books, Name: "Books"},
-			{ID: music, Name: "Music"},
-			{ID: 3, ParentID: &music, Name: "Jazz"},
-			{ID: 4, ParentID: &music, Name: "Rock"},
-			{ID: 5, ParentID: &books, Name: "Poetry"},
-		} {
-			if err := model.Create(ctx, &c); err != nil {
-				t.Fatal(err)
-			}
-		}
+		seedSections(t, conn,
+			Section{ID: books, Name: "Books"},
+			Section{ID: music, Name: "Music"},
+			Section{ID: 3, ParentID: &music, Name: "Jazz"},
+			Section{ID: 4, ParentID: &music, Name: "Rock"},
+			Section{ID: 5, ParentID: &books, Name: "Poetry"},
+		)
 		latestRock, err := model.Query[Section]().WhereHas("latest_child", func(q *model.Builder[Section]) *model.Builder[Section] {
 			return q.WhereEq("name", "Rock")
 		}).OrderBy("name").Get(ctx)
@@ -998,13 +980,10 @@ func TestRelationshipAggregatesFillTheirFields(t *testing.T) {
 		for _, u := range users {
 			got[u.Name] = aggregates{u.ArticlesVotes, u.PopularArticlesVote, u.ArticlesAvgVotes, u.ArticlesMinVotes, u.ArticlesMaxTitle, u.HasArticles, u.HasProfile}
 		}
-		yes, no := true, false
-		avg, five, ten := 30.0, int64(5), int64(10)
-		fiveF := 5.0
 		want := map[string]aggregates{
-			"Taylor":  {60, 50, &avg, &ten, "Second", true, &yes},
-			"Abigail": {5, 0, &fiveF, &five, "Guest", true, &no},
-			"Nuno":    {0, 0, nil, nil, "", false, &no},
+			"Taylor":  {60, 50, new(30.0), new(int64(10)), "Second", true, new(true)},
+			"Abigail": {5, 0, new(5.0), new(int64(5)), "Guest", true, new(false)},
+			"Nuno":    {0, 0, nil, nil, "", false, new(false)},
 		}
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("aggregates differ (-want +got):\n%s", diff)
@@ -1392,8 +1371,6 @@ func TestJoinRowWritesSetTheirColumns(t *testing.T) {
 			}
 			return rows
 		}
-		note := func(text string) *string { return &text }
-
 		// The rows have different columns, so they can't share a statement.
 		err := model.AttachWith(ctx, &b.second, "tags", map[int64]db.Values{
 			b.golang.ID: {"pinned": true},
@@ -1402,7 +1379,7 @@ func TestJoinRowWritesSetTheirColumns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []joinRow{{b.golang.ID, true, nil}, {b.php.ID, false, note("Legacy")}}
+		want := []joinRow{{b.golang.ID, true, nil}, {b.php.ID, false, new("Legacy")}}
 		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
 			t.Errorf("after AttachWith, Second's join rows differ (-want +got):\n%s", diff)
 		}
@@ -1424,7 +1401,7 @@ func TestJoinRowWritesSetTheirColumns(t *testing.T) {
 		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}, Updated: []int64{b.php.ID}}, changes); err != nil || diff != "" {
 			t.Errorf("SyncWith's changes differ (%v) (-want +got):\n%s", err, diff)
 		}
-		want = []joinRow{{b.rust.ID, true, nil}, {b.php.ID, false, note("Kept")}}
+		want = []joinRow{{b.rust.ID, true, nil}, {b.php.ID, false, new("Kept")}}
 		slices.SortFunc(want, func(a, b joinRow) int { return int(a.TagID - b.TagID) })
 		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
 			t.Errorf("after SyncWith, Second's join rows differ (-want +got):\n%s", diff)
@@ -1970,17 +1947,14 @@ func TestOrderBySortsByASubqueryOrARelationshipCount(t *testing.T) {
 		}
 
 		// A section's children are sections too, in the same table.
-		for _, statement := range []string{"drop table if exists modeltest_sections", "create table modeltest_sections (id bigint primary key, parent_id bigint null, name varchar(255) not null)"} {
-			if _, err := conn.Exec(ctx, statement); err != nil {
-				t.Fatal(err)
-			}
-		}
 		books, music := int64(1), int64(2)
-		for _, c := range []Section{{ID: books, Name: "Books"}, {ID: music, Name: "Music"}, {ID: 3, ParentID: &music, Name: "Jazz"}, {ID: 4, ParentID: &music, Name: "Rock"}, {ID: 5, ParentID: &books, Name: "Poetry"}} {
-			if err := model.Create(ctx, &c); err != nil {
-				t.Fatal(err)
-			}
-		}
+		seedSections(t, conn,
+			Section{ID: books, Name: "Books"},
+			Section{ID: music, Name: "Music"},
+			Section{ID: 3, ParentID: &music, Name: "Jazz"},
+			Section{ID: 4, ParentID: &music, Name: "Rock"},
+			Section{ID: 5, ParentID: &books, Name: "Poetry"},
+		)
 		sections, err := model.Query[Section]().OrderByCountDesc("children").OrderBy("name").Get(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -1991,7 +1965,24 @@ func TestOrderBySortsByASubqueryOrARelationshipCount(t *testing.T) {
 	})
 }
 
-// titlesOf returns each model's name, in the order of models.
+func seedSections(t *testing.T, conn *db.DB, sections ...Section) {
+	t.Helper()
+	ctx := conn.Context(t.Context())
+	for _, statement := range []string{
+		"drop table if exists modeltest_sections",
+		"create table modeltest_sections (id bigint primary key, parent_id bigint null, name varchar(255) not null)",
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range sections {
+		if err := model.Create(ctx, &sections[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func titlesOf[M any](models []M, name func(M) string) []string {
 	out := make([]string, len(models))
 	for i, m := range models {
@@ -2006,95 +1997,29 @@ func TestWhereRelationFiltersBySingleRelatedCondition(t *testing.T) {
 		ctx := conn.Context(t.Context())
 		related(t, conn)
 
-		// WhereRelation / WhereRelationEq on HasMany, dotted paths, and BelongsToMany.
-		popular, err := model.Query[User]().WhereRelation("articles", "votes", ">", 20).OrderBy("name").Get(ctx)
-		if err != nil {
-			t.Fatal(err)
+		userCases := []struct {
+			name  string
+			query *model.Builder[User]
+			want  []string
+		}{
+			{"WhereRelation", model.Query[User]().WhereRelation("articles", "votes", ">", 20), []string{"Taylor"}},
+			{"WhereRelationEq", model.Query[User]().WhereRelationEq("articles", "title", "Guest"), []string{"Abigail"}},
+			{"WhereRelationEq dotted", model.Query[User]().WhereRelationEq("articles.tags", "name", "rust"), []string{"Taylor"}},
+			{"OrWhereRelation", model.Query[User]().WhereEq("name", "Nuno").OrWhereRelation("articles", "votes", ">", 20), []string{"Nuno", "Taylor"}},
+			{"OrWhereRelationEq", model.Query[User]().WhereEq("name", "Nuno").OrWhereRelationEq("articles", "title", "Guest"), []string{"Abigail", "Nuno"}},
+			{"WhereDoesntHaveRelation", model.Query[User]().WhereDoesntHaveRelation("articles", "votes", ">", 20), []string{"Abigail", "Nuno"}},
+			{"WhereDoesntHaveRelationEq", model.Query[User]().WhereDoesntHaveRelationEq("articles", "title", "Guest"), []string{"Nuno", "Taylor"}},
+			{"OrWhereDoesntHaveRelation", model.Query[User]().WhereEq("name", "Taylor").OrWhereDoesntHaveRelation("articles", "votes", ">", 20), []string{"Abigail", "Nuno", "Taylor"}},
+			{"OrWhereDoesntHaveRelationEq", model.Query[User]().WhereEq("name", "Abigail").OrWhereDoesntHaveRelationEq("articles", "title", "Guest"), []string{"Abigail", "Nuno", "Taylor"}},
 		}
-		if diff := cmp.Diff([]string{"Taylor"}, titlesOf(popular, userName)); diff != "" {
-			t.Errorf("WhereRelation articles votes > 20 (-want +got):\n%s", diff)
-		}
-
-		byTitle, err := model.Query[User]().WhereRelationEq("articles", "title", "Guest").OrderBy("name").Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Abigail"}, titlesOf(byTitle, userName)); diff != "" {
-			t.Errorf("WhereRelationEq articles title = Guest (-want +got):\n%s", diff)
-		}
-
-		dotted, err := model.Query[User]().WhereRelationEq("articles.tags", "name", "rust").OrderBy("name").Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Taylor"}, titlesOf(dotted, userName)); diff != "" {
-			t.Errorf("WhereRelationEq dotted articles.tags (-want +got):\n%s", diff)
-		}
-
-		// OrWhereRelation / OrWhereRelationEq.
-		orMatched, err := model.Query[User]().
-			WhereEq("name", "Nuno").
-			OrWhereRelation("articles", "votes", ">", 20).
-			OrderBy("name").
-			Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Nuno", "Taylor"}, titlesOf(orMatched, userName)); diff != "" {
-			t.Errorf("OrWhereRelation (-want +got):\n%s", diff)
-		}
-
-		orEq, err := model.Query[User]().
-			WhereEq("name", "Nuno").
-			OrWhereRelationEq("articles", "title", "Guest").
-			OrderBy("name").
-			Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Abigail", "Nuno"}, titlesOf(orEq, userName)); diff != "" {
-			t.Errorf("OrWhereRelationEq (-want +got):\n%s", diff)
-		}
-
-		// WhereDoesntHaveRelation / WhereDoesntHaveRelationEq / OrWhereDoesntHaveRelation*.
-		withoutPopular, err := model.Query[User]().WhereDoesntHaveRelation("articles", "votes", ">", 20).OrderBy("name").Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Abigail", "Nuno"}, titlesOf(withoutPopular, userName)); diff != "" {
-			t.Errorf("WhereDoesntHaveRelation (-want +got):\n%s", diff)
-		}
-
-		withoutGuest, err := model.Query[User]().WhereDoesntHaveRelationEq("articles", "title", "Guest").OrderBy("name").Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Nuno", "Taylor"}, titlesOf(withoutGuest, userName)); diff != "" {
-			t.Errorf("WhereDoesntHaveRelationEq (-want +got):\n%s", diff)
-		}
-
-		orDoesntHave, err := model.Query[User]().
-			WhereEq("name", "Taylor").
-			OrWhereDoesntHaveRelation("articles", "votes", ">", 20).
-			OrderBy("name").
-			Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Abigail", "Nuno", "Taylor"}, titlesOf(orDoesntHave, userName)); diff != "" {
-			t.Errorf("OrWhereDoesntHaveRelation (-want +got):\n%s", diff)
-		}
-
-		orDoesntHaveEq, err := model.Query[User]().
-			WhereEq("name", "Abigail").
-			OrWhereDoesntHaveRelationEq("articles", "title", "Guest").
-			OrderBy("name").
-			Get(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if diff := cmp.Diff([]string{"Abigail", "Nuno", "Taylor"}, titlesOf(orDoesntHaveEq, userName)); diff != "" {
-			t.Errorf("OrWhereDoesntHaveRelationEq (-want +got):\n%s", diff)
+		for _, tc := range userCases {
+			rows, err := tc.query.OrderBy("name").Get(ctx)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if diff := cmp.Diff(tc.want, titlesOf(rows, userName)); diff != "" {
+				t.Errorf("%s (-want +got):\n%s", tc.name, diff)
+			}
 		}
 
 		// BelongsToMany join-row column qualification also works without ambiguity.
@@ -2226,27 +2151,15 @@ func TestDoesntHaveAndZeroHasCountHandleSelfReferencesAndRelations(t *testing.T)
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
 		b := related(t, conn)
-		for _, statement := range []string{
-			"drop table if exists modeltest_sections",
-			"create table modeltest_sections (id bigint primary key, parent_id bigint null, name varchar(255) not null)",
-		} {
-			if _, err := conn.Exec(ctx, statement); err != nil {
-				t.Fatal(err)
-			}
-		}
 		books, music, jazz := int64(1), int64(2), int64(3)
-		for _, c := range []Section{
-			{ID: books, Name: "Books"},
-			{ID: music, Name: "Music"},
-			{ID: jazz, ParentID: &music, Name: "Jazz"},
-			{ID: 4, ParentID: &music, Name: "Rock"},
-			{ID: 5, ParentID: &books, Name: "Poetry"},
-			{ID: 6, ParentID: &jazz, Name: "Bebop"},
-		} {
-			if err := model.Create(ctx, &c); err != nil {
-				t.Fatal(err)
-			}
-		}
+		seedSections(t, conn,
+			Section{ID: books, Name: "Books"},
+			Section{ID: music, Name: "Music"},
+			Section{ID: jazz, ParentID: &music, Name: "Jazz"},
+			Section{ID: 4, ParentID: &music, Name: "Rock"},
+			Section{ID: 5, ParentID: &books, Name: "Poetry"},
+			Section{ID: 6, ParentID: &jazz, Name: "Bebop"},
+		)
 
 		sectionNames := func(q *model.Builder[Section]) []string {
 			t.Helper()
@@ -2815,13 +2728,7 @@ func TestRelationshipAggregateQueryShapes(t *testing.T) {
 		}
 
 		// Self-relations inline without outer-table shadowing, and non-PK local_key groups in Load*.
-		idCol := "integer primary key autoincrement"
-		switch conn.Dialect() {
-		case db.Postgres:
-			idCol = "bigserial primary key"
-		case db.MySQL, db.MariaDB:
-			idCol = "bigint unsigned auto_increment primary key"
-		}
+		idCol, _ := dialectColumns(conn)
 		for _, stmt := range []string{
 			"drop table if exists modeltest_tree_nodes",
 			"create table modeltest_tree_nodes (id " + idCol + ", parent_id integer null, name varchar(255) not null)",

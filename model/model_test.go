@@ -85,13 +85,7 @@ func eachWithListener(t *testing.T, test func(t *testing.T, conn *db.DB, capture
 			}
 			t.Cleanup(func() { _ = conn.Close() })
 
-			id, timestamp := "integer primary key autoincrement", "datetime"
-			switch conn.Dialect() {
-			case db.Postgres:
-				id, timestamp = "bigserial primary key", "timestamp(6)"
-			case db.MySQL, db.MariaDB:
-				id, timestamp = "bigint unsigned auto_increment primary key", "datetime(6)"
-			}
+			id, timestamp := dialectColumns(conn)
 			for _, statement := range []string{
 				"drop table if exists modeltest_posts",
 				"create table modeltest_posts (id " + id + ", title varchar(255) not null, slug varchar(255) not null unique, body text null, votes integer not null default 0, status varchar(20) not null default 'draft', published_at " + timestamp + " null, created_at " + timestamp + " null, updated_at " + timestamp + " null)",
@@ -125,6 +119,17 @@ func eachWithListener(t *testing.T, test func(t *testing.T, conn *db.DB, capture
 
 			test(t, conn, capture)
 		})
+	}
+}
+
+func dialectColumns(conn *db.DB) (id, timestamp string) {
+	switch conn.Dialect() {
+	case db.Postgres:
+		return "bigserial primary key", "timestamp(6)"
+	case db.MySQL, db.MariaDB:
+		return "bigint unsigned auto_increment primary key", "datetime(6)"
+	default:
+		return "integer primary key autoincrement", "datetime"
 	}
 }
 
@@ -1265,7 +1270,7 @@ func TestModelsWriteFieldsUnderANilEmbeddedPointer(t *testing.T) {
 	})
 }
 
-// Story is a post with hooks: its slug tickets its title, a locked one
+// Story is a post with hooks: its slug tracks its title, a locked one
 // can't change or be deleted, and each create records a ticket in the
 // same transaction.
 type Story struct {
@@ -1662,11 +1667,7 @@ func TestModelWhereComparisonShorthands(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := make([]string, len(rows))
-			for i, p := range rows {
-				out[i] = p.Title
-			}
-			return out
+			return titles(rows)
 		}
 
 		if got := names(model.Query[Post]().WhereEq("votes", 12)); !slices.Equal(got, []string{"Hello"}) {

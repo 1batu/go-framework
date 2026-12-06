@@ -184,7 +184,6 @@ func (s *schema) loadMissing(ctx context.Context, models []reflect.Value, loads 
 	return nil
 }
 
-// loadAll loads the builder's relationships and counts into models.
 func (b *Builder[T]) loadAll(ctx context.Context, models []T) error {
 	return b.load(ctx, elems(reflect.ValueOf(models)))
 }
