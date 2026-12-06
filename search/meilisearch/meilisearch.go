@@ -16,10 +16,10 @@
 //
 // A model that Laravel embeds gets a userProvided embedder called embedding,
 // which search:index adds to the index, and documents hold their embedding
-// under _vectors. A semantic or hybrid search sends the
-// terms' embedding with Meilisearch's hybrid parameter, whose semanticRatio
-// is 1 for a semantic search and the semantic weight's share of both weights
-// for a hybrid one, and MinSimilarity as the rankingScoreThreshold.
+// under _vectors. A semantic or hybrid search sends the terms' embedding with
+// Meilisearch's hybrid parameter, whose semanticRatio is 1 for a semantic
+// search and the semantic weight's share of both weights for a hybrid one,
+// and MinSimilarity as the rankingScoreThreshold.
 //
 // The search:index command creates each index and sends its settings.
 // Options merge into each search, replacing Laravel's parameters of the same

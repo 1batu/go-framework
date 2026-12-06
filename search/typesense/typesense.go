@@ -12,9 +12,10 @@
 //
 // The engine derives each collection's schema from the model's search tags:
 // each tagged field with the Typesense type of its Go type, as a facet when
-// it's filterable and with sort when it's sortable. The first write to a missing collection
-// creates it, and search:index creates it or adds the fields a tag added.
-// Typesense stores the model's key as each document's id, as text.
+// it's filterable and with sort when it's sortable. The first write to a
+// missing collection creates it, and search:index creates it or adds the
+// fields a tag added. Typesense stores the model's key as each document's id,
+// as text.
 //
 // A model that Laravel embeds gets a float[] field called embedding, and
 // semantic and hybrid searches send the terms' embedding in a vector_query
@@ -288,9 +289,8 @@ func (e *Engine) searchPage(ctx context.Context, index *search.Index, params url
 // of both weights, and MinSimilarity as a distance threshold.
 func (e *Engine) semantic(index *search.Index, request search.Request, params url.Values) error {
 	vector := ""
-	embeds := index.Dimensions > 0
 	switch {
-	case embeds:
+	case index.Dimensions > 0:
 		components := make([]string, len(request.Vector))
 		for i, c := range request.Vector {
 			components[i] = strconv.FormatFloat(float64(c), 'g', -1, 32)
@@ -549,8 +549,8 @@ type embed struct {
 // schema returns the schema of the collection that SyncIndex and the first
 // write create: the collection's name and a field for each tagged field
 // other than the key, with its Typesense type, string, int64, float, bool,
-// or float[], a facet when it's tagged filterable, sort when it's tagged sortable,
-// and optional when it's a pointer or an embedding. With
+// or float[], a facet when it's tagged filterable, sort when it's tagged
+// sortable, and optional when it's a pointer or an embedding. With
 // TYPESENSE_EMBEDDING_MODEL, a model that Laravel doesn't embed gets an
 // embedding field that Typesense embeds from the text fields.
 func (e *Engine) schema(index *search.Index) map[string]any {

@@ -33,8 +33,9 @@ type Builder[T any] struct {
 	// terminals return.
 	errs   []error
 	orders []Order
-	// limit is the limit Limit set, which limited reports.
-	limit   int
+	limit  int
+	// limited reports whether Limit was called, so Limit(0) is an error
+	// rather than no limit.
 	limited bool
 	with    []string
 	options map[string]any
@@ -209,7 +210,7 @@ func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 	if err != nil {
 		return []T{}, err
 	}
-	if s.engine == nil && b.mode == TextSearch {
+	if b.queriesTable(s) {
 		q := b.database(ctx, ix)
 		if b.limit > 0 {
 			q = q.Limit(b.limit)
@@ -282,7 +283,7 @@ func (b *Builder[T]) Paginate(ctx context.Context, page pagination.Page) (*pagin
 	if err != nil {
 		return nil, err
 	}
-	if s.engine == nil && b.mode == TextSearch {
+	if b.queriesTable(s) {
 		paginator, err := b.database(ctx, ix).Paginate(ctx, page)
 		if err != nil {
 			return nil, err
@@ -309,7 +310,7 @@ func (b *Builder[T]) SimplePaginate(ctx context.Context, page pagination.Page) (
 	if err != nil {
 		return nil, err
 	}
-	if s.engine == nil && b.mode == TextSearch {
+	if b.queriesTable(s) {
 		paginator, err := b.database(ctx, ix).SimplePaginate(ctx, page)
 		if err != nil {
 			return nil, err
@@ -326,6 +327,12 @@ func (b *Builder[T]) SimplePaginate(ctx context.Context, page pagination.Page) (
 	}
 
 	return pagination.NewSimple(models, page).WithQueryString(), nil
+}
+
+// queriesTable reports whether the search runs as a model query of the
+// table: a text search on the database engine.
+func (b *Builder[T]) queriesTable(s *Searcher) bool {
+	return s.engine == nil && b.mode == TextSearch
 }
 
 // prepare checks the search's terms, filters, and orders, and returns the
