@@ -415,7 +415,7 @@ func seq(args ...int) ([]int, error) {
 		return nil, fmt.Errorf("seq takes a last number, a first and a last, or a first, a step, and a last, but has %d arguments", len(args))
 	}
 	if step == 0 {
-		return nil, fmt.Errorf("seq's step can't be 0")
+		return nil, errors.New("seq's step can't be 0")
 	}
 
 	var numbers []int

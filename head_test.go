@@ -354,7 +354,6 @@ func TestHeadIconsThemeColorsHintsAndFeeds(t *testing.T) {
 		AssertSee(`<link rel="preload" href="/css/critical.css" as="style">`).
 		AssertSee(`<link rel="alternate" type="application/atom+xml" title="Acme Blog" href="/feed.atom">`)
 
-	// Verify Inertia data-inertia keys are unique and present on the new tags.
 	joinedTags := strings.Join(inertiaTags, "\n")
 	for _, want := range []string{
 		`<meta data-inertia="theme-color" name="theme-color" content="#ffffff">`,
