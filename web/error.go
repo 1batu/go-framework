@@ -358,7 +358,7 @@ func isFault(err error) bool {
 		return false
 	}
 
-	if withStatus, ok := errors.AsType[*Error](err); ok && withStatus.Err == nil {
+	if chosen, ok := errors.AsType[*Error](err); ok && chosen.Err == nil {
 		return false
 	}
 
@@ -461,11 +461,11 @@ func (k *Kernel) errorResponse(r *Request, err error, caller uintptr) *Response 
 		}
 	}
 
-	if invalid, ok := errors.AsType[*InputError](err); ok && StatusOf(err) == http.StatusUnprocessableEntity && r.HasSession() && !r.ExpectsJSON() {
+	status := StatusOf(err)
+	if invalid, ok := errors.AsType[*InputError](err); ok && status == http.StatusUnprocessableEntity && r.HasSession() && !r.ExpectsJSON() {
 		return redirectInvalid(r, invalid)
 	}
 
-	status := StatusOf(err)
 	message := PublicMessage(r, err)
 	var detail *errorDetail
 	if status >= 500 && k.config().App.Debug {
