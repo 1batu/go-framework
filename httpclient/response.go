@@ -70,14 +70,7 @@ func (r *Response) JSON[T any]() (T, error) {
 }
 
 func (r *Response) redactedURL() string {
-	if r.URL == nil {
-		return ""
-	}
-	if r.redactURL {
-		return originURL(r.URL)
-	}
-
-	return redact(r.URL.String())
+	return formatURL(r.URL, r.redactURL)
 }
 
 // EnsureSuccessful returns a [*StatusError] wrapping r if the status code is

@@ -32,7 +32,6 @@ type sent struct {
 	stream   *http.Response
 }
 
-// send sends a request, and retries it as the client was set to.
 func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool) (result sent, err error) {
 	if c.err != nil {
 		return sent{}, invalidError{c.err}
@@ -273,7 +272,6 @@ func connectionError(ctx, attemptCtx context.Context, target string, err error) 
 	return failed
 }
 
-// log logs a debug line for an attempt.
 func (c *Client) log(ctx context.Context, req *http.Request, status int, err error, started time.Time) {
 	elapsed := time.Since(started)
 	durationMS := float64(elapsed.Microseconds()) / 1000
