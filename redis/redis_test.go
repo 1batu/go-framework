@@ -463,32 +463,37 @@ func TestTheWorkerRunsTheJobsOnARedisQueue(t *testing.T) {
 func TestAddingTheSameSettingsAgainKeepsTheClient(t *testing.T) {
 	connections := redis.New(config.Redis{})
 	t.Cleanup(func() { _ = connections.Close() })
-	for name, settings := range map[string]config.RedisConnection{
-		"server":  {URL: "redis://127.0.0.1:6379", DB: 3},
-		"cluster": {Cluster: []string{"redis://127.0.0.1:7000", "redis://127.0.0.1:7001"}},
+	for _, tc := range []struct {
+		name          string
+		before, after config.RedisConnection
+	}{
+		{
+			name:   "server",
+			before: config.RedisConnection{URL: "redis://127.0.0.1:6379", DB: 3},
+			after:  config.RedisConnection{URL: "redis://127.0.0.1:6379", DB: 4},
+		},
+		{
+			name:   "cluster",
+			before: config.RedisConnection{Cluster: []string{"redis://127.0.0.1:7000", "redis://127.0.0.1:7001"}},
+			after:  config.RedisConnection{Cluster: []string{"redis://127.0.0.1:7000", "redis://127.0.0.1:7001", "redis://127.0.0.1:7002"}},
+		},
 	} {
-		connections.Add(name, settings)
-		first, err := connections.Client(name)
+		connections.Add(tc.name, tc.before)
+		first, err := connections.Client(tc.name)
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		// A request that adds the connection it needs, as each request for
 		// a team might, mustn't open another pool each time.
-		connections.Add(name, settings)
-		if again, _ := connections.Client(name); again != first {
-			t.Errorf("%s: adding the same settings again replaced the client", name)
+		connections.Add(tc.name, tc.before)
+		if again, _ := connections.Client(tc.name); again != first {
+			t.Errorf("%s: adding the same settings again replaced the client", tc.name)
 		}
 
-		settings.Cluster = slices.Clone(settings.Cluster)
-		settings.DB, settings.Cluster = 0, append(settings.Cluster, "redis://127.0.0.1:7002")
-		if settings.URL != "" {
-			settings.Cluster = nil
-			settings.DB = 4
-		}
-		connections.Add(name, settings)
-		if changed, _ := connections.Client(name); changed == first {
-			t.Errorf("%s: adding new settings kept the old client", name)
+		connections.Add(tc.name, tc.after)
+		if changed, _ := connections.Client(tc.name); changed == first {
+			t.Errorf("%s: adding new settings kept the old client", tc.name)
 		}
 	}
 }
