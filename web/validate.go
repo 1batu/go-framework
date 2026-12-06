@@ -497,7 +497,7 @@ func (r *Request) QueryInto(dst any, fields ...validation.FieldRules) error {
 	fieldsList := dot.Fields(elem.Type())
 	defaults := snapshotFields(elem, fieldsList)
 
-	b := binder{failed: newBindFailures(), preserveDefaults: true}
+	b := binder{failed: &bindFailures{}, preserveDefaults: true}
 	b.decode(elem, query)
 
 	failed, tracker, err := r.validateQuery(dst, query, b.failed.entries, fields)
@@ -742,7 +742,7 @@ func restoreFields(elem reflect.Value, fields []dot.Field, defaults map[string]r
 		if !dropped[named.Name] {
 			continue
 		}
-		if field, ok := fieldAt(elem, named.Index, false); ok {
+		if field, ok := fieldAt(elem, named.Index, false, nil); ok {
 			if saved, had := defaults[named.Name]; had {
 				field.Set(saved)
 			} else {
@@ -755,7 +755,7 @@ func restoreFields(elem reflect.Value, fields []dot.Field, defaults map[string]r
 func snapshotFields(target reflect.Value, fields []dot.Field) map[string]reflect.Value {
 	saved := make(map[string]reflect.Value, len(fields))
 	for _, named := range fields {
-		if field, ok := fieldAt(target, named.Index, false); ok {
+		if field, ok := fieldAt(target, named.Index, false, nil); ok {
 			copyVal := reflect.New(field.Type()).Elem()
 			copyVal.Set(field)
 			saved[named.Name] = copyVal
@@ -863,7 +863,7 @@ func (r *Request) check(dst any, validate bool, fields []validation.FieldRules) 
 		raw = map[string]any{}
 	}
 	data, mixed := shaped(raw, in.files)
-	b := binder{files: in.files, mixed: mixed, failed: newBindFailures(), numberText: in.numberText}
+	b := binder{files: in.files, mixed: mixed, failed: &bindFailures{}, numberText: in.numberText}
 	b.decode(target.Elem(), data)
 
 	files := make(map[jsontext.Pointer][]validation.File, len(in.files))
