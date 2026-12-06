@@ -40,15 +40,12 @@ func computeStructMeta(t reflect.Type) *structMeta {
 		directEmbeds:     slices.Clip(directEmbeds(t)),
 		directRuleIfaces: slices.Clip(directRuleInterfaces(t)),
 	}
-	if m.isPlain || t.Kind() == reflect.Struct {
-		var nested []dot.Field
-		for _, field := range dot.Fields(t) {
-			if typeMayContainRules(field.Type, map[reflect.Type]bool{}) {
-				nested = append(nested, field)
-			}
+	for _, field := range dot.Fields(t) {
+		if typeMayContainRules(field.Type, map[reflect.Type]bool{}) {
+			m.nestedRuleFields = append(m.nestedRuleFields, field)
 		}
-		m.nestedRuleFields = slices.Clip(nested)
 	}
+	m.nestedRuleFields = slices.Clip(m.nestedRuleFields)
 
 	return m
 }
@@ -59,17 +56,7 @@ func typeMayContainRules(t reflect.Type, seen map[reflect.Type]bool) bool {
 	if t == nil {
 		return false
 	}
-	for {
-		if t.Kind() == reflect.Pointer {
-			t = t.Elem()
-			continue
-		}
-		if dot.Sometimes(t) {
-			t = t.Field(0).Type
-			continue
-		}
-		break
-	}
+	t = unwrap(t)
 	switch t.Kind() {
 	case reflect.Interface:
 		return true
@@ -81,17 +68,11 @@ func typeMayContainRules(t reflect.Type, seen map[reflect.Type]bool) bool {
 		}
 		return typeMayContainRules(t.Elem(), seen)
 	case reflect.Struct:
-		if !isPlainStruct(t) {
-			return false
-		}
-		if seen[t] {
+		if !isPlainStruct(t) || seen[t] {
 			return false
 		}
 		seen[t] = true
-		if definesOwnMethod(t, "Rules") {
-			return true
-		}
-		if len(directRuleInterfaces(t)) > 0 {
+		if definesOwnMethod(t, "Rules") || len(directRuleInterfaces(t)) > 0 {
 			return true
 		}
 		for _, ef := range directEmbeds(t) {
@@ -197,7 +178,7 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 		break
 	}
 	if crossedPtr && depth > 0 && r.defaultsFromTarget {
-		optional = append(slices.Clip(optional), depth)
+		optional = withDepth(optional, depth)
 	}
 
 	if len(base) > 0 {
@@ -209,8 +190,8 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 	switch v.Kind() {
 	case reflect.Slice:
 		elemOpt := optional
-		if depth > 0 && r.defaultsFromTarget && !slices.Contains(elemOpt, depth) {
-			elemOpt = append(slices.Clip(elemOpt), depth)
+		if depth > 0 && r.defaultsFromTarget {
+			elemOpt = withDepth(optional, depth)
 		}
 		var keys []string
 		if r.hasData {
@@ -228,8 +209,8 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 		}
 	case reflect.Array:
 		elemOpt := optional
-		if depth > 0 && r.defaultsFromTarget && !slices.Contains(elemOpt, depth) {
-			elemOpt = append(slices.Clip(elemOpt), depth)
+		if depth > 0 && r.defaultsFromTarget {
+			elemOpt = withDepth(optional, depth)
 		}
 		var keys []string
 		if r.hasData {
@@ -248,8 +229,8 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 			return nil
 		}
 		elemOpt := optional
-		if depth > 0 && r.defaultsFromTarget && !slices.Contains(elemOpt, depth) {
-			elemOpt = append(slices.Clip(elemOpt), depth)
+		if depth > 0 && r.defaultsFromTarget {
+			elemOpt = withDepth(optional, depth)
 		}
 		keys := make([]string, 0, v.Len())
 		for _, k := range v.MapKeys() {
@@ -269,7 +250,7 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 			return nil
 		}
 		if len(base) > 0 && meta.hasOwnRules {
-			rs, ok, err := r.rulesOf(structPointer(v), t)
+			rs, ok, err := r.rulesOf(structPointer(v), reflect.PointerTo(t))
 			if err != nil {
 				return err
 			}
@@ -286,8 +267,8 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 			fv, err := v.FieldByIndexErr(field.Index)
 			if err != nil {
 				fieldOpt := optional
-				if len(base) > 0 && !slices.Contains(fieldOpt, len(base)) {
-					fieldOpt = append(slices.Clip(fieldOpt), len(base))
+				if len(base) > 0 {
+					fieldOpt = withDepth(optional, len(base))
 				}
 				if err := r.gatherValue(reflect.New(field.Type).Elem(), append(slices.Clip(base), field.Name), fieldOpt, seen); err != nil {
 					return err
@@ -301,6 +282,15 @@ func (r *run) gatherValue(v reflect.Value, base []string, optional []int, seen m
 	}
 
 	return nil
+}
+
+// withDepth returns optional with depth added, unless it already holds it.
+func withDepth(optional []int, depth int) []int {
+	if slices.Contains(optional, depth) {
+		return optional
+	}
+
+	return append(slices.Clip(optional), depth)
 }
 
 // gatherEmbeddedValue walks anonymous embedded structs and interfaces of v at
@@ -320,7 +310,7 @@ func (r *run) gatherEmbeddedValue(v reflect.Value, base []string, optional []int
 		if ev.IsNil() {
 			panic(fmt.Sprintf("validation: embedded interface %s on %s defines Rules, which cannot run on a nil interface; initialize it before ValidateInto or define Rules on %s", ef.Type, t, t))
 		}
-		rs, ok, err := r.rulesOfInterface(ev.Interface(), ef.Type)
+		rs, ok, err := r.rulesOf(ev.Interface(), ef.Type)
 		if err != nil {
 			return err
 		}
@@ -341,8 +331,8 @@ func (r *run) gatherEmbeddedValue(v reflect.Value, base []string, optional []int
 		if ev.Kind() == reflect.Pointer {
 			if ev.IsNil() {
 				embedOpt := optional
-				if len(base) > 0 && !slices.Contains(embedOpt, len(base)) {
-					embedOpt = append(slices.Clip(embedOpt), len(base))
+				if len(base) > 0 {
+					embedOpt = withDepth(optional, len(base))
 				}
 				embedAllowed := ownedFieldNames(named, ef.Index[0], allowed)
 				if err := r.gatherNilEmbeddedStruct(t, embedType.Elem(), base, embedOpt, embedAllowed, map[reflect.Type]bool{t: true}); err != nil {
@@ -367,7 +357,7 @@ func (r *run) gatherEmbeddedValue(v reflect.Value, base []string, optional []int
 		if structMetaFor(embedType).hasOwnRules {
 			var rs Rules
 			var ok bool
-			rs, ok, err = r.rulesOf(structPointer(ev), embedType)
+			rs, ok, err = r.rulesOf(structPointer(ev), reflect.PointerTo(embedType))
 			if err == nil && ok {
 				r.addRules(base, optional, rs, embedAllowed)
 			}
@@ -402,7 +392,7 @@ func (r *run) gatherNilEmbeddedStruct(parent, embedType reflect.Type, base []str
 	defer delete(embedSeen, embedType)
 
 	if definesOwnMethod(embedType, "Rules") {
-		rs, ok, err := r.rulesOf(reflect.New(embedType).Interface(), embedType)
+		rs, ok, err := r.rulesOf(reflect.New(embedType).Interface(), reflect.PointerTo(embedType))
 		if err != nil {
 			return err
 		}
@@ -417,8 +407,8 @@ func (r *run) gatherNilEmbeddedStruct(parent, embedType reflect.Type, base []str
 		nestedOpt := optional
 		if nestedType.Kind() == reflect.Pointer {
 			nestedType = nestedType.Elem()
-			if len(base) > 0 && !slices.Contains(nestedOpt, len(base)) {
-				nestedOpt = append(slices.Clip(nestedOpt), len(base))
+			if len(base) > 0 {
+				nestedOpt = withDepth(optional, len(base))
 			}
 		}
 		nestedAllowed := ownedFieldNames(named, ef.Index[0], allowed)
@@ -604,28 +594,14 @@ func (r *run) checkMethods(t reflect.Type) {
 	panic(fmt.Sprintf("validation: the Rules method of %s has signature %s, which cannot be called here: declare it as func (*%s) Rules() validation.Rules or validate through web.Request when using Rules(*web.Request) (validation.Rules, error)", t, method.Type, t))
 }
 
+// rulesOf runs the Rules method of form, which t declares: a pointer to a
+// struct, or an embedded interface.
 func (r *run) rulesOf(form any, t reflect.Type) (Rules, bool, error) {
-	ptrType := reflect.PointerTo(t)
-	if ptrType.Implements(rulesType) {
+	if t.Implements(rulesType) {
 		return form.(interface{ Rules() Rules }).Rules(), true, nil
 	}
-	if r.resolver != nil && r.resolver.SupportsRules(ptrType) {
+	if r.resolver != nil && r.resolver.SupportsRules(t) {
 		rs, err := r.resolver.ResolveRules(form)
-		if err != nil {
-			return Rules{}, false, err
-		}
-		return rs, true, nil
-	}
-
-	return Rules{}, false, nil
-}
-
-func (r *run) rulesOfInterface(val any, iface reflect.Type) (Rules, bool, error) {
-	if iface.Implements(rulesType) {
-		return val.(interface{ Rules() Rules }).Rules(), true, nil
-	}
-	if r.resolver != nil && r.resolver.SupportsRules(iface) {
-		rs, err := r.resolver.ResolveRules(val)
 		if err != nil {
 			return Rules{}, false, err
 		}
@@ -796,56 +772,32 @@ func structOrEmbedHasMethod(t reflect.Type, name string, seen map[reflect.Type]b
 // allowed is non-nil, only entries whose top-level segment appears in allowed
 // are added (filtering out fields shadowed by an enclosing struct).
 func (r *run) addRules(base []string, optional []int, rs Rules, allowed map[string]bool) {
-	var baseCopy []string
-	var optCopy []int
-	if len(base) > 0 {
-		baseCopy = slices.Clone(base)
-	}
-	if len(optional) > 0 {
-		optCopy = slices.Clone(optional)
+	base, optional = slices.Clone(base), slices.Clone(optional)
+	keep := func(key string) bool {
+		if allowed == nil {
+			return true
+		}
+		top, _, _ := strings.Cut(key, ".")
+		return allowed[top]
 	}
 	for _, spec := range rs.fields {
-		if allowed != nil {
-			top, _, _ := strings.Cut(spec.pattern, ".")
-			if !allowed[top] {
-				continue
-			}
-		}
-		r.groups = append(r.groups, ruleGroupEntry{
-			base:     baseCopy,
-			optional: optCopy,
-			pattern:  spec.pattern,
-			rules:    spec.rules,
-		})
-	}
-	if len(rs.labels) > 0 {
-		for _, key := range slices.Sorted(maps.Keys(rs.labels)) {
-			if allowed != nil {
-				top, _, _ := strings.Cut(key, ".")
-				if !allowed[top] {
-					continue
-				}
-			}
-			r.labels = append(r.labels, scopedText{
-				base:    baseCopy,
-				pattern: key,
-				text:    rs.labels[key],
-			})
+		if keep(spec.pattern) {
+			r.groups = append(r.groups, ruleGroupEntry{base: base, optional: optional, pattern: spec.pattern, rules: spec.rules})
 		}
 	}
-	if len(rs.invalid) > 0 {
-		for _, key := range slices.Sorted(maps.Keys(rs.invalid)) {
-			if allowed != nil {
-				top, _, _ := strings.Cut(key, ".")
-				if !allowed[top] {
-					continue
-				}
-			}
-			r.invalidMsgs = append(r.invalidMsgs, scopedText{
-				base:    baseCopy,
-				pattern: key,
-				text:    rs.invalid[key],
-			})
+	r.labels = appendScoped(r.labels, base, rs.labels, keep)
+	r.invalidMsgs = appendScoped(r.invalidMsgs, base, rs.invalid, keep)
+}
+
+func appendScoped(list []scopedText, base []string, texts map[string]string, keep func(string) bool) []scopedText {
+	if len(texts) == 0 {
+		return list
+	}
+	for _, key := range slices.Sorted(maps.Keys(texts)) {
+		if keep(key) {
+			list = append(list, scopedText{base: base, pattern: key, text: texts[key]})
 		}
 	}
+
+	return list
 }
