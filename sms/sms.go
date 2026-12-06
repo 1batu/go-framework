@@ -265,7 +265,7 @@ func (t *Texter) sender() Sender {
 // message. Send panics if ctx does not carry an application scope or if the
 // selected sender name is not registered.
 func (t *Texter) Send(ctx context.Context, text string) error {
-	return t.bind(ctx, "sms.Send").send(ctx, "", text)
+	return t.bind(ctx, "sms.Texter.Send").send(ctx, "", text)
 }
 
 // send checks the text and sends it now, with id as its idempotency key,
@@ -295,7 +295,7 @@ func (t *Texter) send(ctx context.Context, id, text string) error {
 // is not configured, or if pushing the job fails. Queue panics if ctx does not
 // carry an application scope or if the selected sender name is not registered.
 func (t *Texter) Queue(ctx context.Context, text string) error {
-	t = t.bind(ctx, "sms.Queue")
+	t = t.bind(ctx, "sms.Texter.Queue")
 	sender := t.sender()
 	message, err := t.message("", text)
 	if err != nil {
