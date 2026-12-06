@@ -78,7 +78,7 @@ func ParseBool(value any) (bool, bool) {
 // floats ("0x1p10"), as well as NaN and Infinity.
 func ParseFloat(s string) (float64, bool) {
 	trimmed := strings.TrimSpace(s)
-	if !validDecimalSyntax(trimmed) {
+	if _, _, _, _, ok := splitDecimal(trimmed); !ok {
 		return 0, false
 	}
 	n, err := strconv.ParseFloat(trimmed, 64)
@@ -90,33 +90,18 @@ func ParseFloat(s string) (float64, bool) {
 // with exponent bounded to [-1000, 1000]. Fractions ("1/2"), underscores, and
 // hexadecimal literals are rejected.
 func ParseRat(s string) (*big.Rat, bool) {
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
+	sign, whole, frac, expStr, ok := splitDecimal(strings.TrimSpace(s))
+	if !ok {
 		return nil, false
 	}
 
-	body := trimmed
 	exp := 0
-	if i := strings.IndexAny(body, "eE"); i >= 0 {
-		expStr := body[i+1:]
-		if !validSignedDigits(expStr) {
-			return nil, false
-		}
+	if expStr != "" {
 		e, err := strconv.Atoi(expStr)
 		if err != nil || e > maxExponent || e < -maxExponent {
 			return nil, false
 		}
-		body, exp = body[:i], e
-	}
-
-	sign := ""
-	if body != "" && (body[0] == '+' || body[0] == '-') {
-		sign, body = body[:1], body[1:]
-	}
-
-	whole, frac, _ := strings.Cut(body, ".")
-	if len(whole)+len(frac) == 0 || !allDigits(whole) || !allDigits(frac) {
-		return nil, false
+		exp = e
 	}
 
 	whole = strings.TrimLeft(whole, "0")
@@ -295,23 +280,27 @@ func signedToUint[T int | int8 | int16 | int32 | int64](v T) (val uint64, negati
 	return uint64(v), false, true
 }
 
-func validDecimalSyntax(s string) bool {
+func splitDecimal(s string) (sign, whole, frac, exp string, ok bool) {
 	if s == "" {
-		return false
+		return "", "", "", "", false
 	}
 	body := s
 	if i := strings.IndexAny(body, "eE"); i >= 0 {
-		if !validSignedDigits(body[i+1:]) {
-			return false
+		exp = body[i+1:]
+		if !validSignedDigits(exp) {
+			return "", "", "", "", false
 		}
 		body = body[:i]
 	}
 	if body != "" && (body[0] == '+' || body[0] == '-') {
-		body = body[1:]
+		sign, body = body[:1], body[1:]
 	}
-	whole, frac, _ := strings.Cut(body, ".")
+	whole, frac, _ = strings.Cut(body, ".")
+	if len(whole)+len(frac) == 0 || !allDigits(whole) || !allDigits(frac) {
+		return "", "", "", "", false
+	}
 
-	return len(whole)+len(frac) > 0 && allDigits(whole) && allDigits(frac)
+	return sign, whole, frac, exp, true
 }
 
 func validSignedDigits(s string) bool {
