@@ -322,7 +322,7 @@ func hostname(host string) string {
 // hyphens, which url.Parse accepts as they are.
 func plainHost(host string) bool {
 	for i := range len(host) {
-		if c := host[i]; !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '.' || c == '-') {
+		if c := host[i]; !isAlphanumeric(c) && c != '.' && c != '-' {
 			return false
 		}
 	}

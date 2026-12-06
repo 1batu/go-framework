@@ -80,7 +80,7 @@ func (r *Request) queryData() (map[string]any, error) {
 	in := &r.state.input
 	if in.query == nil {
 		in.query = nest(r.URL.Query())
-		in.transform(in.query)
+		in.applyTransforms(in.query, false)
 	}
 
 	return in.query, nil
@@ -222,10 +222,6 @@ func assign(current any, path []string, value any) any {
 	node[path[0]] = assign(node[path[0]], path[1:], value)
 
 	return node
-}
-
-func (in *input) transform(data map[string]any) {
-	in.applyTransforms(data, false)
 }
 
 func (in *input) transformList() []func(key string, value any) any {

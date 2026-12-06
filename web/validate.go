@@ -141,20 +141,13 @@ func (r *Request) ValidateInInto(bag string, dst any, fields ...validation.Field
 
 var authorizeType = reflect.TypeFor[interface{ Authorize(r *Request) error }]()
 
-// authorize validates Authorize method placement/signatures across dst's struct
-// schema and runs Authorize on the root form and any anonymous embedded
-// structs or interfaces. Nested non-embedded structs defining Authorize panic
-// so authorization checks are never silently skipped.
+// authorize checks where dst's struct schema declares Authorize methods and
+// runs them on the root form and its anonymous embedded structs and
+// interfaces. A nested struct that isn't embedded panics when it defines
+// Authorize, so an authorization check is never silently skipped. dst is a
+// non-nil pointer to a struct.
 func (r *Request) authorize(dst any) error {
-	rv := reflect.ValueOf(dst)
-	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
-		if form, ok := dst.(interface{ Authorize(r *Request) error }); ok {
-			return form.Authorize(r)
-		}
-		return nil
-	}
-
-	elem := rv.Elem()
+	elem := reflect.ValueOf(dst).Elem()
 	checkAuthorizeSchema(elem.Type(), true, map[authSeenKey]bool{})
 
 	return r.authorizeStruct(elem, map[uintptr]bool{})
@@ -497,7 +490,7 @@ func (r *Request) QueryInto(dst any, fields ...validation.FieldRules) error {
 	fieldsList := dot.Fields(elem.Type())
 	defaults := snapshotFields(elem, fieldsList)
 
-	b := binder{failed: newBindFailures(), preserveDefaults: true}
+	b := binder{failed: &bindFailures{}, preserveDefaults: true}
 	b.decode(elem, query)
 
 	failed, tracker, err := r.validateQuery(dst, query, b.failed.entries, fields)
@@ -742,7 +735,7 @@ func restoreFields(elem reflect.Value, fields []dot.Field, defaults map[string]r
 		if !dropped[named.Name] {
 			continue
 		}
-		if field, ok := fieldAt(elem, named.Index, false); ok {
+		if field, ok := fieldAt(elem, named.Index, false, nil); ok {
 			if saved, had := defaults[named.Name]; had {
 				field.Set(saved)
 			} else {
@@ -755,7 +748,7 @@ func restoreFields(elem reflect.Value, fields []dot.Field, defaults map[string]r
 func snapshotFields(target reflect.Value, fields []dot.Field) map[string]reflect.Value {
 	saved := make(map[string]reflect.Value, len(fields))
 	for _, named := range fields {
-		if field, ok := fieldAt(target, named.Index, false); ok {
+		if field, ok := fieldAt(target, named.Index, false, nil); ok {
 			copyVal := reflect.New(field.Type()).Elem()
 			copyVal.Set(field)
 			saved[named.Name] = copyVal
@@ -848,9 +841,6 @@ func (r *Request) check(dst any, validate bool, fields []validation.FieldRules) 
 	if target.Kind() != reflect.Pointer || target.IsNil() {
 		panic(fmt.Sprintf("web: Bind and Validate need a non-nil pointer, not %T", dst))
 	}
-	if validate && target.Elem().Kind() != reflect.Struct {
-		panic(fmt.Sprintf("web: Validate needs a non-nil pointer to a struct, not %T", dst))
-	}
 	dot.CheckSometimes(target.Elem().Type())
 	checkBindSchema(target.Elem().Type())
 
@@ -863,7 +853,7 @@ func (r *Request) check(dst any, validate bool, fields []validation.FieldRules) 
 		raw = map[string]any{}
 	}
 	data, mixed := shaped(raw, in.files)
-	b := binder{files: in.files, mixed: mixed, failed: newBindFailures(), numberText: in.numberText}
+	b := binder{files: in.files, mixed: mixed, failed: &bindFailures{}, numberText: in.numberText}
 	b.decode(target.Elem(), data)
 
 	files := make(map[jsontext.Pointer][]validation.File, len(in.files))

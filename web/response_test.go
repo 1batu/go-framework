@@ -127,36 +127,6 @@ func TestAnEventsViewRendersWithTheRequest(t *testing.T) {
 	}
 }
 
-func TestDontFlashKeepsFieldsOutOfOldInput(t *testing.T) {
-	k, _ := kernel(func(r *web.Request) *web.Response {
-		r.SetSession(session.New("", nil))
-		if r.URL.Path == "/with-input" {
-			return web.Back().WithInput()
-		}
-
-		return web.Fail(&web.InputError{Fields: validation.Errors{{Field: "name", Messages: []string{"Taken."}}}})
-	})
-	k.Errors.DontFlash = []string{"card.number"}
-	c := webtest.New(t, k)
-	c = c.WithoutRedirects()
-
-	for _, path := range []string{"/invalid", "/with-input"} {
-		res := c.Post(path, url.Values{"name": {"Taylor"}, "card[number]": {"4242"}, "card[name]": {"T. Otwell"}, "password": {"secret"}})
-		old := res.Request.Session()
-		if value, _ := old.OldInput("name"); value != "Taylor" {
-			t.Errorf("%s: old input name is %v, want Taylor", path, value)
-		}
-		if value, _ := old.OldInput("card.name"); value != "T. Otwell" {
-			t.Errorf("%s: old input card.name is %v, want it kept beside the forgotten card.number", path, value)
-		}
-		for _, field := range []string{"card.number", "password"} {
-			if value, ok := old.OldInput(field); ok {
-				t.Errorf("%s: old input %s is %v, want it left out", path, field, value)
-			}
-		}
-	}
-}
-
 func TestDontFlashHandlesSlicesWildcardsAndNestedPasswords(t *testing.T) {
 	k, _ := kernel(func(r *web.Request) *web.Response {
 		r.SetSession(session.New("", nil))
@@ -171,6 +141,7 @@ func TestDontFlashHandlesSlicesWildcardsAndNestedPasswords(t *testing.T) {
 
 	for _, path := range []string{"/invalid", "/with-input"} {
 		res := c.Post(path, url.Values{
+			"password":                    {"secret"},
 			"user[email]":                 {"taylor@laravel.com"},
 			"user[password]":              {"secret-nested"},
 			"user[password_confirmation]": {"secret-nested"},
@@ -205,6 +176,7 @@ func TestDontFlashHandlesSlicesWildcardsAndNestedPasswords(t *testing.T) {
 		}
 
 		excluded := []string{
+			"password",
 			"user.password",
 			"user.password_confirmation",
 			"user.current_password",
