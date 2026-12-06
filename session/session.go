@@ -84,7 +84,7 @@ func New(id string, encoded []byte) *Session {
 		s.payload.Data = map[string]any{}
 	}
 	if s.payload.Token == "" {
-		s.payload.Token = random(idLength)
+		s.payload.Token = random()
 	}
 
 	return s
@@ -105,7 +105,7 @@ func (s *Session) Encode() []byte {
 // NewID returns a cryptographically random 40-character alphanumeric session
 // ID.
 func NewID() string {
-	return random(idLength)
+	return random()
 }
 
 // ValidID reports whether id is a valid 40-character alphanumeric session ID.
@@ -122,28 +122,21 @@ func ValidID(id string) bool {
 	return true
 }
 
-func random(length int) string {
-	var textArr [64]byte
-	var bufArr [64]byte
-	var text, buffer []byte
-	if length <= len(textArr) {
-		text = textArr[:0]
-		buffer = bufArr[:length]
-	} else {
-		text = make([]byte, 0, length)
-		buffer = make([]byte, length)
-	}
-	for len(text) < length {
-		rand.Read(buffer)
+// random returns a random alphanumeric string of idLength characters.
+func random() string {
+	var text, buffer [idLength]byte
+	for n := 0; n < idLength; {
+		rand.Read(buffer[:])
 		for _, b := range buffer {
 			// Bytes at or above 248 would favor the start of the alphabet.
-			if b < 248 && len(text) < length {
-				text = append(text, alphabet[int(b)%len(alphabet)])
+			if b < 248 && n < idLength {
+				text[n] = alphabet[int(b)%len(alphabet)]
+				n++
 			}
 		}
 	}
 
-	return string(text)
+	return string(text[:])
 }
 
 // ID returns the session's current ID.
@@ -272,14 +265,7 @@ func (s *Session) All() map[string]any {
 // Flash stores a JSON-cloned copy of value at key for the next request only.
 // It panics if value cannot be marshaled to JSON.
 func (s *Session) Flash(key string, value any) {
-	value = jsonCopy(value)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	dot.Set(s.payload.Data, key, value)
-	s.payload.FlashNew = appendUnique(s.payload.FlashNew, key)
-	s.payload.FlashOld = without(s.payload.FlashOld, key)
+	s.flashCopied(key, jsonCopy(value))
 }
 
 // Now stores a JSON-cloned copy of value at key for the current request only.
@@ -336,16 +322,11 @@ var passwordFields = []string{"password", "password_confirmation", "current_pass
 // current_password) at any nesting depth and top-level _form are excluded
 // automatically.
 func (s *Session) FlashInput(input map[string]any) {
-	if input == nil {
-		s.flashCopied(oldInputKey, map[string]any{})
-		return
-	}
 	copied, _ := jsonCopy(input).(map[string]any)
-	kept := scrubInputMap(copied, true)
-
-	s.flashCopied(oldInputKey, kept)
+	s.flashCopied(oldInputKey, scrubInputMap(copied, true))
 }
 
+// flashCopied flashes value, which shares nothing with the caller.
 func (s *Session) flashCopied(key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -444,7 +425,7 @@ func (s *Session) RegenerateToken() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.payload.Token = random(idLength)
+	s.payload.Token = random()
 }
 
 // Regenerate assigns a new session ID and CSRF token while keeping the
@@ -454,7 +435,7 @@ func (s *Session) Regenerate() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.payload.Token = random(idLength)
+	s.payload.Token = random()
 	s.destroyed = append(s.destroyed, s.id)
 	s.id = NewID()
 }
