@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -228,13 +227,9 @@ func (q *Query) fail(err error) *Query {
 // Without Select, the query reads every column (*).
 func (q *Query) Select(columns ...string) *Query {
 	c := q.clone()
-	if len(columns) > 0 {
-		out := make([]selected, len(c.columns)+len(columns))
-		copy(out, c.columns)
-		for i, column := range columns {
-			out[len(c.columns)+i] = selected{name: column}
-		}
-		c.columns = out
+	c.columns = slices.Grow(c.columns, len(columns))
+	for _, column := range columns {
+		c.columns = append(c.columns, named(column))
 	}
 
 	return c
@@ -428,8 +423,7 @@ func (q *Query) joinOn(kind, table string, source fragment, on func(q *Query) *Q
 var operators = []string{"=", "<>", "!=", "<", "<=", ">", ">=", "like", "not like"}
 
 func checkOperator(operator string) (string, error) {
-	switch operator {
-	case "=", "<>", "!=", "<", "<=", ">", ">=", "like", "not like":
+	if slices.Contains(operators, operator) {
 		return operator, nil
 	}
 	op := strings.ToLower(strings.TrimSpace(operator))
@@ -801,7 +795,7 @@ func (q *Query) WhereSub(sub *Query, operator string, value any) *Query {
 // comparison returns the condition that left compares with value, where
 // nil, or a nil pointer such as (*int)(nil), is NULL.
 func comparison(conn *DB, left Expr, op string, value any) (Expr, error) {
-	if rv := reflect.ValueOf(value); value == nil || rv.Kind() == reflect.Pointer && rv.IsNil() {
+	if isNilValue(value) {
 		switch op {
 		case "=":
 			return Expr{SQL: left.SQL + " is null", Args: left.Args}, nil

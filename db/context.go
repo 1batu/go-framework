@@ -219,13 +219,7 @@ func Cursor[T any](ctx context.Context, query string, args ...any) iter.Seq2[T, 
 	conn := connection(ctx, "db.Cursor")
 
 	return func(yield func(T, error) bool) {
-		query, args, err := expand(query, args)
-		if err != nil {
-			var zero T
-			yield(zero, err)
-			return
-		}
-		rows, err := conn.rows(ctx, cursorHold, conn.rebind(query), args...)
+		rows, err := conn.query(ctx, cursorHold, query, args)
 		yieldRows(rows, source{}, err, yield)
 	}
 }
