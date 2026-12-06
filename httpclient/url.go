@@ -28,9 +28,7 @@ func (c *Client) resolve(rawURL string) (*url.URL, error) {
 	switch {
 	case err != nil:
 		if c.redactURL {
-			if urlErr, ok := errors.AsType[*url.Error](err); ok {
-				err = urlErr.Err
-			}
+			err = withoutURL(err)
 		}
 		return nil, fmt.Errorf("httpclient: the URL %s isn't valid: %w", c.redactRawURL(expanded), err)
 	case u.Scheme == "" && c.baseURL == "":
@@ -135,20 +133,37 @@ func redact(rawURL string) string {
 	return rawURL
 }
 
+// withoutURL returns the error that a [*url.Error] wraps, without the URL
+// it repeats.
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return urlErr.Err
+	}
+
+	return err
+}
+
 // originURL returns u with only its scheme and host, omitting credentials,
 // path, query string, and fragment when the URL itself carries a secret.
 func originURL(u *url.URL) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
-// displayURL returns u for logs and errors, keeping only its scheme and host
-// when c redacts URLs.
-func (c *Client) displayURL(u *url.URL) string {
-	if c.redactURL {
+// formatURL returns u for logs and errors, keeping only its scheme and host
+// when redactPath is true.
+func formatURL(u *url.URL, redactPath bool) string {
+	if u == nil {
+		return ""
+	}
+	if redactPath {
 		return originURL(u)
 	}
 
 	return redact(u.String())
+}
+
+func (c *Client) displayURL(u *url.URL) string {
+	return formatURL(u, c.redactURL)
 }
 
 // redactRawURL redacts an unvalidated URL string for resolve errors, keeping

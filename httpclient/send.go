@@ -32,7 +32,6 @@ type sent struct {
 	stream   *http.Response
 }
 
-// send sends a request, and retries it as the client was set to.
 func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool) (result sent, err error) {
 	if c.err != nil {
 		return sent{}, invalidError{c.err}
@@ -207,9 +206,7 @@ func (c *Client) request(ctx context.Context, method string, u *url.URL, body *o
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		if c.redactURL {
-			if urlErr, ok := errors.AsType[*url.Error](err); ok {
-				err = urlErr.Err
-			}
+			err = withoutURL(err)
 		}
 		return nil, invalidError{fmt.Errorf("httpclient: the request to %s can't be made: %w", c.displayURL(u), err)}
 	}
@@ -256,10 +253,7 @@ func (invalidError) TraceSummary() (string, string) { return "invalid", "the HTT
 // connectionError returns the error of an attempt that got no response.
 func connectionError(ctx, attemptCtx context.Context, target string, err error) error {
 	// The standard error repeats the URL with its query string.
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		err = urlErr.Err
-	}
+	err = withoutURL(err)
 	if errors.Is(err, ErrNotFaked) {
 		return err
 	}
@@ -278,7 +272,6 @@ func connectionError(ctx, attemptCtx context.Context, target string, err error) 
 	return failed
 }
 
-// log logs a debug line for an attempt.
 func (c *Client) log(ctx context.Context, req *http.Request, status int, err error, started time.Time) {
 	elapsed := time.Since(started)
 	durationMS := float64(elapsed.Microseconds()) / 1000

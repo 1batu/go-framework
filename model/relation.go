@@ -238,9 +238,9 @@ func fitsAggregate(fn string, t reflect.Type) bool {
 	}
 	switch fn {
 	case "count":
-		return isInteger(t)
+		return isInteger(t.Kind())
 	case "sum":
-		return isInteger(t) || t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+		return isNumber(t.Kind())
 	case "avg":
 		return t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
 	case "exists":
@@ -296,8 +296,8 @@ func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) refle
 	return related
 }
 
-func isInteger(t reflect.Type) bool {
-	switch t.Kind() {
+func isInteger(kind reflect.Kind) bool {
+	switch kind {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return true
@@ -718,30 +718,19 @@ func (s *schema) has(q *db.Query, path []string, exists bool, query constraint, 
 	case query != nil:
 		sub, _ = query(sub)
 	}
-	sub = sub.Reselect(k.remote + " as laravel_key").Reorder()
+	sub = existsSubquery(s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key").Reorder())
 	if exists {
-		return whereExists(q, s.table+"."+k.local, sub)
+		return q.WhereExists(sub)
 	}
 
-	return whereNotExists(q, s.table+"."+k.local, sub)
+	return q.WhereNotExists(sub)
 }
 
-// whereExists keeps the rows whose local key is among sub's laravel_key
-// values. Wrapping sub in a derived table keeps self-referencing relations from
-// shadowing the outer table and lets PostgreSQL plan a relational semi-join or
-// indexed EXISTS probe inside OR instead of an unhashable SubPlan.
-func whereExists(q *db.Query, local string, sub *db.Query) *db.Query {
-	return q.WhereExists(existsSubquery(local, sub))
-}
-
-// whereNotExists keeps the rows whose local key isn't among sub's laravel_key
-// values. Wrapping sub in a derived table keeps self-referencing relations from
-// shadowing the outer table, preserves null local keys naturally, and lets
-// PostgreSQL plan a relational anti-join instead of an unhashable SubPlan.
-func whereNotExists(q *db.Query, local string, sub *db.Query) *db.Query {
-	return q.WhereNotExists(existsSubquery(local, sub))
-}
-
+// existsSubquery returns a query of sub's rows whose laravel_key is local,
+// for WHERE EXISTS and WHERE NOT EXISTS. Wrapping sub in a derived table
+// keeps a self-referencing relationship from shadowing the outer table, keeps
+// rows with a null local key out of EXISTS and in NOT EXISTS, and lets
+// PostgreSQL plan a semi-join or anti-join instead of an unhashable SubPlan.
 func existsSubquery(local string, sub *db.Query) *db.Query {
 	return db.TableSub(sub, "laravel_exists").
 		SelectRaw("1").
@@ -958,7 +947,6 @@ func (b *Builder[T]) WhereHasCount[R any](relation, operator string, count int, 
 // the operator that negates each.
 var counts = map[string]string{"=": "<>", "<>": "=", "!=": "=", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
 
-// checkCount panics unless operator compares a count.
 func checkCount(operator string) string {
 	if _, ok := counts[operator]; !ok {
 		panic(fmt.Sprintf("model: a count compares with =, <>, <, <=, >, or >=, not %q", operator))
@@ -989,34 +977,27 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 	if query != nil {
 		sub, _ = query(sub)
 	}
-	// A zero-only count condition matches the same rows as DoesntHave, so it
-	// can skip grouping and aggregating related rows altogether.
+	local := s.table + "." + k.local
+	keyed := sub.Reselect(k.remote + " as laravel_key").Reorder()
+	// A count condition that only zero meets matches the same rows as
+	// DoesntHave, and one that every count but zero meets the same rows as
+	// Has, so neither groups the related rows.
 	if operator == "=" && count == 0 || operator == "<=" && count == 0 || operator == "<" && count == 1 {
-		return whereNotExists(q, s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key").Reorder())
+		return q.WhereNotExists(existsSubquery(local, keyed))
 	}
-
-	// An at-least-one count condition matches the same rows as Has, so it can
-	// skip grouping and aggregating related rows altogether.
 	if operator == ">=" && count == 1 || operator == ">" && count == 0 || (operator == "!=" || operator == "<>") && count == 0 {
-		return whereExists(q, s.table+"."+k.local, sub.Reselect(k.remote+" as laravel_key").Reorder())
+		return q.WhereExists(existsSubquery(local, keyed))
 	}
 
 	// A model without related rows has none in the subquery's groups, so
-	// when no rows compare, the condition keeps the models outside the
-	// groups that don't.
-	zero := compareCount(0, operator, count)
-	if zero {
-		operator = counts[operator]
+	// when zero compares, the condition keeps the models outside the groups
+	// whose count doesn't.
+	if !compareCount(0, operator, count) {
+		return q.WhereIn(local, sub.Reselect(k.remote).WhereNotNull(k.remote).GroupBy(k.remote).HavingRaw("count(*) "+operator+" ?", count).Reorder())
 	}
+	failing := keyed.WhereNotNull(k.remote).GroupBy(k.remote).HavingRaw("count(*) "+counts[operator]+" ?", count)
 
-	if !zero {
-		sub = sub.Reselect(k.remote).WhereNotNull(k.remote).GroupBy(k.remote).HavingRaw("count(*) "+operator+" ?", count).Reorder()
-		return q.WhereIn(s.table+"."+k.local, sub)
-	}
-
-	sub = sub.Reselect(k.remote+" as laravel_key").WhereNotNull(k.remote).GroupBy(k.remote).HavingRaw("count(*) "+operator+" ?", count).Reorder()
-
-	return whereNotExists(q, s.table+"."+k.local, sub)
+	return q.WhereNotExists(existsSubquery(local, failing))
 }
 
 // OrderByCount sorts models by their related row count on relation in
@@ -1058,7 +1039,6 @@ func (b *Builder[T]) orderByCount(relation, direction string) *Builder[T] {
 	return b.with(q.OrderByRaw("coalesce(" + alias + ".laravel_count, 0) " + direction))
 }
 
-// compareCount reports whether n compares with count by operator.
 func compareCount(n int, operator string, count int) bool {
 	switch operator {
 	case "=":

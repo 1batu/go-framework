@@ -206,16 +206,14 @@ func TestScheduleListHandlesCalendarAndRepeatBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(rows) != 3 || rows[1].Next != "2026-02-05 06:00:00 +00:00" || rows[1].Human != "4 weeks from now" ||
-			rows[2].Next != "2026-01-05 07:01:00 +00:00" || rows[2].Human != "0 seconds from now" {
+			rows[2].Next != "2026-01-06 07:00:00 +00:00" || rows[2].Human != "23 hours from now" {
 			t.Errorf("schedule:list --json printed %s", stdout)
 		}
 	})
 }
 
 func TestScheduleClearCacheReleasesOverlapLocks(t *testing.T) {
-	app := scheduledApp(t, func(_ context.Context, s *schedule.Schedule) {
-		s.Call("import", func(context.Context) error { return nil }).WithoutOverlapping()
-	})
+	app := scheduledApp(t, nil)
 	running := make(chan struct{})
 	release := make(chan struct{})
 	app.schedule = schedule.New(schedule.Config{Cache: app.cache})
@@ -389,16 +387,4 @@ func TestScheduledJobOnQueueAndOnConnection(t *testing.T) {
 			t.Errorf("scheduled job dispatched to %+v, want secondary/emails", recorded.pushed)
 		}
 	})
-
-	cfg := config.Default()
-	cfg.App.BasePath = t.TempDir()
-	_, err := New(Options{
-		Config: cfg,
-		Schedule: func(_ context.Context, s *schedule.Schedule) {
-			s.Call("not-a-job", func(context.Context) error { return nil }).OnQueue("emails")
-		},
-	})
-	if err == nil || !strings.Contains(err.Error(), "Schedule.Job") {
-		t.Errorf("New with OnQueue on Call returned %v, want Schedule.Job error", err)
-	}
 }

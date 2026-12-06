@@ -420,23 +420,24 @@ func (d *Driver) receive(ctx context.Context, name string) (*job, error) {
 // still the worker's.
 func (d *Driver) hide(ctx context.Context, url, receipt string, secs int64) (bool, error) {
 	err := d.call(ctx, "ChangeMessageVisibility", map[string]any{"QueueUrl": url, "ReceiptHandle": receipt, "VisibilityTimeout": secs}, nil)
-	if lost(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, failure("change a job's visibility on", url, err)
-	}
 
-	return true, nil
+	return settled(err, "change a job's visibility on", url)
 }
 
 func (d *Driver) remove(ctx context.Context, url, receipt string) (bool, error) {
 	err := d.call(ctx, "DeleteMessage", map[string]any{"QueueUrl": url, "ReceiptHandle": receipt}, nil)
-	if lost(err) {
+
+	return settled(err, "delete a job from", url)
+}
+
+// settled reports whether the call that settled a received message found
+// its receipt still the worker's, as it was unless SQS says it was lost.
+func settled(err error, action, url string) (bool, error) {
+	switch {
+	case lost(err):
 		return false, nil
-	}
-	if err != nil {
-		return false, failure("delete a job from", url, err)
+	case err != nil:
+		return false, failure(action, url, err)
 	}
 
 	return true, nil
@@ -566,7 +567,8 @@ func (d *Driver) call(ctx context.Context, action string, in, out any) error {
 			Message2 string `json:"Message"`
 		}
 		_ = json.Unmarshal(answer, &failed)
-		code := cmp.Or(failed.Type, strings.Split(res.Header.Get("X-Amzn-Query-Error"), ";")[0])
+		queryCode, _, _ := strings.Cut(res.Header.Get("X-Amzn-Query-Error"), ";")
+		code := cmp.Or(failed.Type, queryCode)
 
 		return &apiError{status: res.StatusCode, code: code[strings.LastIndex(code, "#")+1:], message: cmp.Or(failed.Message, failed.Message2, strings.TrimSpace(string(answer)))}
 	}
@@ -580,8 +582,8 @@ func (d *Driver) call(ctx context.Context, action string, in, out any) error {
 // lost reports whether SQS rejected a receipt because the message's
 // reservation lapsed or it was deleted.
 func lost(err error) bool {
-	var api *apiError
-	if !errors.As(err, &api) {
+	api, ok := errors.AsType[*apiError](err)
+	if !ok {
 		return false
 	}
 	switch api.code {
@@ -595,8 +597,7 @@ func lost(err error) bool {
 }
 
 func failure(action, queue string, err error) error {
-	var api *apiError
-	if errors.As(err, &api) && (api.code == "QueueDoesNotExist" || api.code == "AWS.SimpleQueueService.NonExistentQueue") {
+	if api, ok := errors.AsType[*apiError](err); ok && (api.code == "QueueDoesNotExist" || api.code == "AWS.SimpleQueueService.NonExistentQueue") {
 		return fmt.Errorf("sqsqueue: the SQS queue %s doesn't exist", queue)
 	}
 

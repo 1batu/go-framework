@@ -60,7 +60,6 @@ var Channel = notification.NewChannel("slack", Notifiable.SlackRoute, func(ctx c
 	return from(ctx, "slack.Channel").post(ctx, route, message)
 })
 
-// post checks the message and posts it to route, or records it.
 func (b *Bot) post(ctx context.Context, route Route, message Message) error {
 	if err := message.Validate(); err != nil {
 		return err
@@ -93,7 +92,6 @@ func (b *Bot) post(ctx context.Context, route Route, message Message) error {
 	return err
 }
 
-// postMessage posts with chat.postMessage.
 func postMessage(ctx context.Context, route Route, message wireMessage) error {
 	cfg := config.From(ctx).Slack
 	token := cmp.Or(route.Token, cfg.BotToken)
@@ -146,7 +144,6 @@ func postWebhook(ctx context.Context, url string, message wireMessage) error {
 	return nil
 }
 
-// client returns the application's HTTP client with the Slack timeout.
 func client(cfg config.Slack) *httpclient.Client {
 	return httpclient.Timeout(cmp.Or(cfg.Timeout, 10*time.Second))
 }

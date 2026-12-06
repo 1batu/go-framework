@@ -182,8 +182,6 @@ const (
 	directFloat64
 	directFloat32
 	directBytes
-	directTime
-	directTimePtr
 	directPtrInt64
 	directPtrInt
 	directPtrString
@@ -291,28 +289,10 @@ func buildScanMeta(t reflect.Type) *structScanMeta {
 		allTimePtrCount: timePtrCount,
 	}
 	if timeCount > 0 {
-		m.allTimeColIdx = make([]int, len(fields))
-		slot := 0
-		for i := range specs {
-			if specs[i].direct && specs[i].targetKind == targetTime {
-				m.allTimeColIdx[i] = slot
-				slot++
-			} else {
-				m.allTimeColIdx[i] = -1
-			}
-		}
+		m.allTimeColIdx = slotIndex(specs, allColSpec, targetTime)
 	}
 	if timePtrCount > 0 {
-		m.allTimePtrIdx = make([]int, len(fields))
-		slot := 0
-		for i := range specs {
-			if specs[i].direct && specs[i].targetKind == targetTimePtr {
-				m.allTimePtrIdx[i] = slot
-				slot++
-			} else {
-				m.allTimePtrIdx[i] = -1
-			}
-		}
+		m.allTimePtrIdx = slotIndex(specs, allColSpec, targetTimePtr)
 	}
 
 	return m
@@ -390,10 +370,6 @@ func classifyDirect(t reflect.Type) directScanKind {
 		return directFloat32
 	case bytesType:
 		return directBytes
-	case timeType:
-		return directTime
-	case timePtrType:
-		return directTimePtr
 	case ptrInt64Type:
 		return directPtrInt64
 	case ptrIntType:
@@ -442,19 +418,11 @@ func resolvePlanInto(plan *scanPlan, t reflect.Type, dialect Dialect, columns []
 			if dialect == SQLite {
 				if meta.allTimeCount > 0 {
 					plan.timeColIndex = meta.allTimeColIdx
-					if meta.allTimeCount <= len(plan.inlineTime) {
-						plan.timeSlots = plan.inlineTime[:meta.allTimeCount]
-					} else {
-						plan.timeSlots = make([]sqliteTimeScanner, meta.allTimeCount)
-					}
+					plan.timeSlots = slots(plan.inlineTime[:], meta.allTimeCount)
 				}
 				if meta.allTimePtrCount > 0 {
 					plan.timePtrColIndex = meta.allTimePtrIdx
-					if meta.allTimePtrCount <= len(plan.inlineTimePtr) {
-						plan.timePtrSlots = plan.inlineTimePtr[:meta.allTimePtrCount]
-					} else {
-						plan.timePtrSlots = make([]sqliteTimePtrScanner, meta.allTimePtrCount)
-					}
+					plan.timePtrSlots = slots(plan.inlineTimePtr[:], meta.allTimePtrCount)
 				}
 			}
 			return true, nil
@@ -515,41 +483,41 @@ func resolvePlanInto(plan *scanPlan, t reflect.Type, dialect Dialect, columns []
 	plan.meta = meta
 	plan.colSpec = colSpec
 	if timeCount > 0 {
-		if timeCount <= len(plan.inlineTime) {
-			plan.timeSlots = plan.inlineTime[:timeCount]
-		} else {
-			plan.timeSlots = make([]sqliteTimeScanner, timeCount)
-		}
-		plan.timeColIndex = make([]int, len(columns))
-		slot := 0
-		for i, idx := range colSpec {
-			if idx >= 0 && meta.specs[idx].direct && meta.specs[idx].targetKind == targetTime {
-				plan.timeColIndex[i] = slot
-				slot++
-			} else {
-				plan.timeColIndex[i] = -1
-			}
-		}
+		plan.timeSlots = slots(plan.inlineTime[:], timeCount)
+		plan.timeColIndex = slotIndex(meta.specs, colSpec, targetTime)
 	}
 	if timePtrCount > 0 {
-		if timePtrCount <= len(plan.inlineTimePtr) {
-			plan.timePtrSlots = plan.inlineTimePtr[:timePtrCount]
-		} else {
-			plan.timePtrSlots = make([]sqliteTimePtrScanner, timePtrCount)
-		}
-		plan.timePtrColIndex = make([]int, len(columns))
-		slot := 0
-		for i, idx := range colSpec {
-			if idx >= 0 && meta.specs[idx].direct && meta.specs[idx].targetKind == targetTimePtr {
-				plan.timePtrColIndex[i] = slot
-				slot++
-			} else {
-				plan.timePtrColIndex[i] = -1
-			}
-		}
+		plan.timePtrSlots = slots(plan.inlineTimePtr[:], timePtrCount)
+		plan.timePtrColIndex = slotIndex(meta.specs, colSpec, targetTimePtr)
 	}
 
 	return true, nil
+}
+
+// slotIndex returns, for each column, the slot of the field of kind that it
+// scans into, numbering only the directly addressed fields of kind, or -1.
+func slotIndex(specs []fieldSpec, colSpec []int, kind fieldTargetKind) []int {
+	index := make([]int, len(colSpec))
+	slot := 0
+	for i, idx := range colSpec {
+		if idx >= 0 && specs[idx].direct && specs[idx].targetKind == kind {
+			index[i] = slot
+			slot++
+		} else {
+			index[i] = -1
+		}
+	}
+
+	return index
+}
+
+// slots returns n scanners, from inline when it holds enough.
+func slots[T any](inline []T, n int) []T {
+	if n <= len(inline) {
+		return inline[:n]
+	}
+
+	return make([]T, n)
 }
 
 func (p *scanPlan) fillTargets(d *DB, dests []any, elem reflect.Value, discard *any) {

@@ -304,23 +304,16 @@ func (p *probe) WriteHeader(int)             {}
 // path does answer. Serving the mux is what fills the request's path values.
 func find(mux *http.ServeMux, r *http.Request) (matched *match, allowed []string) {
 	p := probePool.Get().(*probe)
+	defer probePool.Put(p)
 	p.matched = nil
-	if p.header != nil {
-		clear(p.header)
-	}
+	clear(p.header)
 	mux.ServeHTTP(p, r)
-	matched = p.matched
-	if matched != nil {
-		probePool.Put(p)
-		return matched, nil
+	if p.matched != nil {
+		return p.matched, nil
 	}
-
-	if p.header != nil {
-		if allow := p.header.Get("Allow"); allow != "" {
-			allowed = strings.Split(allow, ", ")
-		}
+	if allow := p.header.Get("Allow"); allow != "" {
+		allowed = strings.Split(allow, ", ")
 	}
-	probePool.Put(p)
 
 	return nil, allowed
 }
@@ -361,11 +354,7 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 			return host.serve(r, matched.handler)
 		}
 		if len(methods) > 0 {
-			if len(allowed) == 0 {
-				allowed = methods
-			} else {
-				allowed = append(allowed, methods...)
-			}
+			allowed = append(allowed, methods...)
 			asJSON = asJSON || answersJSON(host.mux, r.Request, methods)
 		}
 	}
@@ -409,9 +398,9 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 // the other methods answers its errors as JSON, so the 405 can be JSON too.
 func answersJSON(mux *http.ServeMux, r *http.Request, methods []string) bool {
 	return slices.ContainsFunc(methods, func(method string) bool {
-		other := r.WithContext(r.Context())
+		other := *r
 		other.Method = method
-		matched, _ := find(mux, other)
+		matched, _ := find(mux, &other)
 
 		return matched != nil && matched.route.json
 	})

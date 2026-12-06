@@ -80,7 +80,7 @@ func (r *Request) queryData() (map[string]any, error) {
 	in := &r.state.input
 	if in.query == nil {
 		in.query = nest(r.URL.Query())
-		in.transform(in.query)
+		in.applyTransforms(in.query, false)
 	}
 
 	return in.query, nil
@@ -168,10 +168,10 @@ func indexed(value any) any {
 	return value
 }
 
-// maxInputNesting is the deepest bracket nesting a form or query key may have,
-// matching PHP's max_input_nesting_level. Without a cap, a single 2 MiB body
-// nests over a million levels deep, growing goroutine stacks by hundreds of
-// megabytes and triggering quadratic allocation in input transforms.
+// maxInputNesting caps the bracket nesting depth of a form or query key.
+// Without a cap, a single 2 MiB body nests over a million levels deep,
+// growing goroutine stacks by hundreds of megabytes and triggering quadratic
+// allocation in input transforms.
 const maxInputNesting = 64
 
 // segments splits a form field's name into its path: user[name] is user and
@@ -222,10 +222,6 @@ func assign(current any, path []string, value any) any {
 	node[path[0]] = assign(node[path[0]], path[1:], value)
 
 	return node
-}
-
-func (in *input) transform(data map[string]any) {
-	in.applyTransforms(data, false)
 }
 
 func (in *input) transformList() []func(key string, value any) any {

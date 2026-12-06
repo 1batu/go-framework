@@ -2138,8 +2138,6 @@ func TestWorkThatWouldWaitForItselfInATransactionFails(t *testing.T) {
 	})
 }
 
-// TestQueryContextReadsNullColumns reads a NULL column through
-// database/sql's QueryContext, outside a transaction and in one.
 func TestQueryContextReadsNullColumns(t *testing.T) {
 	read := func(ctx context.Context) ([]sql.NullString, error) {
 		rows, err := db.From(ctx).QueryContext(ctx, "select body from dbtest_posts order by id")
@@ -2177,9 +2175,6 @@ func TestQueryContextReadsNullColumns(t *testing.T) {
 	})
 }
 
-// TestPreparedStatementsInATransactionReachTheListener runs a statement that
-// PrepareContext prepared in a transaction, on a connection with a logger and
-// a listener, which see each of its queries and statements.
 func TestPreparedStatementsInATransactionReachTheListener(t *testing.T) {
 	var mu sync.Mutex
 	var executed []db.ExecutedQuery
@@ -2245,8 +2240,6 @@ func TestPreparedStatementsInATransactionReachTheListener(t *testing.T) {
 	}
 }
 
-// TestCanceledQueryContextReportsTheCancellation cancels a query's context
-// while its rows are being read, which ends them with the cancellation.
 func TestCanceledQueryContextReportsTheCancellation(t *testing.T) {
 	var mu sync.Mutex
 	var executed []string
@@ -2288,8 +2281,6 @@ func TestCanceledQueryContextReportsTheCancellation(t *testing.T) {
 	}
 }
 
-// TestQueryContextReportsAFailedResultSet runs two MySQL statements whose
-// second fails, so moving to its result set reports the failure.
 func TestQueryContextReportsAFailedResultSet(t *testing.T) {
 	mysqlURL := os.Getenv("LARAVEL_TEST_MYSQL_URL")
 	if mysqlURL == "" {
@@ -2318,10 +2309,6 @@ func TestQueryContextReportsAFailedResultSet(t *testing.T) {
 	}
 }
 
-// TestPreparedStatementsReachTheListener runs statements that PrepareContext
-// prepared outside a transaction, as sqlc's prepared queries do, on a
-// connection with a logger and a listener, which see each query and
-// statement that succeeds, and none that fails or is canceled.
 func TestPreparedStatementsReachTheListener(t *testing.T) {
 	for _, u := range databaseURLs(t) {
 		t.Run(u.name, func(t *testing.T) {

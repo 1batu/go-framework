@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,7 +16,7 @@ import (
 //
 //	active := db.Table("users").Where("active", "=", true)
 //	total, err := active.Count(ctx)
-//	err = active.OrderBy("name").Limit(20).Get(ctx, &users)
+//	users, err := active.OrderBy("name").Limit(20).Get[User](ctx)
 //
 // [Query.Get] and [Query.First] scan rows into structs by matching each
 // exported field's snake-case name (or its `db:"..."` tag) to a column name.
@@ -182,7 +181,7 @@ type Values map[string]any
 // On returns a copy of the query bound to conn instead of using the connection
 // carried by ctx. Use On when working with a standalone [*DB] from [Open]:
 //
-//	err := db.Table("users").On(conn).Get(ctx, &users)
+//	users, err := db.Table("users").On(conn).Get[User](ctx)
 func (q *Query) On(conn *DB) *Query {
 	c := q.clone()
 	c.db = conn
@@ -228,13 +227,9 @@ func (q *Query) fail(err error) *Query {
 // Without Select, the query reads every column (*).
 func (q *Query) Select(columns ...string) *Query {
 	c := q.clone()
-	if len(columns) > 0 {
-		out := make([]selected, len(c.columns)+len(columns))
-		copy(out, c.columns)
-		for i, column := range columns {
-			out[len(c.columns)+i] = selected{name: column}
-		}
-		c.columns = out
+	c.columns = slices.Grow(c.columns, len(columns))
+	for _, column := range columns {
+		c.columns = append(c.columns, named(column))
 	}
 
 	return c
@@ -271,7 +266,7 @@ func (q *Query) Distinct() *Query {
 // SelectSub appends a scalar subquery to the select list under alias:
 //
 //	posts := db.Table("posts").SelectRaw("count(*)").WhereColumn("posts.user_id", "=", "users.id")
-//	err := db.Table("users").Select("name").SelectSub(posts, "posts_count").Get(ctx, &users)
+//	users, err := db.Table("users").Select("name").SelectSub(posts, "posts_count").Get[User](ctx)
 func (q *Query) SelectSub(sub *Query, alias string) *Query {
 	c := q.clone()
 	c.columns = append(c.columns, unnamed(subquery(sub, alias)))
@@ -282,7 +277,7 @@ func (q *Query) SelectSub(sub *Query, alias string) *Query {
 // SelectExists appends a boolean EXISTS subquery to the select list under alias:
 //
 //	posts := db.Table("posts").SelectRaw("1").WhereColumn("posts.user_id", "=", "users.id")
-//	err := db.Table("users").Select("name").SelectExists(posts, "has_posts").GetInto(ctx, &users)
+//	users, err := db.Table("users").Select("name").SelectExists(posts, "has_posts").Get[User](ctx)
 func (q *Query) SelectExists(sub *Query, alias string) *Query {
 	c := q.clone()
 	c.columns = append(c.columns, unnamed(func(conn *DB) (Expr, error) {
@@ -297,7 +292,7 @@ func (q *Query) SelectExists(sub *Query, alias string) *Query {
 // under alias, analogous to [Table]:
 //
 //	totals := db.Table("orders").Select("user_id").SelectRaw("sum(total) as spent").GroupBy("user_id")
-//	err := db.TableSub(totals, "totals").Where("spent", ">", 1000).Get(ctx, &customers)
+//	customers, err := db.TableSub(totals, "totals").Where("spent", ">", 1000).Get[Customer](ctx)
 //
 // Queries started with TableSub are read-only; calling insert, update, delete,
 // or truncate methods on them returns an error.
@@ -428,8 +423,7 @@ func (q *Query) joinOn(kind, table string, source fragment, on func(q *Query) *Q
 var operators = []string{"=", "<>", "!=", "<", "<=", ">", ">=", "like", "not like"}
 
 func checkOperator(operator string) (string, error) {
-	switch operator {
-	case "=", "<>", "!=", "<", "<=", ">", ">=", "like", "not like":
+	if slices.Contains(operators, operator) {
 		return operator, nil
 	}
 	op := strings.ToLower(strings.TrimSpace(operator))
@@ -801,7 +795,7 @@ func (q *Query) WhereSub(sub *Query, operator string, value any) *Query {
 // comparison returns the condition that left compares with value, where
 // nil, or a nil pointer such as (*int)(nil), is NULL.
 func comparison(conn *DB, left Expr, op string, value any) (Expr, error) {
-	if rv := reflect.ValueOf(value); value == nil || rv.Kind() == reflect.Pointer && rv.IsNil() {
+	if isNilValue(value) {
 		switch op {
 		case "=":
 			return Expr{SQL: left.SQL + " is null", Args: left.Args}, nil
@@ -1358,7 +1352,7 @@ func (q *Query) OrderBySub(sub *Query) *Query {
 // subquery sub:
 //
 //	lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
-//	err := db.Table("users").OrderBySubDesc(lastLogin).Get(ctx, &users)
+//	users, err := db.Table("users").OrderBySubDesc(lastLogin).Get[User](ctx)
 func (q *Query) OrderBySubDesc(sub *Query) *Query {
 	return q.orderBySub(sub, true)
 }
@@ -1456,7 +1450,7 @@ func (q *Query) SharedLock() *Query {
 // SkipLocked skips rows already locked by another transaction instead of
 // waiting, letting multiple workers claim distinct rows concurrently:
 //
-//	err := db.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().First(ctx, &export)
+//	export, err := db.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().First[Export](ctx)
 //
 // SkipLocked modifies the query's lock mode and defaults to FOR UPDATE when no
 // lock was set. On SQLite, SkipLocked is a no-op.
@@ -1487,7 +1481,7 @@ func (q *Query) waiting(wait string) *Query {
 // clauses on q apply to the combined result set:
 //
 //	unnamed := db.Table("users").WhereNull("first_name")
-//	err := db.Table("users").WhereNull("last_name").Union(unnamed).OrderBy("id").Get(ctx, &users)
+//	users, err := db.Table("users").WhereNull("last_name").Union(unnamed).OrderBy("id").Get[User](ctx)
 func (q *Query) Union(other *Query) *Query {
 	return q.union(other, false)
 }

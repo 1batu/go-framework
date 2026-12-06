@@ -80,36 +80,28 @@ func forHumans(ctx context.Context, value any, compact bool) (string, error) {
 // holds. A date.Date is its midnight in UTC, so a layout formats the day it
 // names.
 func timeOf(value any) (time.Time, bool, error) {
+	var t time.Time
 	switch value := value.(type) {
-	case time.Time:
-		if value.IsZero() {
-			return time.Time{}, false, nil
-		}
-
-		return value, true, nil
-	case *time.Time:
-		if value == nil || value.IsZero() {
-			return time.Time{}, false, nil
-		}
-
-		return *value, true, nil
-	case date.Date:
-		if value.IsZero() {
-			return time.Time{}, false, nil
-		}
-
-		return value.In(time.UTC), true, nil
-	case *date.Date:
-		if value == nil || value.IsZero() {
-			return time.Time{}, false, nil
-		}
-
-		return value.In(time.UTC), true, nil
 	case nil:
-		return time.Time{}, false, nil
+	case time.Time:
+		t = value
+	case *time.Time:
+		if value != nil {
+			t = *value
+		}
+	case date.Date:
+		if !value.IsZero() {
+			t = value.In(time.UTC)
+		}
+	case *date.Date:
+		if value != nil && !value.IsZero() {
+			t = value.In(time.UTC)
+		}
+	default:
+		return time.Time{}, false, fmt.Errorf("a time.Time or date.Date is needed, not %T", value)
 	}
 
-	return time.Time{}, false, fmt.Errorf("a time.Time or date.Date is needed, not %T", value)
+	return t, !t.IsZero(), nil
 }
 
 // fallback returns value, or fallback when value is empty, as if judges it:
@@ -188,11 +180,9 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool, de
 		return
 	}
 
-	// item starts the next field, element, or entry on a line of its own.
 	item := func() {
 		out.WriteString("\n" + strings.Repeat("  ", depth+1))
 	}
-	// end closes a composite literal that holds n items.
 	end := func(n int) {
 		if n > 0 {
 			out.WriteString(",\n" + strings.Repeat("  ", depth))
@@ -271,15 +261,12 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool, de
 	fmt.Fprintf(out, "%#v", v)
 }
 
-// caseOf returns a function that changes the case of the text a value
-// displays as.
 func caseOf(change func(string) string) func(any) string {
 	return func(value any) string {
 		return change(display(value))
 	}
 }
 
-// toFloat returns a number's value as a float64.
 func toFloat(v reflect.Value) (float64, bool) {
 	switch {
 	case v.CanInt():
@@ -293,8 +280,6 @@ func toFloat(v reflect.Value) (float64, bool) {
 	return 0, false
 }
 
-// indirect follows pointers and interfaces to the value they hold, and
-// returns the zero Value for nil.
 func indirect(v reflect.Value) reflect.Value {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
