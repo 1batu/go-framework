@@ -174,14 +174,13 @@ func (c *Connections) Add(name string, server config.RedisConnection) {
 // closing the client.
 func (c *Connections) Remove(name string) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	delete(c.servers, name)
 	client, ok := c.clients[name]
+	delete(c.clients, name)
+	c.mu.Unlock()
 	if !ok {
 		return nil
 	}
-	delete(c.clients, name)
 
 	return client.Close()
 }
@@ -191,14 +190,15 @@ func (c *Connections) Remove(name string) error {
 // Calling [Connections.Client] after Close creates a fresh client.
 func (c *Connections) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	var errs []error
-	for _, client := range slices.Concat(slices.Collect(maps.Values(c.clients)), c.replaced) {
-		errs = append(errs, client.Close())
-	}
+	clients := slices.Concat(slices.Collect(maps.Values(c.clients)), c.replaced)
 	clear(c.clients)
 	c.replaced = nil
+	c.mu.Unlock()
+
+	var errs []error
+	for _, client := range clients {
+		errs = append(errs, client.Close())
+	}
 
 	return errors.Join(errs...)
 }
