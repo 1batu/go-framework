@@ -122,43 +122,38 @@ func SetProviderMessageID(ctx context.Context, attrKey, id string) {
 	}
 }
 
-// Method returns the method for a span's name and attributes: one of the
-// standard methods, or _OTHER, so a client's made-up methods don't each
-// name spans of their own.
-func Method(method string) string {
-	switch method {
-	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
-		return method
-	}
-
-	return "_OTHER"
-}
-
 // SpanMethod returns the method that names a span: one of the standard
 // methods, or HTTP for any other, as the HTTP conventions name it.
 func SpanMethod(method string) string {
-	if method = Method(method); method == "_OTHER" {
+	if method = standardMethod(method); method == "_OTHER" {
 		return "HTTP"
 	}
 
 	return method
 }
 
-// MethodAttributes returns the normalized HTTP method and its semantic
-// convention attributes, including http.request.method_original when the
-// method is non-standard.
+// MethodAttributes returns the method for a span's attributes, and the
+// attributes that name it: http.request.method, and
+// http.request.method_original for a method that isn't standard.
 func MethodAttributes(raw string) (string, []attribute.KeyValue) {
-	normalized := Method(raw)
-	if normalized == "_OTHER" && raw != "" {
-		return normalized, []attribute.KeyValue{
-			attribute.String("http.request.method", normalized),
-			attribute.String("http.request.method_original", raw),
-		}
+	method := standardMethod(raw)
+	attrs := []attribute.KeyValue{attribute.String("http.request.method", method)}
+	if method == "_OTHER" && raw != "" {
+		attrs = append(attrs, attribute.String("http.request.method_original", raw))
 	}
 
-	return normalized, []attribute.KeyValue{
-		attribute.String("http.request.method", normalized),
+	return method, attrs
+}
+
+// standardMethod returns method when it's one of the standard methods, or
+// _OTHER, so a client's made-up methods don't each name spans of their own.
+func standardMethod(method string) string {
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
+		return method
 	}
+
+	return "_OTHER"
 }
 
 // Provider returns the name of the package that defines v's type, such as
