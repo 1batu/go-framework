@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"go.laravel.com/db"
@@ -46,8 +47,7 @@ func (d *DatabaseDriver) Push(ctx context.Context, queue string, payload []byte,
 // immediately available on queue.
 func (d *DatabaseDriver) PushBulk(ctx context.Context, queue string, payloads [][]byte) error {
 	now := scope.Now(ctx)
-	for start := 0; start < len(payloads); start += bulkRows {
-		chunk := payloads[start:min(start+bulkRows, len(payloads))]
+	for chunk := range slices.Chunk(payloads, bulkRows) {
 		rows := make([]db.Values, len(chunk))
 		for i, payload := range chunk {
 			rows[i] = d.row(queue, payload, now, now)
