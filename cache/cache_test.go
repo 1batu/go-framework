@@ -176,8 +176,7 @@ func TestTheFirstAddWinsAndAnExpiredValueCanBeAddedAgain(t *testing.T) {
 	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
 		ctx := t.Context()
 
-		var wins int
-		var mu sync.Mutex
+		var wins atomic.Int64
 		var wg sync.WaitGroup
 		for i := range 8 {
 			wg.Go(func() {
@@ -186,15 +185,13 @@ func TestTheFirstAddWinsAndAnExpiredValueCanBeAddedAgain(t *testing.T) {
 					t.Error(err)
 				}
 				if added {
-					mu.Lock()
-					wins++
-					mu.Unlock()
+					wins.Add(1)
 				}
 			})
 		}
 		wg.Wait()
-		if wins != 1 {
-			t.Errorf("%d adds won, want 1", wins)
+		if n := wins.Load(); n != 1 {
+			t.Errorf("%d adds won, want 1", n)
 		}
 
 		expire()
@@ -518,13 +515,8 @@ func TestADatabaseValueLivesAtLeastItsLifetimeOnAConnectionOfWholeSeconds(t *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	for _, statement := range []string{
-		`create table cache ("key" varchar(255) primary key, value text not null, expiration datetime not null)`,
-		`create table cache_locks ("key" varchar(255) primary key, owner varchar(255) not null, expiration datetime not null)`,
-	} {
-		if _, err := conn.Exec(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
+	if err := cache.CreateTables(conn.Context(t.Context())); err != nil {
+		t.Fatal(err)
 	}
 	c := cache.New(cache.NewDatabaseStore(conn, "cache", conn, "cache_locks"), "")
 
