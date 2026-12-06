@@ -42,8 +42,6 @@ func startSend(ctx context.Context, mailer string, transport Transport, email *E
 	))
 }
 
-// endSpan ends a span that startRender or startSend started, marked as
-// failed when err isn't nil.
 func endSpan(span trace.Span, err error) {
 	if span != nil {
 		telemetry.End(span, err)

@@ -174,7 +174,6 @@ type QueuedAction struct {
 // [Options.Queue].
 type QueueFunc func(ctx context.Context, action QueuedAction) error
 
-// stored is a queued action's data.
 type stored struct {
 	Action      jsontext.Value `json:"action"`
 	Interaction Interaction    `json:"interaction"`
@@ -200,7 +199,6 @@ func (b *Bot) Run(ctx context.Context, name string, data []byte) error {
 	return action.Handle(ctx, &interaction)
 }
 
-// decode returns the registered action named name, from its JSON.
 func (b *Bot) decode(name string, data []byte) (Action, error) {
 	typ, ok := b.actions[name]
 	if !ok {

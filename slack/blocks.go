@@ -26,7 +26,6 @@ type ContextElement interface {
 	contextElement() any
 }
 
-// text is a text object in Slack's JSON.
 type text struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
@@ -406,18 +405,7 @@ type Confirm struct {
 }
 
 func (c *Confirm) labels() (title, confirm, deny string) {
-	title, confirm, deny = c.Title, c.Confirm, c.Deny
-	if title == "" {
-		title = "Are you sure?"
-	}
-	if confirm == "" {
-		confirm = "Confirm"
-	}
-	if deny == "" {
-		deny = "Cancel"
-	}
-
-	return title, confirm, deny
+	return cmp.Or(c.Title, "Are you sure?"), cmp.Or(c.Confirm, "Confirm"), cmp.Or(c.Deny, "Cancel")
 }
 
 func (c *Confirm) wire() any {

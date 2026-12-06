@@ -106,7 +106,6 @@ func app(t *testing.T, change func(*laravel.Options)) *laraveltest.Client {
 	return laraveltest.New(t, o)
 }
 
-// appContext returns the context of the application that app builds.
 func appContext(t *testing.T, change func(*laravel.Options)) context.Context {
 	t.Helper()
 
@@ -361,7 +360,7 @@ func TestAnEmailIsTracedFromItsRenderToItsSend(t *testing.T) {
 	client := app(t, func(o *laravel.Options) {
 		o.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 		o.Config.Mail.Mailer = "postmark"
-		o.Mailers = map[string]mail.Transport{"postmark": postmark, "resend": failing{}}
+		o.Mailers = map[string]mail.Transport{"postmark": postmark}
 	})
 
 	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
