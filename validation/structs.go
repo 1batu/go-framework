@@ -308,7 +308,7 @@ func (r *run) gatherEmbeddedValue(v reflect.Value, base []string, optional []int
 	for _, ef := range ifaces {
 		ev := v.Field(ef.Index[0])
 		if ev.IsNil() {
-			panic(fmt.Sprintf("validation: embedded interface %s on %s defines Rules, which cannot run on a nil interface; initialize it before ValidateInto or define Rules on %s", ef.Type, t, t))
+			panic(fmt.Sprintf("validation: embedded interface %s on %s defines Rules, which cannot run on a nil interface; initialize it before validating or define Rules on %s", ef.Type, t, t))
 		}
 		rs, ok, err := r.rulesOf(ev.Interface(), ef.Type)
 		if err != nil {
@@ -383,7 +383,7 @@ func (r *run) gatherEmbeddedValue(v reflect.Value, base []string, optional []int
 // rules.
 func (r *run) gatherNilEmbeddedStruct(parent, embedType reflect.Type, base []string, optional []int, allowed map[string]bool, embedSeen map[reflect.Type]bool) error {
 	if iface, owner, ok := firstRuleInterface(embedType, map[reflect.Type]bool{}); ok {
-		panic(fmt.Sprintf("validation: embedded pointer struct *%s on %s embeds interface %s on %s defining Rules, which cannot run on a nil pointer; embed by value or initialize it before ValidateInto", embedType, parent, iface.Type, owner))
+		panic(fmt.Sprintf("validation: embedded pointer struct *%s on %s embeds interface %s on %s defining Rules, which cannot run on a nil pointer; embed by value or initialize it before validating", embedType, parent, iface.Type, owner))
 	}
 	if embedSeen[embedType] {
 		return nil

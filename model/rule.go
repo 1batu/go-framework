@@ -93,7 +93,7 @@ func (u UniqueRule[T]) Ignore(target any) UniqueRule[T] {
 // IgnoreCase makes the uniqueness check compare text without regard to case,
 // using lower(column) = lower(value) across PostgreSQL, MySQL, and SQLite:
 //
-//	rule.Field(&f.Email, rule.Required, rule.Email, model.Unique[User]().IgnoreCase())
+//	rule.Field(&f.Username, rule.Required, model.Unique[User]("username").IgnoreCase())
 func (u UniqueRule[T]) IgnoreCase() UniqueRule[T] {
 	u.lookup.ignoreCase = true
 
