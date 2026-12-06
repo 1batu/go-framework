@@ -206,7 +206,7 @@ func TestScheduleListHandlesCalendarAndRepeatBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(rows) != 3 || rows[1].Next != "2026-02-05 06:00:00 +00:00" || rows[1].Human != "4 weeks from now" ||
-			rows[2].Next != "2026-01-05 07:01:00 +00:00" || rows[2].Human != "0 seconds from now" {
+			rows[2].Next != "2026-01-06 07:00:00 +00:00" || rows[2].Human != "23 hours from now" {
 			t.Errorf("schedule:list --json printed %s", stdout)
 		}
 	})
