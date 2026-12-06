@@ -397,7 +397,6 @@ func (c *Client) Do(request *http.Request) *Response {
 	return res
 }
 
-// do sends one request.
 func (c *Client) do(request *http.Request) *Response {
 	for key, values := range c.header {
 		if _, set := request.Header[key]; !set {
