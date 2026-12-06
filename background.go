@@ -54,15 +54,13 @@ func (a *App) WaitBackground(ctx context.Context) error {
 // commits, passing any error or recovered panic to report unless the shutdown
 // deadline ended the work.
 func (a *App) runBackground(ctx context.Context, work func(ctx context.Context) error, report func(ctx context.Context, err error)) {
-	run := func(ctx context.Context) {
-		// Work that the shutdown deadline cut off isn't the work's failure.
-		runSpan(ctx, telemetry.Child(ctx), "background", work, report, func(ctx context.Context, _ error) bool {
-			return ctx.Err() != nil && errors.Is(context.Cause(ctx), web.ErrShutdown)
-		})
-	}
-
 	err := db.AfterCommit(ctx, func(ctx context.Context) error {
-		a.background.start(ctx, run)
+		a.background.start(ctx, func(ctx context.Context) {
+			// Work that the shutdown deadline cut off isn't the work's failure.
+			runSpan(ctx, telemetry.Child(ctx), "background", work, report, func(ctx context.Context, _ error) bool {
+				return ctx.Err() != nil && errors.Is(context.Cause(ctx), web.ErrShutdown)
+			})
+		})
 
 		return nil
 	})
