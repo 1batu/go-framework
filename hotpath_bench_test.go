@@ -245,6 +245,7 @@ func (w *discardResponseWriter) reset() {
 // and fails unless the response has the status, and a body unless the status
 // is 204.
 func serveBench(b *testing.B, handler http.Handler, status int, newRequest func() *http.Request) {
+	b.Helper()
 	rw := &discardResponseWriter{}
 	for b.Loop() {
 		rw.reset()
@@ -255,7 +256,7 @@ func serveBench(b *testing.B, handler http.Handler, status int, newRequest func(
 	}
 }
 
-// newBenchKernel returns a production kernel for a router with 50 resources
+// newBenchKernel returns a production kernel for a router with 50 resource
 // routes and the routes that register adds.
 func newBenchKernel(b *testing.B, register func(rt *routing.Router)) *web.Kernel {
 	b.Helper()

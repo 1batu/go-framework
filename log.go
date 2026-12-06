@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -185,7 +184,6 @@ func (h spanEvents) WithGroup(name string) slog.Handler {
 	return h
 }
 
-// channelLevel returns the channel's own level, or else the configured one.
 func channelLevel(cfg *config.Config, channel config.LogChannel) slog.Leveler {
 	return cmp.Or[slog.Leveler](channel.Level, cfg.Log.Level)
 }
@@ -411,10 +409,24 @@ type requestLines struct {
 	colors terminal.Colors
 }
 
+var requestStatusTones = map[int64]terminal.Tone{
+	2: terminal.Success,
+	3: terminal.Info,
+	4: terminal.Warning,
+	5: terminal.Error,
+}
+
 func (h requestLines) Handle(ctx context.Context, record slog.Record) error {
+	if record.Level > slog.LevelInfo {
+		return h.Handler.Handle(ctx, record)
+	}
+
 	// The message is METHOD PATH STATUS, and a path may hold spaces.
 	method, rest, _ := strings.Cut(record.Message, " ")
 	path := rest[:max(strings.LastIndexByte(rest, ' '), 0)]
+	if path == "" {
+		return h.Handler.Handle(ctx, record)
+	}
 
 	status, duration := int64(0), -1.0
 	record.Attrs(func(attr slog.Attr) bool {
@@ -427,11 +439,11 @@ func (h requestLines) Handle(ctx context.Context, record slog.Record) error {
 
 		return true
 	})
-	if record.Level > slog.LevelInfo || status == 0 || duration < 0 || path == "" {
+	if status == 0 || duration < 0 {
 		return h.Handler.Handle(ctx, record)
 	}
 
-	tone := map[int64]terminal.Tone{2: terminal.Success, 3: terminal.Info, 4: terminal.Warning, 5: terminal.Error}[status/100]
+	tone := requestStatusTones[status/100]
 	elapsed := terminal.Elapsed(time.Duration(duration * float64(time.Millisecond)))
 	line := fmt.Sprintf("%s %s  %s  %s\n",
 		terminal.Accent.Paint(fmt.Sprintf("%-7s", method), h.colors),
@@ -503,11 +515,7 @@ func (h packageLevels) WithGroup(name string) slog.Handler {
 // specific override for the caller's package, by full import path or
 // trailing path segments (such as "sms" or "app/orders"), or else base.
 func packageLevel(pc uintptr, base slog.Leveler, overrides map[string]slog.Level) slog.Level {
-	if pc == 0 {
-		return base.Level()
-	}
-	frame, _ := runtime.CallersFrames([]uintptr{pc}).Next()
-	pkg := telemetry.Package(frame.Function)
+	pkg := telemetry.CallerPackage(pc)
 	if pkg == "" {
 		return base.Level()
 	}

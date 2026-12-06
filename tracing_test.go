@@ -92,11 +92,21 @@ func assertChild(t *testing.T, child, parent tracetest.SpanStub) {
 	}
 }
 
-func hasEvent(span tracetest.SpanStub, name string) bool {
-	return slices.ContainsFunc(span.Events, func(e sdktrace.Event) bool { return e.Name == name })
+func eventCount(span tracetest.SpanStub, name string) int {
+	var count int
+	for _, e := range span.Events {
+		if e.Name == name {
+			count++
+		}
+	}
+
+	return count
 }
 
-// childNamed returns the span named name inside parent.
+func hasEvent(span tracetest.SpanStub, name string) bool {
+	return eventCount(span, name) > 0
+}
+
 func childNamed(t *testing.T, spans tracetest.SpanStubs, parent tracetest.SpanStub, name string) tracetest.SpanStub {
 	t.Helper()
 	for _, span := range spans {
@@ -292,20 +302,16 @@ func TestACommandIsASpanUnlessItIsLongRunning(t *testing.T) {
 	}
 }
 
-type backgroundCommand struct{}
-
-func (*backgroundCommand) Name() string        { return "reports:mail" }
-func (*backgroundCommand) Description() string { return "" }
-func (*backgroundCommand) Run(ctx context.Context, _ *console.Console) error {
-	laravel.Background(ctx, func(context.Context) error {
-		return errors.New("the mail server is down")
-	})
-
-	return nil
-}
-
 func TestBackgroundWorkIsASpanInsideItsCaller(t *testing.T) {
-	options := laravel.Options{Commands: []laravel.Command{&backgroundCommand{}}}
+	options := laravel.Options{Commands: []laravel.Command{&funcCommand{
+		name: "reports:mail",
+		run: func(ctx context.Context) error {
+			laravel.Background(ctx, func(context.Context) error {
+				return errors.New("the mail server is down")
+			})
+			return nil
+		},
+	}}}
 	exporter := traced(&options)
 	client := laraveltest.New(t, options)
 
@@ -322,7 +328,6 @@ func TestBackgroundWorkIsASpanInsideItsCaller(t *testing.T) {
 	}
 }
 
-// tracedJob fails when Fail is set.
 type tracedJob struct{ Fail bool }
 
 func (j tracedJob) JobName() string { return "reports.build" }
@@ -507,13 +512,7 @@ func TestJSONChannelsRecordSpanEventsOnce(t *testing.T) {
 		app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost/orders", nil))
 
 		request := spanNamed(t, exporter.GetSpans(), "GET /orders")
-		var count int
-		for _, event := range request.Events {
-			if event.Name == "order failed" {
-				count++
-			}
-		}
-		if count != 1 {
+		if count := eventCount(request, "order failed"); count != 1 {
 			t.Errorf("got %d 'order failed' span events, want 1 (events: %v)", count, request.Events)
 		}
 	})
@@ -561,13 +560,7 @@ func TestJSONChannelsRecordSpanEventsOnce(t *testing.T) {
 			t.Fatal("extra LogHandler never received the error record")
 		}
 		request := spanNamed(t, exporter.GetSpans(), "GET /orders")
-		var count int
-		for _, event := range request.Events {
-			if event.Name == "payment failed" {
-				count++
-			}
-		}
-		if count != 1 {
+		if count := eventCount(request, "payment failed"); count != 1 {
 			t.Errorf("got %d 'payment failed' span events, want 1 (events: %v)", count, request.Events)
 		}
 	})
@@ -896,7 +889,6 @@ func TestDatabaseSpansIncludeTableNames(t *testing.T) {
 	}
 }
 
-// funcCommand is a command that runs run.
 type funcCommand struct {
 	name string
 	run  func(ctx context.Context) error
