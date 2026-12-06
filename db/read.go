@@ -1167,7 +1167,7 @@ func (q *Query) ChunkFunc[T any](ctx context.Context, size int, get func(context
 //		if err != nil {
 //			return err
 //		}
-//		// Send the newsletter...
+//		// Send the newsletter.
 //	}
 //
 // Cursor holds a database connection open until iteration ends, so keep slow

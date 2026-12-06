@@ -327,7 +327,7 @@ func (a *App) schemaDump(target migrationTarget, path string) (*db.SchemaDump, e
 
 	contents, err := os.ReadFile(a.basePath(path))
 	if errors.Is(err, fs.ErrNotExist) {
-		// As in Laravel Classic, migrate runs the migrations instead.
+		// Missing schema dump files fall back to running the migrations.
 		return nil, nil
 	}
 	if err != nil {

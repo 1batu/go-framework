@@ -106,7 +106,7 @@ func (q *Query) Upsert(ctx context.Context, rows []Values, unique, update []stri
 // can distinguish them from incoming columns. An empty set leaves conflicting
 // rows unchanged.
 func (q *Query) UpsertSet(ctx context.Context, rows []Values, unique []string, set Values) (int64, error) {
-	set = resolveValues(set)
+	set, _ = resolveValues(set)
 	sets := make([]upsertSet, 0, len(set))
 	for _, column := range slices.Sorted(maps.Keys(set)) {
 		sets = append(sets, upsertSet{column, set[column]})
@@ -324,7 +324,7 @@ func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query)
 // query has joins, groups, orders, limits, or offsets.
 func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 	conn := q.conn(ctx)
-	values = resolveValues(values)
+	values, _ = resolveValues(values)
 	if len(values) == 0 {
 		return 0, nil
 	}
@@ -532,7 +532,7 @@ func (q *Query) writable() error {
 // atomic deduplication is required.
 func (q *Query) UpdateOrInsert(ctx context.Context, attributes, values Values) error {
 	conn := q.conn(ctx)
-	values = resolveValues(values)
+	values, _ = resolveValues(values)
 	matching := q.grouped().On(conn.Writer())
 	for _, column := range slices.Sorted(maps.Keys(attributes)) {
 		matching = matching.Where(column, "=", attributes[column])
@@ -605,7 +605,7 @@ func (q *Query) UpdateReturning[T any](ctx context.Context, values Values) (T, e
 // [Query.UpdateReturning].
 func (q *Query) UpdateReturningInto(ctx context.Context, dst any, values Values) error {
 	conn := q.conn(ctx)
-	values = resolveValues(values)
+	values, _ = resolveValues(values)
 	if len(values) == 0 {
 		return errors.New("db: UpdateReturning needs at least one column to update")
 	}
@@ -632,8 +632,9 @@ type optionalValue interface {
 }
 
 // resolveValues returns values with any optional values (such as
-// validation.Sometimes) unwrapped when present and omitted when absent.
-func resolveValues(values Values) Values {
+// validation.Sometimes) unwrapped when present and omitted when absent,
+// along with whether a new map was allocated.
+func resolveValues(values Values) (Values, bool) {
 	resolved, cloned := values, false
 	for column, value := range values {
 		opt, ok := value.(optionalValue)
@@ -654,14 +655,14 @@ func resolveValues(values Values) Values {
 		}
 	}
 
-	return resolved
+	return resolved, cloned
 }
 
 func resolveRows(rows []Values) []Values {
 	var resolved []Values
 	for i, row := range rows {
-		r := resolveValues(row)
-		if resolved == nil && reflect.ValueOf(r).Pointer() != reflect.ValueOf(row).Pointer() {
+		r, cloned := resolveValues(row)
+		if resolved == nil && cloned {
 			resolved = make([]Values, len(rows))
 			copy(resolved[:i], rows[:i])
 		}
@@ -757,5 +758,16 @@ var bytesType = reflect.TypeFor[[]byte]()
 
 // databaseName returns the dialect's database as people write it.
 func databaseName(d Dialect) string {
-	return map[Dialect]string{Postgres: "PostgreSQL", MySQL: "MySQL", MariaDB: "MariaDB", SQLite: "SQLite"}[d]
+	switch d {
+	case Postgres:
+		return "PostgreSQL"
+	case MySQL:
+		return "MySQL"
+	case MariaDB:
+		return "MariaDB"
+	case SQLite:
+		return "SQLite"
+	}
+
+	return ""
 }
