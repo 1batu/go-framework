@@ -485,10 +485,9 @@ func indexedQuery[T any]() *model.Builder[T] {
 }
 
 // matching returns q with the condition that one of the text fields
-// matches the terms as a whole, as Scout's database engine matches them:
-// like '%terms%' for text, like 'terms%' for prefix, and a full-text search
-// of the fulltext fields together, which SQLite matches with like instead.
-// The terms' %, _, and \ match as typed.
+// matches the terms as a whole: like '%terms%' for text, like 'terms%' for
+// prefix, and a full-text search of the fulltext fields together, which
+// SQLite matches with like instead. The terms' %, _, and \ match as typed.
 func matching[T any](q *model.Builder[T], ix *index, terms string, dialect db.Dialect) *model.Builder[T] {
 	escaped := likeEscaper.Replace(terms)
 	var likes []Field

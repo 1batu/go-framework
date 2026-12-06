@@ -56,10 +56,13 @@ func (s *Searcher) eventOf(t reflect.Type) (*index, write, bool) {
 	if !ok {
 		return nil, 0, false
 	}
-	for prefix, w := range map[string]write{"Created[": created, "Updated[": updated, "Deleted[": deleted} {
-		if strings.HasPrefix(t.Name(), prefix) {
-			return ix, w, true
-		}
+	switch name := t.Name(); {
+	case strings.HasPrefix(name, "Created["):
+		return ix, created, true
+	case strings.HasPrefix(name, "Updated["):
+		return ix, updated, true
+	case strings.HasPrefix(name, "Deleted["):
+		return ix, deleted, true
 	}
 
 	return nil, 0, false
