@@ -50,6 +50,7 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/httpclient"
+	"go.laravel.com/internal/refusal"
 	"go.laravel.com/search"
 )
 
@@ -487,13 +488,5 @@ func answered(res *httpclient.Response, err error, method, route string) error {
 	if res.Successful() {
 		return nil
 	}
-	var failure struct {
-		Message string `json:"message"`
-	}
-	message := strings.TrimSpace(res.Text())
-	if json.Unmarshal(res.Body, &failure) == nil && failure.Message != "" {
-		message = failure.Message
-	}
-
-	return fmt.Errorf("search: Meilisearch answered `%s %s` with HTTP %d: %s", method, route, res.Status, message)
+	return fmt.Errorf("search: Meilisearch answered `%s %s` with HTTP %d: %s", method, route, res.Status, refusal.Message(res))
 }
