@@ -38,7 +38,7 @@ func startSend(ctx context.Context, mailer string, transport Transport, email *E
 		otelattr.String("mail.mailer", mailer),
 		otelattr.String("mail.transport", transportName(transport)),
 		otelattr.String("mail.message.id", email.ID),
-		otelattr.Int("mail.recipients", len(email.To)+len(email.CC)+len(email.BCC)),
+		otelattr.Int("mail.recipients", email.recipients()),
 	))
 }
 

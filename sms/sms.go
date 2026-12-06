@@ -241,15 +241,15 @@ func (t *Texter) Fake(sender Sender) bool {
 	return t.app.fake.Set(sender)
 }
 
-// sender returns the sender that t sends through: the fake, when there is
+// sender returns the sender that t sends through, or the fake when there is
 // one. It panics when there's no sender with t's name.
 func (t *Texter) sender() Sender {
 	sender, ok := t.app.senders[t.name]
-	if fake, faked := t.app.fake.Get(); faked && ok {
-		return fake
-	}
 	if !ok {
 		panic(fmt.Sprintf("sms: there's no sender named %q: use one of %s", t.name, names(t.app.senders)))
+	}
+	if fake, faked := t.app.fake.Get(); faked {
+		return fake
 	}
 
 	return sender

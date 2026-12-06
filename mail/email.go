@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"mime"
@@ -191,7 +192,15 @@ func contains(addresses []Address, email string) bool {
 	return slices.ContainsFunc(addresses, func(a Address) bool { return strings.EqualFold(a.Email, email) })
 }
 
-// MIME encodes e as an RFC 5322 message for raw transports such as Amazon SES. The generated headers omit Bcc so the transport supplies BCC
+// recipients counts the email's To, CC, and BCC addresses.
+func (e *Email) recipients() int {
+	return len(e.To) + len(e.CC) + len(e.BCC)
+}
+
+var errNoRecipients = errors.New("mail: the email has no recipients: add them with To, or in the message")
+
+// MIME encodes e as an RFC 5322 message for raw transports such as Amazon
+// SES. The generated headers omit Bcc so the transport supplies BCC
 // recipients in its envelope.
 //
 // Inline images are wrapped in a multipart/related container alongside the
