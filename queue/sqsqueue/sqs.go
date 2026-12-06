@@ -567,7 +567,8 @@ func (d *Driver) call(ctx context.Context, action string, in, out any) error {
 			Message2 string `json:"Message"`
 		}
 		_ = json.Unmarshal(answer, &failed)
-		code := cmp.Or(failed.Type, strings.Split(res.Header.Get("X-Amzn-Query-Error"), ";")[0])
+		queryCode, _, _ := strings.Cut(res.Header.Get("X-Amzn-Query-Error"), ";")
+		code := cmp.Or(failed.Type, queryCode)
 
 		return &apiError{status: res.StatusCode, code: code[strings.LastIndex(code, "#")+1:], message: cmp.Or(failed.Message, failed.Message2, strings.TrimSpace(string(answer)))}
 	}
@@ -581,8 +582,8 @@ func (d *Driver) call(ctx context.Context, action string, in, out any) error {
 // lost reports whether SQS rejected a receipt because the message's
 // reservation lapsed or it was deleted.
 func lost(err error) bool {
-	var api *apiError
-	if !errors.As(err, &api) {
+	api, ok := errors.AsType[*apiError](err)
+	if !ok {
 		return false
 	}
 	switch api.code {
@@ -596,8 +597,7 @@ func lost(err error) bool {
 }
 
 func failure(action, queue string, err error) error {
-	var api *apiError
-	if errors.As(err, &api) && (api.code == "QueueDoesNotExist" || api.code == "AWS.SimpleQueueService.NonExistentQueue") {
+	if api, ok := errors.AsType[*apiError](err); ok && (api.code == "QueueDoesNotExist" || api.code == "AWS.SimpleQueueService.NonExistentQueue") {
 		return fmt.Errorf("sqsqueue: the SQS queue %s doesn't exist", queue)
 	}
 

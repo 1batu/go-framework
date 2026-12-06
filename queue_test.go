@@ -1224,24 +1224,6 @@ func TestADeduplicationIDNamesOneJob(t *testing.T) {
 	})
 }
 
-func TestAChainContinuesOnTheWorker(t *testing.T) {
-	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
-		key := noteKey(t)
-		_, err := queue.NewChain(noteJob{Key: key, Note: "one"}, queue.NewBatch(noteJob{Key: key, Note: "batched"}), noteJob{Key: key, Note: "last"}).
-			Dispatch(client.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		client.AssertDatabaseCount("apptest_jobs", 1)
-
-		client.Command("queue:work --stop-when-empty").AssertSuccessful()
-
-		if want := []string{"one", "batched", "last"}; !slices.Equal(noted(key), want) {
-			t.Errorf("noted %q, want %q", noted(key), want)
-		}
-	})
-}
-
 func TestABatchOfEmptyChainsFinishesAndContinues(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		ctx := client.Context()

@@ -485,7 +485,8 @@ func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error
 	a.mu.Lock()
 	rest := p.Chain
 	rest.Group = p.Group
-	rest.Jobs = slices.Concat(a.prepended, p.Chain.Jobs, a.appended)
+	prepended, appended := a.prepended, a.appended
+	rest.Jobs = slices.Concat(prepended, p.Chain.Jobs, appended)
 	added, cancel := a.added, a.cancel
 	a.mu.Unlock()
 	if p.Batch == "" {
@@ -510,16 +511,13 @@ func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error
 		addedMembers = append(addedMembers, chain{Jobs: []link{l}, Connection: p.Chain.Connection, Queue: p.Chain.Queue, Group: p.Group})
 		joined = append(joined, l.memberID())
 	}
-	original := p.Chain.memberIDs()
-	for _, l := range rest.Jobs {
+	for _, l := range slices.Concat(prepended, appended) {
 		if l.Batch != nil {
 			return errors.New("queue: a chain in a batch can't hold another batch")
 		}
-		if !slices.Contains(original, l.memberID()) {
-			joined = append(joined, l.memberID())
-		}
+		joined = append(joined, l.memberID())
 	}
-	if err := q.recordMember(ctx, p, memberSucceeded, original, joined, nil); err != nil {
+	if err := q.recordMember(ctx, p, memberSucceeded, p.Chain.memberIDs(), joined, nil); err != nil {
 		return err
 	}
 	for _, m := range append(addedMembers, rest) {

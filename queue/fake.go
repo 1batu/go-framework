@@ -138,17 +138,3 @@ func (q *Queue) batched(spec *batchSpec) Batched {
 
 	return b
 }
-
-// UnknownJobError reports that a queued job's registered name does not match
-// any type listed in laravel.Options.Jobs, such as after a job type was
-// renamed. Because retrying cannot resolve an unknown type, the worker fails
-// the job permanently.
-type UnknownJobError struct {
-	// Job is the unregistered job name read from the payload.
-	Job string
-}
-
-// Error returns a message naming the unknown job and how to register it.
-func (e *UnknownJobError) Error() string {
-	return "queue: no job type is named " + e.Job + ": list it in laravel.Options.Jobs, or give the renamed type a JobName method that returns its old name"
-}
