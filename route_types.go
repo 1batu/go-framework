@@ -183,11 +183,7 @@ func jsString(s string) string {
 	return string(encoded)
 }
 
-// routeRuntime is the body of route(). It follows urls.Generator.route:
-// path segments use url.PathEscape (not encodeURIComponent, which leaves
-// !*'( ) and encodes $&+:=@), query values use url.QueryEscape, and a
-// domain route is protocol-relative because the page has no scheme.
-// With no domain, an empty path is "/". urls.Route with Root "" returns "".
+// routeRuntime is the body of route(). It mirrors urls.Generator.route.
 const routeRuntime = `type Args<N extends keyof RouteParams> = {} extends RouteParams[N]
   ? [params?: RouteParams[N], options?: { query?: Record<string, QueryValue> }]
   : [params: RouteParams[N], options?: { query?: Record<string, QueryValue> }];

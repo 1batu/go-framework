@@ -168,16 +168,13 @@ func TestRouteTypesParity(t *testing.T) {
 		{Name: "users.show", Params: map[string]any{"user": "a b/c", "tab": "posts"}},
 		{Name: "users.show", Params: map[string]any{"user": 1}, Query: map[string]any{"tab": "posts", "tags": []string{"a", "b"}}},
 		{Name: "users.show", Params: map[string]any{"user": 1}, Query: map[string]any{"tab": "a b", "ok": false, "tags": []string{"x"}, "skip": nil}},
-		// encodeURIComponent leaves !*'( ) and encodes $&+:=@. url.PathEscape does the opposite, and route() follows PathEscape.
 		{Name: "users.show", Params: map[string]any{"user": "a!b*c'd(e)$&+:=@"}},
 		{Name: "posts.show", Params: map[string]any{"post": "hi"}},
 		{Name: "posts.show", Params: map[string]any{"post": "hi", "page": 2}},
 		{Name: "files.show", Params: map[string]any{"path": "docs/read me.txt"}},
 		{Name: "files.show", Params: map[string]any{"path": "a/b/你好"}},
 		{Name: "files.show", Params: map[string]any{"path": "docs/"}},
-		// urls.Route with Root "" returns "" for a path that is only "/". route('home') returns "/".
 		{Name: "home"},
-		// A Go slice that implements fmt.Stringer, such as net.IP, is one query value. A JavaScript array always repeats key[].
 		{Name: "home", Params: map[string]any{"ids": []int{1, 2}}},
 		{Name: "account.home", Params: map[string]any{"account": "Acme"}},
 		{Name: "account.home", Params: map[string]any{"account": "Acme"}, Query: map[string]any{"page": 2}},
@@ -303,8 +300,8 @@ func TestRouteTypesTypecheck(t *testing.T) {
 	}
 }
 
-// routeTypesFixture is the spec's routes, plus a Match route, an Any route, a
-// HEAD-first route, an unnamed route, and a second registration of users.show.
+// routeTypesFixture covers each parameter kind, a domain, Match and Any routes,
+// an unnamed route, and a duplicate name.
 func routeTypesFixture() []web.Route {
 	route := routing.New()
 	route.Get("/users/{user}", show).Name("users.show")
@@ -393,12 +390,8 @@ func lookupOf(routes []web.Route) func(string) (urls.NamedRoute, bool) {
 	}
 }
 
-// frontendURL is a urls.Route result with the scheme and the default host
-// removed. A domain route keeps a protocol-relative host.
-//
-// The one difference from urls.Route: a path that trims to nothing is "/".
-// With Root "", urls.Route returns "" for that route and "?k=v" when it also
-// has a query. route() returns "/" and "/?k=v".
+// frontendURL is a urls.Route result without the scheme and default host.
+// A route at "/" is "/", where urls.Route with no Root returns "".
 func frontendURL(absolute string) string {
 	const root = "http://localhost"
 	rest := absolute
