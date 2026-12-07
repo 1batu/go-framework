@@ -11,6 +11,7 @@
     - [Restricting parameter values](#restricting-parameter-values)
     - [Models in route parameters](#models-in-route-parameters)
 - [Named routes](#named-routes)
+    - [TypeScript route helpers](#typescript-route-helpers)
 - [Route groups](#route-groups)
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
@@ -404,6 +405,29 @@ If you need to link to a route in a [view](templates.md#urls), pass `route` the 
 ```
 
 To learn more about generating URLs, including adding query strings and creating signed URLs, check out the [URL generation guide](urls.md).
+
+<a name="typescript-route-helpers"></a>
+### TypeScript route helpers
+
+A page that builds a path by hand breaks when that route is renamed or a parameter disappears. `route:types` writes TypeScript helpers from your named routes, so `tsc` catches both. Laravel's JavaScript package for the same job is [Wayfinder](https://github.com/laravel/wayfinder).
+
+```shell
+go run . route:types
+```
+
+The command writes `resources/js/routes.ts`. Pass `--output` to write somewhere else. The file is generated: run the command again when routes change, and typecheck it in `npm run check` or CI.
+
+```ts
+import { route } from '../routes'
+
+route('users.show', { user: 1 }) // { url: '/users/1', method: 'get' }
+route('posts.show', { post: 'hi' }) // page is optional
+route('home')
+route('users.show', { user: 1 }, { query: { tab: 'posts', tags: ['a', 'b'] } })
+// { url: '/users/1?tab=posts&tags%5B%5D=a&tags%5B%5D=b', method: 'get' }
+```
+
+The helper follows [`urls.Route`](urls.md). An omitted optional parameter is left out of the path, extra keys become the query string, and a domain route is protocol-relative (`//tenant.example.com/...`) because the page does not know the scheme. A route at `/` is `/`, so `route('home')` returns `{ url: '/', method: 'get' }`. Pass an integer that does not fit in a JavaScript number as a string.
 
 <a name="route-groups"></a>
 ## Route groups
