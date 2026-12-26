@@ -534,40 +534,33 @@ func markAssistantStatus(ctx context.Context, id ConversationID, assistantID str
 	return err
 }
 
-func saveConversationPendingState(ctx context.Context, id ConversationID, state *pausedApprovalState) error {
-	now := scope.Now(ctx)
-	var encoded any
-	if state != nil {
-		stored := *state
-		stored.Messages = cloneMessages(state.Messages)
-		for i := range stored.Messages {
-			stored.Messages[i].Parts = persistedParts(ctx, stored.Messages[i].Parts)
-		}
-		raw, err := json.Marshal(stored)
-		if err != nil {
-			return err
-		}
-		encoded = string(raw)
+func saveConversationPendingState(ctx context.Context, id ConversationID, state pausedApprovalState) error {
+	state.Messages = cloneMessages(state.Messages)
+	for i := range state.Messages {
+		state.Messages[i].Parts = persistedParts(ctx, state.Messages[i].Parts)
 	}
-	_, err := db.Table(conversationsTable).
-		WhereEq("id", string(id)).
-		Update(ctx, db.Values{
-			"pending_state": encoded,
-			"updated_at":    now,
-		})
-	return err
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return replaceConversationPendingState(ctx, id, nil, new(string(raw)))
 }
 
-func loadConversationPendingState(ctx context.Context, id ConversationID, owner *Owner) (pausedApprovalState, error) {
-	var owners []Owner
-	if owner != nil && owner.UserID != "" {
-		owners = []Owner{*owner}
+func replaceConversationPendingState(ctx context.Context, id ConversationID, previous, next *string) error {
+	q := db.Table(conversationsTable).WhereEq("id", string(id))
+	if previous == nil {
+		q = q.WhereNull("pending_state")
+	} else {
+		q = q.WhereEq("pending_state", *previous)
 	}
-	conv, err := (ConversationStore{}).Find(ctx, id, owners...)
+	n, err := q.Update(ctx, db.Values{"pending_state": next, "updated_at": scope.Now(ctx)})
 	if err != nil {
-		return pausedApprovalState{}, err
+		return err
 	}
-	return conv.pendingApproval(ctx)
+	if n == 0 {
+		return &ApprovalMismatchError{Message: "the pending tool approvals have changed"}
+	}
+	return nil
 }
 
 func (conv Conversation) pendingApproval(ctx context.Context) (pausedApprovalState, error) {

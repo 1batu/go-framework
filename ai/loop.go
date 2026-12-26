@@ -15,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
+	"go.laravel.com/db"
 	"go.laravel.com/internal/scope"
 	"go.laravel.com/str"
 )
@@ -69,24 +70,39 @@ func executeRun[T any](
 		assistantID    string
 		hasRunTools    bool
 		resumingState  *pausedApprovalState
-		deniedPaused   *pausedApprovalState
+		conversation   Conversation
+		pendingState   *string
+		pausedID       string
+		owners         []Owner
 		lastProvider   string
 		lastModel      string
 		lastResponseID string
 	)
 
+	if cfg.remember && conversationID != "" {
+		if cfg.owner != nil && cfg.owner.UserID != "" {
+			owners = []Owner{*cfg.owner}
+		}
+		var err error
+		conversation, err = (ConversationStore{}).Find(db.Writer(ctx), conversationID, owners...)
+		if err != nil {
+			return nil, err
+		}
+		pendingState = conversation.PendingState
+	}
+
 	if cfg.resumeDecisions != nil {
 		var state pausedApprovalState
 		var err error
-		if cfg.approvalToken != nil {
+		if cfg.resumeFromConv && conversationID != "" {
+			state, err = conversation.pendingApproval(db.Writer(ctx))
+		} else if cfg.approvalToken != nil && pendingState == nil {
 			state, err = decodeApprovalToken(ctx, *cfg.approvalToken)
-			if err == nil && state.ConversationID != "" && !cfg.resumeFromConv {
+			if err == nil && state.ConversationID != "" {
 				err = &ApprovalMismatchError{
 					Message: fmt.Sprintf("approval token belongs to stored conversation %q; resume it with Resume(conversationID, decisions, owner)", state.ConversationID),
 				}
 			}
-		} else if cfg.resumeFromConv && conversationID != "" {
-			state, err = loadConversationPendingState(ctx, conversationID, cfg.owner)
 		} else {
 			err = &ApprovalMismatchError{Message: "Resume requires an ApprovalToken or ConversationID"}
 		}
@@ -94,9 +110,7 @@ func executeRun[T any](
 			return nil, err
 		}
 		resumingState = &state
-		if state.ConversationID != "" && conversationID == "" {
-			conversationID = state.ConversationID
-		}
+		pausedID = state.AssistantID
 		messages = cloneMessages(state.Messages)
 		persistedCount = len(messages)
 		steps = slices.Clone(state.Steps)
@@ -107,27 +121,24 @@ func executeRun[T any](
 	} else {
 		hasNewPrompt := cfg.prompt != "" || len(cfg.attachments) > 0
 		if cfg.remember && conversationID != "" {
-			var owners []Owner
-			if cfg.owner != nil && cfg.owner.UserID != "" {
-				owners = []Owner{*cfg.owner}
+			if pendingState != nil {
+				state, err := conversation.pendingApproval(db.Writer(ctx))
+				if err != nil {
+					return nil, err
+				}
+				pausedID = state.AssistantID
+				if !hasNewPrompt {
+					return nil, &ApprovalMismatchError{Message: "conversation is awaiting tool approvals"}
+				}
 			}
-			conversation, err := (ConversationStore{}).Find(ctx, conversationID, owners...)
-			if err != nil {
-				return nil, err
-			}
-			loaded, err := (ConversationStore{}).RecentMessages(ctx, conversationID, cfg.maxConversationMessages, owners...)
+			loaded, err := (ConversationStore{}).RecentMessages(db.Writer(ctx), conversationID, cfg.maxConversationMessages, owners...)
 			if err != nil {
 				return nil, err
 			}
 			messages = append(messages, loaded...)
 			persistedCount = len(messages)
-			if hasNewPrompt && conversation.PendingState != nil {
-				state, err := conversation.pendingApproval(ctx)
-				if err != nil {
-					return nil, err
-				}
+			if pendingState != nil {
 				messages = denyUnansweredCalls(messages)
-				deniedPaused = &state
 			}
 		} else if cfg.remember && conversationID == "" {
 			conversationID = NewConversationID()
@@ -189,6 +200,22 @@ func executeRun[T any](
 		return nil
 	}
 
+	finishApproval := func(ctx context.Context) error {
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if err := replaceConversationPendingState(ctx, conversationID, pendingState, nil); err != nil {
+				return err
+			}
+			if err := markAssistantStatus(ctx, conversationID, pausedID, MessageStatusCompleted); err != nil {
+				return err
+			}
+			return flushConversation(ctx, Usage{}, MessageStatusCompleted)
+		})
+		if err == nil {
+			pendingState = nil
+		}
+		return err
+	}
+
 	toolIndex := indexTools(cfg.tools)
 
 	initialProviderName := cfg.provider.name
@@ -219,7 +246,10 @@ func executeRun[T any](
 	}
 	defer func() {
 		if retErr != nil {
-			_ = markAssistantStatus(context.WithoutCancel(ctx), conversationID, assistantID, MessageStatusFailed)
+			// An approval that's still claimed keeps its status until someone reconciles it.
+			if pendingState == nil {
+				_ = markAssistantStatus(context.WithoutCancel(ctx), conversationID, assistantID, MessageStatusFailed)
+			}
 			prov := lastProvider
 			if prov == "" {
 				prov = initialProviderName
@@ -240,16 +270,12 @@ func executeRun[T any](
 			})
 		}
 	}()
-	if err := flushConversation(ctx, Usage{}, MessageStatusCompleted); err != nil {
+	if pendingState != nil && resumingState == nil {
+		if err := finishApproval(ctx); err != nil {
+			return nil, err
+		}
+	} else if err := flushConversation(ctx, Usage{}, MessageStatusCompleted); err != nil {
 		return nil, err
-	}
-	if deniedPaused != nil {
-		if err := saveConversationPendingState(ctx, conversationID, nil); err != nil {
-			return nil, err
-		}
-		if err := markAssistantStatus(ctx, conversationID, deniedPaused.AssistantID, MessageStatusCompleted); err != nil {
-			return nil, err
-		}
 	}
 	if emit != nil {
 		if !emit(StreamEvent[T]{
@@ -268,14 +294,24 @@ func executeRun[T any](
 		if err != nil {
 			return nil, err
 		}
-		assistantID = resumingState.AssistantID
 		for _, toolName := range newAuto {
 			autoApproved[toolName] = true
 		}
 
-		execResults, err := executeLocalTools(ctx, reg, &cfg, invocationID, resumingState.StepNumber, approvedCalls, toolIndex, emit)
-		if err != nil {
-			return nil, err
+		if pendingState != nil {
+			// Keep the snapshot for reconciliation if the process dies during a tool call.
+			running := `{"running":` + *pendingState + `}`
+			if err := replaceConversationPendingState(ctx, conversationID, pendingState, &running); err != nil {
+				return nil, err
+			}
+			pendingState = &running
+		}
+		// Only the request that claimed the approval may change its reply's status.
+		assistantID = pausedID
+
+		execResults, toolErr := executeLocalTools(ctx, reg, &cfg, invocationID, resumingState.StepNumber, approvedCalls, toolIndex, emit)
+		if toolErr != nil && pendingState == nil {
+			return nil, toolErr
 		}
 		if len(approvedCalls) > 0 {
 			hasRunTools = true
@@ -289,34 +325,38 @@ func executeRun[T any](
 		for _, res := range deniedResults {
 			resultByID[res.CallID] = res
 		}
-		ordered := make([]ToolResult, 0, len(resumingState.Pending))
+		allToolResults = make([]ToolResult, 0, len(resumingState.Pending))
 		for _, p := range resumingState.Pending {
-			if res, ok := resultByID[p.CallID]; ok {
-				ordered = append(ordered, res)
-				allToolResults = append(allToolResults, res)
-				if emit != nil {
-					rCopy := res
-					emit(StreamEvent[T]{
-						Kind:         StreamEventToolResult,
-						InvocationID: invocationID,
-						CallID:       rCopy.CallID,
-						ToolName:     rCopy.Name,
-						ToolResult:   &rCopy,
-					})
+			res, ok := resultByID[p.CallID]
+			if !ok {
+				res = ToolResult{
+					CallID:  p.CallID,
+					Name:    p.ToolName,
+					IsError: true,
+					Output:  jsontext.Value(`{"error":"Tool execution was interrupted."}`),
 				}
 			}
+			allToolResults = append(allToolResults, res)
 		}
 
-		messages = append(messages, ToolMessage(ordered...))
-		if cfg.resumeFromConv && conversationID != "" && hasDatabaseScope(ctx) {
-			if err := saveConversationPendingState(ctx, conversationID, nil); err != nil {
-				return nil, err
+		messages = append(messages, ToolMessage(allToolResults...))
+		if pendingState != nil {
+			if err := finishApproval(context.WithoutCancel(ctx)); err != nil {
+				return nil, errors.Join(toolErr, err)
 			}
-			if err := markAssistantStatus(ctx, conversationID, assistantID, MessageStatusCompleted); err != nil {
-				return nil, err
-			}
-			if err := flushConversation(ctx, Usage{}, MessageStatusCompleted); err != nil {
-				return nil, err
+		}
+		if toolErr != nil {
+			return nil, toolErr
+		}
+		if emit != nil {
+			for _, res := range allToolResults {
+				emit(StreamEvent[T]{
+					Kind:         StreamEventToolResult,
+					InvocationID: invocationID,
+					CallID:       res.CallID,
+					ToolName:     res.Name,
+					ToolResult:   &res,
+				})
 			}
 		}
 	}
@@ -578,7 +618,7 @@ func executeRun[T any](
 			}
 			if cfg.remember && conversationID != "" && hasDatabaseScope(ctx) {
 				pauseState.AssistantID = assistantID
-				if err := saveConversationPendingState(ctx, conversationID, &pauseState); err != nil {
+				if err := saveConversationPendingState(ctx, conversationID, pauseState); err != nil {
 					return nil, err
 				}
 			}
@@ -1493,7 +1533,7 @@ func executeLocalTools[T any](
 			}
 			for _, hook := range cfg.onToolFinish {
 				if hookErr := hook(ctx, call, errRes); hookErr != nil {
-					return ToolResult{}, hookErr
+					return errRes, hookErr
 				}
 			}
 			return errRes, nil
@@ -1515,7 +1555,7 @@ func executeLocalTools[T any](
 		})
 		for _, hook := range cfg.onToolFinish {
 			if hookErr := hook(ctx, call, res); hookErr != nil {
-				return ToolResult{}, hookErr
+				return res, hookErr
 			}
 		}
 		return res, nil
@@ -1525,13 +1565,13 @@ func executeLocalTools[T any](
 	if cfg.toolConcurrency <= 1 || len(calls) == 1 {
 		for i, call := range calls {
 			if err := ctx.Err(); err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrCancelled, err)
+				return results[:i], fmt.Errorf("%w: %v", ErrCancelled, err)
 			}
 			res, err := runOne(call)
-			if err != nil {
-				return nil, err
-			}
 			results[i] = res
+			if err != nil {
+				return results[:i+1], err
+			}
 		}
 		return results, nil
 	}
@@ -1549,23 +1589,22 @@ func executeLocalTools[T any](
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			res, err := runOne(tc)
+			results[idx] = res
 			if err != nil {
 				errMu.Lock()
 				if firstErr == nil {
 					firstErr = err
 				}
 				errMu.Unlock()
-				return
 			}
-			results[idx] = res
 		}(i, call)
 	}
 	wg.Wait()
 	if firstErr != nil {
-		return nil, firstErr
+		return results, firstErr
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrCancelled, err)
+		return results, fmt.Errorf("%w: %v", ErrCancelled, err)
 	}
 	return results, nil
 }

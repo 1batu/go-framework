@@ -742,6 +742,85 @@ func TestNewMessageDeniesToolCallsWaitingForApproval(t *testing.T) {
 	}
 }
 
+func TestResumeClaimsApprovalAndSavesTheResultAfterDisconnect(t *testing.T) {
+	client := newDBTestClient(t)
+	ctx := client.Context()
+	request, cancel := context.WithCancel(ctx)
+	defer cancel()
+	alice := ai.OwnerFor("alice")
+	refunds := 0
+	refund := ai.Function("refund", "Refund an order", func(context.Context, struct{}) (string, error) {
+		refunds++
+		cancel()
+		return "refunded", nil
+	}).NeedsApproval()
+	billing := ai.Agent("billing").Tools(refund)
+	aitest.New(client).Respond(aitest.Reply{}.CallWithID("c1", "refund", nil), aitest.Text("Done."))
+	paused, err := billing.Prompt("Refund order 42").ForUser(alice).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resume := billing.Resume(paused.ConversationID, ai.Approve("c1"), alice)
+	var mismatch *ai.ApprovalMismatchError
+	_, err = resume.OnToolStart(func(context.Context, ai.ToolCall) error {
+		if _, err := resume.Run(ctx); !errors.As(err, &mismatch) {
+			t.Errorf("overlapping approval: got %v, want 409", err)
+		}
+		return nil
+	}).Run(request)
+	if !errors.Is(err, ai.ErrCancelled) {
+		t.Fatalf("disconnected request: got %v, want cancellation", err)
+	}
+	if _, err := resume.Run(ctx); !errors.As(err, &mismatch) || refunds != 1 {
+		t.Fatalf("retry: got %v and %d refunds, want 409 and one refund", err, refunds)
+	}
+	messages, err := ai.Conversations().Messages(ctx, paused.ConversationID, alice)
+	if err != nil || len(messages) != 3 {
+		t.Fatalf("expected user, assistant and tool messages, got %d: %v", len(messages), err)
+	}
+	if results := messages[2].ToolResults(); len(results) != 1 || results[0].CallID != "c1" || string(results[0].Output) != `"refunded"` {
+		t.Fatalf("stored refund: %+v", results)
+	}
+}
+
+func TestResumeThatLosesTheClaimLeavesTheWinnersReplyAlone(t *testing.T) {
+	client := newDBTestClient(t)
+	ctx := client.Context()
+	alice := ai.OwnerFor("alice")
+	refunds := 0
+	refund := ai.Function("refund", "Refund an order", func(context.Context, struct{}) (string, error) {
+		refunds++
+		return "refunded", nil
+	}).NeedsApproval()
+	billing := ai.Agent("billing").Tools(refund)
+	aitest.New(client).Respond(aitest.Reply{}.CallWithID("c1", "refund", nil), aitest.Text("Done."))
+	paused, err := billing.Prompt("Refund order 42").ForUser(alice).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The winner runs after the loser has read the approval, but before it claims it.
+	resume := billing.Resume(paused.ConversationID, ai.Approve("c1"), alice)
+	_, err = resume.OnStart(func(context.Context, ai.StartInfo) error {
+		_, err := resume.Run(ctx)
+		return err
+	}).Run(ctx)
+	var mismatch *ai.ApprovalMismatchError
+	if !errors.As(err, &mismatch) || refunds != 1 {
+		t.Fatalf("got %v and %d refunds, want *ai.ApprovalMismatchError and one refund", err, refunds)
+	}
+
+	statuses, err := db.Table("agent_conversation_messages").
+		WhereEq("role", string(ai.RoleAssistant)).
+		OrderBy("created_at").OrderBy("id").
+		Pluck[ai.MessageStatus](ctx, "status")
+	want := []ai.MessageStatus{ai.MessageStatusCompleted, ai.MessageStatusCompleted}
+	if err != nil || !slices.Equal(statuses, want) {
+		t.Fatalf("assistant statuses = %v, err = %v, want %v", statuses, err, want)
+	}
+}
+
 func TestFailoverStopsAfterToolExecution(t *testing.T) {
 	client := newTestClient(t)
 	fake := aitest.New(client).PreventStrayPrompts()
