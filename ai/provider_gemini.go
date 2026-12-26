@@ -73,7 +73,7 @@ func (p *geminiProvider) headers(req TextRequest) (map[string]string, error) {
 	return h, nil
 }
 
-func (p *geminiProvider) buildBody(req TextRequest, stream bool) map[string]any {
+func (p *geminiProvider) buildBody(req TextRequest, stream bool) (map[string]any, error) {
 	body := map[string]any{
 		"model": req.Model,
 		"store": false,
@@ -99,7 +99,10 @@ func (p *geminiProvider) buildBody(req TextRequest, stream bool) map[string]any 
 	}
 
 	if len(req.Tools) > 0 {
-		tools := encodeGeminiTools(req.Tools)
+		tools, err := encodeGeminiTools(req.Tools)
+		if err != nil {
+			return nil, err
+		}
 		if len(tools) > 0 {
 			body["tools"] = tools
 		}
@@ -140,7 +143,7 @@ func (p *geminiProvider) buildBody(req TextRequest, stream bool) map[string]any 
 		maps.Copy(body, sub)
 	}
 
-	return body
+	return body, nil
 }
 
 func (p *geminiProvider) GenerateText(ctx context.Context, req TextRequest) (TextStep, error) {
@@ -148,7 +151,11 @@ func (p *geminiProvider) GenerateText(ctx context.Context, req TextRequest) (Tex
 	if err != nil {
 		return TextStep{}, err
 	}
-	raw, err := doJSONRequest(ctx, p.client, p.name, p.endpoint(false), headers, p.buildBody(req, false), req.Timeout)
+	body, err := p.buildBody(req, false)
+	if err != nil {
+		return TextStep{}, err
+	}
+	raw, err := doJSONRequest(ctx, p.client, p.name, p.endpoint(false), headers, body, req.Timeout)
 	if err != nil {
 		return TextStep{}, err
 	}
@@ -169,7 +176,12 @@ func (p *geminiProvider) StreamText(ctx context.Context, req TextRequest) iter.S
 			yield(StreamChunk{}, err)
 			return
 		}
-		res, cancel, err := openSSERequest(ctx, p.client, p.name, p.endpoint(true), headers, p.buildBody(req, true), req.Timeout)
+		body, err := p.buildBody(req, true)
+		if err != nil {
+			yield(StreamChunk{}, err)
+			return
+		}
+		res, cancel, err := openSSERequest(ctx, p.client, p.name, p.endpoint(true), headers, body, req.Timeout)
 		if err != nil {
 			yield(StreamChunk{}, err)
 			return
@@ -630,7 +642,7 @@ func encodeGeminiAttachment(att Attachment) map[string]any {
 	}
 }
 
-func encodeGeminiTools(tools []ToolSpec) []map[string]any {
+func encodeGeminiTools(tools []ToolSpec) ([]map[string]any, error) {
 	var out []map[string]any
 	for _, t := range tools {
 		switch t.Kind {
@@ -645,6 +657,9 @@ func encodeGeminiTools(tools []ToolSpec) []map[string]any {
 			}
 			out = append(out, def)
 		case ToolKindWebSearch:
+			if t.Config["allowed_domains"] != nil || t.Config["blocked_domains"] != nil {
+				return nil, fmt.Errorf("ai: Gemini doesn't support domain filters for web search")
+			}
 			out = append(out, map[string]any{"type": "google_search"})
 		case ToolKindWebFetch:
 			out = append(out, map[string]any{"type": "url_context"})
@@ -659,7 +674,7 @@ func encodeGeminiTools(tools []ToolSpec) []map[string]any {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func encodeGeminiThinkingLevel(effort ReasoningEffort) string {
