@@ -191,6 +191,7 @@ func (p *openAIProvider) StreamText(ctx context.Context, req TextRequest) iter.S
 			responseID   string
 			model        = req.Model
 			hasToolCalls bool
+			refused      bool
 		)
 
 		for ev, sseErr := range httpclient.Events(res.Body) {
@@ -225,7 +226,8 @@ func (p *openAIProvider) StreamText(ctx context.Context, req TextRequest) iter.S
 					}
 				}
 
-			case "response.output_text.delta":
+			case "response.output_text.delta", "response.refusal.delta":
+				refused = refused || evType == "response.refusal.delta"
 				if delta := stringField(payload, "delta"); delta != "" {
 					if !yield(StreamChunk{Kind: ChunkTextDelta, Delta: delta}, nil) {
 						return
@@ -324,7 +326,7 @@ func (p *openAIProvider) StreamText(ctx context.Context, req TextRequest) iter.S
 				}
 				yield(StreamChunk{
 					Kind:         ChunkFinish,
-					FinishReason: mapResponsesFinishReason(rObj, hasToolCalls),
+					FinishReason: mapResponsesFinishReason(rObj, hasToolCalls, refused),
 					ResponseID:   responseID,
 					Model:        model,
 				}, nil)
@@ -348,6 +350,7 @@ func parseResponsesPayload(provider, fallbackModel string, parsed map[string]any
 	}
 
 	var textBuf, reasonBuf strings.Builder
+	var refused bool
 	for _, itemRaw := range sliceField(parsed, "output") {
 		item, ok := itemRaw.(map[string]any)
 		if !ok {
@@ -360,7 +363,11 @@ func parseResponsesPayload(provider, fallbackModel string, parsed map[string]any
 				if !ok {
 					continue
 				}
-				if stringField(part, "type") == "output_text" {
+				switch stringField(part, "type") {
+				case "refusal":
+					refused = true
+					textBuf.WriteString(stringField(part, "refusal"))
+				case "output_text":
 					textBuf.WriteString(stringField(part, "text"))
 					for _, annRaw := range sliceField(part, "annotations") {
 						if ann, ok := annRaw.(map[string]any); ok && stringField(ann, "type") == "url_citation" {
@@ -399,7 +406,7 @@ func parseResponsesPayload(provider, fallbackModel string, parsed map[string]any
 
 	step.Text = textBuf.String()
 	step.Reasoning = reasonBuf.String()
-	step.FinishReason = mapResponsesFinishReason(parsed, len(step.ToolCalls) > 0)
+	step.FinishReason = mapResponsesFinishReason(parsed, len(step.ToolCalls) > 0, refused)
 	return step
 }
 
@@ -422,21 +429,17 @@ func parseResponsesUsage(u map[string]any) Usage {
 	}
 }
 
-func mapResponsesFinishReason(parsed map[string]any, hasToolCalls bool) FinishReason {
+func mapResponsesFinishReason(parsed map[string]any, hasToolCalls, refused bool) FinishReason {
 	status := stringField(parsed, "status")
-	if status == "incomplete" && stringField(mapField(parsed, "incomplete_details"), "reason") != "content_filter" {
+	switch {
+	case status == "incomplete" && stringField(mapField(parsed, "incomplete_details"), "reason") != "content_filter":
 		return FinishLength
-	}
-	if hasToolCalls {
+	case hasToolCalls:
 		return FinishToolCalls
-	}
-	switch status {
-	case "completed":
-		return FinishStop
-	case "incomplete":
-		return FinishContentFilter
-	case "failed":
+	case status == "failed":
 		return FinishError
+	case status == "incomplete" || refused:
+		return FinishContentFilter
 	default:
 		return FinishStop
 	}
@@ -864,9 +867,11 @@ func (p *openAICompatibleProvider) GenerateText(ctx context.Context, req TextReq
 
 	if choices := sliceField(parsed, "choices"); len(choices) > 0 {
 		if ch, ok := choices[0].(map[string]any); ok {
-			step.FinishReason = mapChatFinishReason(stringField(ch, "finish_reason"))
-			if msg := mapField(ch, "message"); msg != nil {
-				step.Text = chatContent(msg)
+			msg := mapField(ch, "message")
+			text, refused := chatContent(msg)
+			step.Text = text
+			step.FinishReason = mapChatFinishReason(stringField(ch, "finish_reason"), refused)
+			if msg != nil {
 				step.Reasoning = stringField(msg, "reasoning_content")
 				for _, tcRaw := range sliceField(msg, "tool_calls") {
 					if tc, ok := tcRaw.(map[string]any); ok {
@@ -910,7 +915,8 @@ func (p *openAICompatibleProvider) StreamText(ctx context.Context, req TextReque
 			responseID   string
 			model        = req.Model
 			usage        map[string]any
-			finishReason = FinishStop
+			finishReason = "stop"
+			refused      bool
 			finished     bool
 		)
 
@@ -954,11 +960,13 @@ func (p *openAICompatibleProvider) StreamText(ctx context.Context, req TextReque
 					continue
 				}
 				if fr := stringField(ch, "finish_reason"); fr != "" {
-					finishReason = mapChatFinishReason(fr)
+					finishReason = fr
 					finished = true
 				}
 				delta := mapField(ch, "delta")
-				if content := chatContent(delta); content != "" {
+				content, isRefusal := chatContent(delta)
+				refused = refused || isRefusal
+				if content != "" {
 					if !yield(StreamChunk{Kind: ChunkTextDelta, Delta: content}, nil) {
 						return
 					}
@@ -1027,7 +1035,7 @@ func (p *openAICompatibleProvider) StreamText(ctx context.Context, req TextReque
 		}
 		yield(StreamChunk{
 			Kind:         ChunkFinish,
-			FinishReason: finishReason,
+			FinishReason: mapChatFinishReason(finishReason, refused),
 			ResponseID:   responseID,
 			Model:        model,
 		}, nil)
@@ -1102,25 +1110,27 @@ func parseChatCompletionsUsage(u map[string]any) Usage {
 	}
 }
 
-// chatContent reads content as text. Some endpoints, such as Cloudflare Workers
-// AI, send numeric text as a JSON number.
-func chatContent(message map[string]any) string {
-	if number, ok := message["content"].(float64); ok {
-		return strconv.FormatFloat(number, 'f', -1, 64)
+func chatContent(message map[string]any) (text string, refused bool) {
+	if refusal := stringField(message, "refusal"); refusal != "" {
+		return refusal, true
 	}
-	return stringField(message, "content")
+	// Some endpoints, such as Cloudflare Workers AI, send numeric text as a JSON number.
+	if number, ok := message["content"].(float64); ok {
+		return strconv.FormatFloat(number, 'f', -1, 64), false
+	}
+	return stringField(message, "content"), false
 }
 
-func mapChatFinishReason(r string) FinishReason {
-	switch r {
-	case "stop":
-		return FinishStop
-	case "tool_calls", "function_call":
+func mapChatFinishReason(r string, refused bool) FinishReason {
+	switch {
+	case r == "tool_calls" || r == "function_call":
 		return FinishToolCalls
-	case "length":
+	case r == "length":
 		return FinishLength
-	case "content_filter":
+	case r == "content_filter" || refused:
 		return FinishContentFilter
+	case r == "stop":
+		return FinishStop
 	default:
 		return FinishOther
 	}
