@@ -1564,7 +1564,7 @@ func ApproveRefund(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectBack(r)
+	return web.Back()
 }
 ```
 
