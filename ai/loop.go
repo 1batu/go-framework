@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -219,6 +220,7 @@ func executeRun[T any](
 	}
 
 	toolIndex := indexTools(cfg.tools)
+	cfg.provider.position = new(atomic.Int64)
 
 	initialProviderName := cfg.provider.name
 	initialModelName := cfg.model.String()
@@ -764,6 +766,13 @@ func runProviderStep[T any](
 		return StepOutcome{}, err
 	}
 
+	// Stay with the provider that took over, so it gets the results of the tools it called.
+	var start int64
+	if ps.Provider.position != nil {
+		start = ps.Provider.position.Load()
+		candidates = candidates[start:]
+	}
+
 	// A second provider could repeat a tool's side effects.
 	if hasRunTools && len(candidates) > 1 {
 		candidates = candidates[:1]
@@ -871,6 +880,9 @@ func runProviderStep[T any](
 			return StepOutcome{}, callErr
 		}
 
+		if ps.Provider.position != nil {
+			ps.Provider.position.Store(start + int64(idx))
+		}
 		if raw.Provider == "" {
 			raw.Provider = cand.provider.Name()
 		}
