@@ -462,8 +462,6 @@ func appendConversationMessages(
 			attRaw = string(mustMarshalRaw(atts))
 		}
 
-		// Preserve monotonic ordering across messages written in the same turn.
-		ts := now.Add(time.Duration(i) * time.Microsecond)
 		rowStatus := MessageStatusCompleted
 		if i == lastAssistantIdx {
 			rowStatus = status
@@ -483,8 +481,8 @@ func appendConversationMessages(
 			"tool_results":    resultsRaw,
 			"usage":           rowUsage,
 			"meta":            metaRaw,
-			"created_at":      ts,
-			"updated_at":      ts,
+			"created_at":      now,
+			"updated_at":      now,
 		})
 		if err != nil {
 			return assistantID, err
