@@ -250,8 +250,8 @@ func executeRun[T any](
 	}
 	defer func() {
 		if retErr != nil {
-			// An approval that's still claimed keeps its status until someone reconciles it.
-			if pendingState == nil {
+			// Keep pending and claimed approvals available for resumption or reconciliation.
+			if pendingState == nil && len(pendingApprovals) == 0 {
 				_ = markAssistantStatus(context.WithoutCancel(ctx), conversationID, assistantID, MessageStatusFailed)
 			}
 			prov := lastProvider
@@ -303,8 +303,8 @@ func executeRun[T any](
 			hasRunTools = true
 		}
 		err := executeLocalTools(ctx, reg, &cfg, invocationID, stepNum, ready, tools, emit)
-		if err != nil && pendingState == nil {
-			return nil, err
+		if err == nil && ctx.Err() != nil {
+			err = fmt.Errorf("%w: %v", ErrCancelled, ctx.Err())
 		}
 		var results []ToolResult
 		for _, task := range tasks {
@@ -374,6 +374,7 @@ func executeRun[T any](
 		finishReason = FinishStop
 		stoppedBy    = StoppedNatural
 		outputVal    T
+		pauseErr     error
 	)
 
 	recordStep := func(step Step) {
@@ -581,20 +582,22 @@ func executeRun[T any](
 		}
 
 		step.ToolResults, err = runTools(stepNum, tasks, stepToolIndex)
+		steps = append(steps, step)
+		if len(pendingApprovals) > 0 {
+			pauseErr = err
+			if pauseErr == nil {
+				pauseErr = finishStep(step)
+			}
+			break
+		}
+		if saveErr := flushConversation(context.WithoutCancel(ctx), step.Usage, MessageStatusCompleted); saveErr != nil {
+			return nil, errors.Join(err, saveErr)
+		}
 		if err != nil {
 			return nil, err
 		}
-		steps = append(steps, step)
-		if len(pendingApprovals) == 0 {
-			if err := flushConversation(ctx, step.Usage, MessageStatusCompleted); err != nil {
-				return nil, err
-			}
-		}
 		if err := finishStep(step); err != nil {
 			return nil, err
-		}
-		if len(pendingApprovals) > 0 {
-			break
 		}
 		if outcome.Action.stop {
 			stoppedBy = StoppedMiddleware
@@ -634,7 +637,7 @@ func executeRun[T any](
 		var err error
 		token, err = encodeApprovalToken(ctx, pauseState)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(pauseErr, err)
 		}
 		if cfg.remember && conversationID != "" && hasDatabaseScope(ctx) {
 			err = db.Transaction(context.WithoutCancel(ctx), func(ctx context.Context) error {
@@ -644,9 +647,9 @@ func executeRun[T any](
 				pauseState.AssistantID = assistantID
 				return saveConversationPendingState(ctx, conversationID, pauseState)
 			})
-			if err != nil {
-				return nil, err
-			}
+		}
+		if err != nil || pauseErr != nil {
+			return nil, errors.Join(pauseErr, err)
 		}
 
 		dispatchEvent(ctx, ApprovalRequested{
@@ -1434,6 +1437,9 @@ func executeLocalTools[T any](
 	agentName := cfg.agentName
 	recorder, _ := reg.FakeHook().(toolCallRecorder)
 	runOne := func(task *toolTask) (ToolResult, error) {
+		if err := ctx.Err(); err != nil {
+			return ToolResult{}, fmt.Errorf("%w: %v", ErrCancelled, err)
+		}
 		call := task.call
 		start := time.Now()
 		dispatchEvent(ctx, ToolCalling{
@@ -1555,9 +1561,6 @@ func executeLocalTools[T any](
 
 	if cfg.toolConcurrency <= 1 || len(tasks) == 1 {
 		for _, task := range tasks {
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("%w: %v", ErrCancelled, err)
-			}
 			res, err := runOne(task)
 			task.result = res
 			if err != nil {
@@ -1591,13 +1594,7 @@ func executeLocalTools[T any](
 		}()
 	}
 	wg.Wait()
-	if firstErr != nil {
-		return firstErr
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("%w: %v", ErrCancelled, err)
-	}
-	return nil
+	return firstErr
 }
 
 func buildAssistantMessage(step Step) Message {
