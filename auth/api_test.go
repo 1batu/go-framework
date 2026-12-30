@@ -17,9 +17,11 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/eventtest"
+	"go.laravel.com/hash"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/middleware"
+	"go.laravel.com/model"
 	"go.laravel.com/routing"
 	"go.laravel.com/session"
 	"go.laravel.com/web"
@@ -393,57 +395,89 @@ func TestBareRoutesWithoutSessionsAcceptPersonalAccessTokens(t *testing.T) {
 }
 
 func TestAPIValidateUsesConfiguredUsernameField(t *testing.T) {
-	cfg := laraveltest.Config()
-	cfg.Database.URL = "sqlite::memory:"
-
-	app := laravel.Options{
-		Config:  cfg,
-		Drivers: []db.Driver{sqlite.Driver},
-		Migrations: []db.Migration{{
-			Name: "0001_create_username_users_table",
-			Run: func(ctx context.Context) error {
-				return db.From(ctx).Schema().Create(ctx, "username_users", func(table *db.Blueprint) {
-					table.ID()
-					table.String("username").Unique()
-					table.String("email").Unique()
-					table.String("password")
-					table.RememberToken()
-				})
-			},
-		}},
-		Middleware: func(m *laravel.Middleware, _ *config.Config) {
-			m.Web.Append(auth.Session[usernameUser]{Username: "username"})
-			m.Tokens = true
-		},
-		Routes: laravel.Routes{
-			API: func(route *routing.Router, _ *config.Config) {
-				route.Post("/tokens", func(r *web.Request) *web.Response {
-					var body struct {
-						Username string `json:"username"`
-						Password string `json:"password"`
-					}
-					if err := r.BindInto(&body); err != nil {
-						return web.Fail(err)
-					}
-					user, err := auth.Validate[usernameUser](r, body.Username, body.Password)
-					if err != nil {
-						return web.Fail(err)
-					}
-					return web.Text(user.Username)
-				})
-			},
-		},
+	hashed, err := hash.Hasher{Rounds: hash.MinRounds}.Make("secret")
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	client := laraveltest.New(t, app, laraveltest.RefreshDatabase)
-
-	client.Freeze()
-	for range 5 {
-		client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "wrong"}).
-			AssertStatus(http.StatusUnprocessableEntity).
-			AssertInvalid("username")
+	cases := []struct {
+		name        string
+		tokens      bool
+		optionalVia bool
+	}{
+		{name: "tokens enabled", tokens: true},
+		{name: "tokens and stateful disabled"},
+		{name: "optional via guard", tokens: true, optionalVia: true},
 	}
-	client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "wrong"}).
-		AssertStatus(http.StatusTooManyRequests).
-		AssertInvalid("username")
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := laraveltest.Config()
+			cfg.Database.URL = "sqlite::memory:"
+			cfg.Hashing.Bcrypt.Rounds = hash.MinRounds
+
+			app := laravel.Options{
+				Config:  cfg,
+				Drivers: []db.Driver{sqlite.Driver},
+				Migrations: []db.Migration{{
+					Name: "0001_create_username_users_table",
+					Run: func(ctx context.Context) error {
+						return db.From(ctx).Schema().Create(ctx, "username_users", func(table *db.Blueprint) {
+							table.ID()
+							table.String("username").Unique()
+							table.String("email").Unique()
+							table.String("password")
+							table.RememberToken()
+						})
+					},
+				}},
+				Middleware: func(m *laravel.Middleware, _ *config.Config) {
+					m.Web.Append(auth.Session[usernameUser]{Username: "username"})
+					m.Tokens = tc.tokens
+					m.StatefulAPI = false
+				},
+				Routes: laravel.Routes{
+					API: func(route *routing.Router, _ *config.Config) {
+						endpoint := route.Post("/tokens", func(r *web.Request) *web.Response {
+							var body struct {
+								Username string `json:"username"`
+								Password string `json:"password"`
+							}
+							if err := r.BindInto(&body); err != nil {
+								return web.Fail(err)
+							}
+							user, err := auth.Validate[usernameUser](r, body.Username, body.Password)
+							if err != nil {
+								return web.Fail(err)
+							}
+							return web.Text(user.Username)
+						})
+						if tc.optionalVia {
+							via := auth.Via(func(*web.Request) (*usernameUser, error) { return nil, nil })
+							endpoint.Middleware(via.Optional())
+						}
+					},
+				},
+			}
+
+			client := laraveltest.New(t, app, laraveltest.RefreshDatabase)
+			user := usernameUser{Username: "taylor_otwell", Email: "taylor@laravel.com", Password: hashed}
+			if err := model.Create(client.Context(), &user); err != nil {
+				t.Fatal(err)
+			}
+
+			client.Freeze()
+			client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "secret"}).
+				AssertOK().
+				AssertSee("taylor_otwell")
+			for range 5 {
+				client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "wrong"}).
+					AssertStatus(http.StatusUnprocessableEntity).
+					AssertInvalid("username")
+			}
+			client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "wrong"}).
+				AssertStatus(http.StatusTooManyRequests).
+				AssertInvalid("username")
+		})
+	}
 }

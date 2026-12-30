@@ -430,6 +430,7 @@ type App struct {
 	lottery      lottery.Results
 	passwordRule rule.PasswordRule
 	users        map[reflect.Type]any
+	usernames    map[reflect.Type]string
 	tokenOwner   reflect.Type
 	tokenPrefix  string
 	services     []any
@@ -544,6 +545,7 @@ func New(options Options) (*App, error) {
 	proxies, proxiesErr := web.ParseProxies(m.TrustedProxies...)
 	proxies, trustedHeadersErr := proxies.WithHeaders(m.TrustedHeaders...)
 
+	usernames := m.sessionUsernames()
 	tokenOwner, tokenPrefix, apiErr := m.configureAPI()
 	router := newRouter(cfg, m, packages, options)
 	public := cfg.App.PublicPath()
@@ -702,6 +704,7 @@ func New(options Options) (*App, error) {
 		lottery:      options.Lottery,
 		passwordRule: options.Password,
 		users:        users,
+		usernames:    usernames,
 		tokenOwner:   tokenOwner,
 		tokenPrefix:  tokenPrefix,
 		services:     slices.Concat(packages.services, []any{workflows, socialProviders, searcher}),

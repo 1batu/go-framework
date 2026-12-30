@@ -96,6 +96,12 @@ func (a *appScope) Users(user reflect.Type) (any, bool) {
 	return users, ok
 }
 
+func (a *appScope) Username(user reflect.Type) (string, bool) {
+	username, ok := a.app.usernames[user]
+
+	return username, ok
+}
+
 func (a *appScope) AccessTokens() (reflect.Type, string) {
 	return a.app.tokenOwner, a.app.tokenPrefix
 }

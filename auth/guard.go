@@ -90,6 +90,12 @@ type Session[U Authenticatable] struct {
 
 func (Session[U]) sessionGuard() {}
 
+// LoginUsername reports the user type and login field configured on m.
+// Laravel reads it after the web middleware group has been configured.
+func (m Session[U]) LoginUsername() (reflect.Type, string) {
+	return reflect.TypeFor[U](), cmp.Or(m.Username, "email")
+}
+
 // Handle loads the session user or remember cookie, attaches the auth guard to
 // r, invokes next, and queues any remember-cookie update on the response.
 func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
@@ -229,12 +235,12 @@ type loginThrottle struct {
 // routes using the application's configured [Users] provider.
 func Validate[U Authenticatable](r *web.Request, login, password string) (*U, error) {
 	var a accounts[U]
-	username := "email"
+	username := usernameOf[U](r.Context())
 	if g, ok := authguard.Find(r.Context()).(*guard[U]); ok && g.users != nil {
 		a = g.accounts
-		username = cmp.Or(g.username, "email")
+		username = cmp.Or(g.username, username)
 	} else {
-		a = accounts[U]{users: usersOf[U](r, "email"), hasher: hash.From(r)}
+		a = accounts[U]{users: usersOf[U](r, username), hasher: hash.From(r)}
 	}
 
 	key, err := limitLogin(r.Context(), login, r.IP(), r.IPNetwork(), username, defaultLoginLimit)
@@ -357,6 +363,19 @@ func usersOf[U Authenticatable](ctx context.Context, username string) Users[U] {
 	}
 
 	return ModelUsers[U]{Username: username}
+}
+
+// usernameOf returns the login field configured on Session for U, or "email".
+func usernameOf[U Authenticatable](ctx context.Context) string {
+	if app, ok := scope.Find[interface {
+		Username(user reflect.Type) (string, bool)
+	}](ctx); ok {
+		if username, ok := app.Username(reflect.TypeFor[U]()); ok {
+			return username
+		}
+	}
+
+	return "email"
 }
 
 // accountsOf returns the accounts that password resets and email

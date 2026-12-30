@@ -65,3 +65,25 @@ func (m *Middleware) configureAPI() (reflect.Type, string, error) {
 
 	return owner, m.TokenPrefix, nil
 }
+
+func (m *Middleware) sessionUsernames() map[reflect.Type]string {
+	type session interface {
+		LoginUsername() (reflect.Type, string)
+	}
+	var usernames map[reflect.Type]string
+	for _, mw := range m.Web {
+		s, ok := mw.(session)
+		if !ok {
+			continue
+		}
+		owner, username := s.LoginUsername()
+		if usernames == nil {
+			usernames = make(map[reflect.Type]string)
+		}
+		if _, exists := usernames[owner]; !exists {
+			usernames[owner] = username
+		}
+	}
+
+	return usernames
+}
