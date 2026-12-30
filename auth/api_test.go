@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/cookie"
 	"go.laravel.com/db"
+	"go.laravel.com/db/sqlite"
 	"go.laravel.com/eventtest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
@@ -389,4 +390,60 @@ func TestBareRoutesWithoutSessionsAcceptPersonalAccessTokens(t *testing.T) {
 		AssertHeaderMissing("WWW-Authenticate")
 	client.ActingAs(&user).WithScopes("orders:create").Get("/web-scoped").AssertForbidden().
 		AssertHeaderMissing("WWW-Authenticate")
+}
+
+func TestAPIValidateUsesConfiguredUsernameField(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Database.URL = "sqlite::memory:"
+
+	app := laravel.Options{
+		Config:  cfg,
+		Drivers: []db.Driver{sqlite.Driver},
+		Migrations: []db.Migration{{
+			Name: "0001_create_username_users_table",
+			Run: func(ctx context.Context) error {
+				return db.From(ctx).Schema().Create(ctx, "username_users", func(table *db.Blueprint) {
+					table.ID()
+					table.String("username").Unique()
+					table.String("email").Unique()
+					table.String("password")
+					table.RememberToken()
+				})
+			},
+		}},
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Web.Append(auth.Session[usernameUser]{Username: "username"})
+			m.Tokens = true
+		},
+		Routes: laravel.Routes{
+			API: func(route *routing.Router, _ *config.Config) {
+				route.Post("/tokens", func(r *web.Request) *web.Response {
+					var body struct {
+						Username string `json:"username"`
+						Password string `json:"password"`
+					}
+					if err := r.BindInto(&body); err != nil {
+						return web.Fail(err)
+					}
+					user, err := auth.Validate[usernameUser](r, body.Username, body.Password)
+					if err != nil {
+						return web.Fail(err)
+					}
+					return web.Text(user.Username)
+				})
+			},
+		},
+	}
+
+	client := laraveltest.New(t, app, laraveltest.RefreshDatabase)
+
+	client.Freeze()
+	for range 5 {
+		client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "wrong"}).
+			AssertStatus(http.StatusUnprocessableEntity).
+			AssertInvalid("username")
+	}
+	client.PostJSON("/api/tokens", map[string]string{"username": "taylor_otwell", "password": "wrong"}).
+		AssertStatus(http.StatusTooManyRequests).
+		AssertInvalid("username")
 }

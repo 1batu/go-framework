@@ -75,6 +75,7 @@ func (m apiGuard[U]) Handle(r *web.Request, next web.Next) *web.Response {
 
 	g := &guard[U]{
 		accounts:    accounts[U]{users: usersOf[U](r, m.username), hasher: hash.From(r)},
+		username:    m.username,
 		tokenRoute:  m.tokens,
 		routeScopes: m.scopes,
 	}
